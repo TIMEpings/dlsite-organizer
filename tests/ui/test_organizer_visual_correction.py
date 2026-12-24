@@ -231,6 +231,7 @@ def test_issue_navigation_keeps_names_and_checks_and_shows_the_reason(qapp, tmp_
         assert page.table.currentIndex().row() == 61
         QTest.keyClick(page.issue_button, Qt.Key.Key_F8, Qt.KeyboardModifier.ShiftModifier)
         assert page.table.currentIndex().row() == 986
+        assert [index.row() for index in page.table.selectionModel().selectedRows()] == [986]
         QTest.keyClick(page.issue_button, Qt.Key.Key_F3)
         assert page.table.currentIndex().row() == 987
         assert not page.detail_diagnostics.isVisible()

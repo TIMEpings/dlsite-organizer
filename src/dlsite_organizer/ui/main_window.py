@@ -6,7 +6,7 @@ from collections.abc import Callable
 from enum import StrEnum
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QHideEvent, QKeySequence, QShortcut, QShowEvent
+from PySide6.QtGui import QCloseEvent, QHideEvent, QKeySequence, QResizeEvent, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -98,7 +98,6 @@ class MainWindow(QMainWindow):
         self._candidate_review_queue_service = candidate_review_queue_service
         self.setWindowTitle("DLsite Organizer")
         self.setWindowIcon(load_application_icon())
-        self.resize(1160, 800)
 
         central = QWidget()
         central.setObjectName("applicationSurface")
@@ -121,7 +120,7 @@ class MainWindow(QMainWindow):
         self.navigation = QWidget()
         self.navigation.setObjectName("navigation")
         self.navigation.setFixedWidth(Geometry.SIDEBAR_WIDTH)
-        nav_layout = QVBoxLayout(self.navigation)
+        nav_layout = self._navigation_layout = QVBoxLayout(self.navigation)
         nav_layout.setContentsMargins(12, 20, 12, 16)
         nav_layout.setSpacing(0)
 
@@ -239,7 +238,11 @@ class MainWindow(QMainWindow):
         self.setTabOrder(self.lightweight_button, self.quick_failures.details_button)
         self.setTabOrder(self.quick_failures.details_button, self.quick_failures.dismiss_button)
         self.setStyleSheet(light_stylesheet())
-        for button in (self.settings_button, self.about_button, self.lightweight_button):
+        self._sidebar_buttons = {
+            button: button.text()
+            for button in (self.settings_button, self.about_button, self.lightweight_button)
+        }
+        for button in self._sidebar_buttons:
             use_custom_focus_border(button)
         # Create/recalculate the HWND before setting the requested client size,
         # so Qt does not add the old native title/frame margins on first show.
@@ -247,10 +250,13 @@ class MainWindow(QMainWindow):
         if self._native_chrome is not None:
             self._native_chrome.attach()
         self._update_minimum_size_from_layout()
-        self.resize(
-            max(1160, self.minimumWidth()),
-            max(800, self.minimumHeight()),
-        )
+        preferred = QSize(1160, 800)
+        if self._native_chrome is not None and (screen := self.screen()) is not None:
+            area = screen.availableGeometry()
+            self.resize(preferred.boundedTo(area.size() - QSize(24, 24)))
+            self.move(area.center() - self.rect().center())
+        else:
+            self.resize(preferred)
         if self._runtime_signals is not None:
             self._runtime_signals.mutation_history_changed.connect(
                 self.organizer_page.mark_filesystem_changed
@@ -358,6 +364,21 @@ class MainWindow(QMainWindow):
             # this parent's showEvent. Re-measure once they have been delivered.
             QTimer.singleShot(0, self._update_minimum_size_from_layout)
 
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        compact = event.size().width() < 960
+        width = Geometry.SIDEBAR_RAIL_WIDTH if compact else Geometry.SIDEBAR_WIDTH
+        if self.navigation.width() == width:
+            return
+        self.navigation.setFixedWidth(width)
+        gutter = 8 if compact else 12
+        self._navigation_layout.setContentsMargins(gutter, 20, gutter, 16)
+        self.navigation_list.setProperty("iconsOnly", compact)
+        self.navigation_list.doItemsLayout()
+        for button, label in self._sidebar_buttons.items():
+            button.setText("" if compact else label)
+            button.setStyleSheet("text-align: center; padding: 0;" if compact else "")
+
     def hideEvent(self, event: QHideEvent) -> None:
         """Keep the owned details viewer hidden with Full Mode."""
         self.quick_failures.dialog.hide()
@@ -386,13 +407,8 @@ class MainWindow(QMainWindow):
         return False, 0
 
     def _update_minimum_size_from_layout(self) -> None:
-        """Honor the assembled shell and legacy Organizer page size hints."""
-        hint = self.minimumSizeHint()
-        organizer_hint = self.organizer_page.minimumSizeHint()
-        self.setMinimumSize(
-            max(960, hint.width()),
-            max(640, hint.height(), organizer_hint.height()),
-        )
+        """The review workspace can scroll independently of its actions."""
+        self.setMinimumSize(self.minimumSizeHint().expandedTo(QSize(760, 400)))
 
     @Slot()
     def request_lightweight_mode(self) -> None:

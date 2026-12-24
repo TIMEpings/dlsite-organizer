@@ -171,15 +171,22 @@ def test_three_way_round_trip_checks_details_and_bulk(qapp, tmp_path, reverse, e
             RenamePlanStatus.CONFLICT] * 3
         assert tuple(p.source_path for p in page.state.plans) == (
             paths[0], unrelated, *paths[1:])
-        for row in (2, 2):
-            page.table.setCurrentIndex(page.preview_model.index(row, 1))
+        for remaining in (3, 2):
+            target = page.preview_model.index(2, 1)
+            QTest.mouseClick(
+                page.table.viewport(), Qt.MouseButton.LeftButton,
+                pos=page.table.visualRect(target).center(),
+            )
+            assert [index.row() for index in page.table.selectionModel().selectedRows()] == [2]
             if entry == "context":
                 page.remove_action.trigger()
             else:
                 page.table.setFocus()
                 QTest.keyClick(page.table, Qt.Key.Key_Delete)
-            if len(page.state.plans) == 3:
+            assert len(page.state.plans) == remaining
+            if remaining == 3:
                 assert page.state.plans[0].status is RenamePlanStatus.CONFLICT
+        assert tuple(p.source_path for p in page.state.plans) == (paths[0], unrelated)
         assert page.state.plans[0].status is RenamePlanStatus.READY
         assert not page.state.checked(0) and page.state.checked(1)
         drop(qapp, page, paths[1])

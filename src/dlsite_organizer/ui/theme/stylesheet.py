@@ -420,6 +420,7 @@ QScrollBar:vertical {{
   border: 0;
   background: transparent;
 }}
+QScrollBar#reviewScrollBar:vertical {{ width: 16px; margin-left: 7px; }}
 QScrollBar:horizontal {{
   height: 9px;
   margin: 0;

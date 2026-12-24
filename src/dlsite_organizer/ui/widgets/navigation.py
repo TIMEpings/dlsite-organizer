@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QItemSelectionModel, QSize, Qt
-from PySide6.QtGui import QColor, QFocusEvent, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtCore import QItemSelectionModel, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QFocusEvent, QFont, QFontMetrics, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QListWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Shape
+from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Geometry, Shape
 
 
 class NavigationList(QListWidget):
@@ -35,8 +35,21 @@ class NavigationList(QListWidget):
 class NavigationItemDelegate(QStyledItemDelegate):
     """Use a palette-colored focus ring instead of the platform's inner frame."""
 
+    def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:
+        if option.widget and option.widget.property("iconsOnly"):
+            return QSize(Geometry.NAVIGATION_ITEM_HEIGHT, Geometry.NAVIGATION_ITEM_HEIGHT)
+        return super().sizeHint(option, index)
+
     def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:
         super().initStyleOption(option, index)
+        if option.widget and option.widget.property("iconsOnly"):
+            # Keep the item's original text for screen readers and type-ahead.
+            option.text = ""
+            option.icon = QIcon()
+            option.features &= ~(
+                QStyleOptionViewItem.ViewItemFeature.HasDisplay
+                | QStyleOptionViewItem.ViewItemFeature.HasDecoration
+            )
         if option.state & QStyle.StateFlag.State_Selected:
             font = QFont(option.font)
             font.setWeight(QFont.Weight.DemiBold)
@@ -44,13 +57,18 @@ class NavigationItemDelegate(QStyledItemDelegate):
             option.fontMetrics = QFontMetrics(font)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        content = QStyleOptionViewItem(option)
+        content.state &= ~QStyle.StateFlag.State_HasFocus
+        super().paint(painter, content, index)
+        if option.widget and option.widget.property("iconsOnly"):
+            icon = index.data(Qt.ItemDataRole.DecorationRole)
+            selected = option.state & QStyle.StateFlag.State_Selected
+            mode = QIcon.Mode.Selected if selected else QIcon.Mode.Normal
+            target = QRect(0, 0, 18, 18)
+            target.moveCenter(option.rect.center())
+            icon.paint(painter, target, Qt.AlignmentFlag.AlignCenter, mode)
         if not option.state & QStyle.StateFlag.State_HasFocus:
-            super().paint(painter, option, index)
             return
-
-        content_option = QStyleOptionViewItem(option)
-        content_option.state &= ~QStyle.StateFlag.State_HasFocus
-        super().paint(painter, content_option, index)
 
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)

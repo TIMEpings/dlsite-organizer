@@ -6,6 +6,7 @@ from PySide6.QtCore import QPoint, Qt, qInstallMessageHandler
 from PySide6.QtGui import QFontInfo, QFontMetrics, QImage
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea, QSplitter
 from tests.services.test_lookup import FakeProvider
+from tests.ui.organizer_fixtures import synthetic_preview
 
 from dlsite_organizer.domain.work import Work
 from dlsite_organizer.services.cover import CoverService
@@ -97,7 +98,7 @@ def test_page_header_uses_compact_centralized_typography(qapp: QApplication) -> 
 
 
 def test_page_content_alignment_policy_and_page_header_axes(
-    qapp: QApplication, geometry_font_environment,
+    qapp: QApplication, geometry_font_environment, tmp_path,
 ) -> None:
     expected = {
         MainPage.LOOKUP: (
@@ -174,7 +175,11 @@ def test_page_content_alignment_policy_and_page_header_axes(
         assert window.rename_history_page.findChild(ConstrainedContent) is None
         assert Geometry.SIDEBAR_WIDTH == 184
         window.navigate_to(MainPage.ORGANIZER)
-        assert window.organizer_page.table.width() > 650
+        organizer = window.organizer_page
+        organizer.set_preview(synthetic_preview(tmp_path, 3))
+        qapp.processEvents()
+        assert organizer.table.isVisible()
+        assert organizer.table.width() == organizer.page_header.width() > 650
         window.navigate_to(MainPage.HISTORY)
         splitter = window.rename_history_page.findChild(QSplitter, "renameHistorySplitter")
         assert splitter is not None and splitter.width() > 650

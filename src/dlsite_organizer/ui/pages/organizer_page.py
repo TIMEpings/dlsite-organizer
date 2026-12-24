@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QTableView,
     QToolButton,
@@ -160,7 +161,7 @@ class OrganizerPage(QWidget):
         self.root_input.textChanged.connect(self._input_root_changed)
         self.preview_model.checked_changed.connect(self._update_checks)
         self.table.selectionModel().selectionChanged.connect(self._table_selection_changed)
-        self.table.selectionModel().currentChanged.connect(self._table_selection_changed)
+        self.table.selectionModel().currentChanged.connect(self._current_row_changed)
         self.remove_button.clicked.connect(self.remove_selected)
         self.clear_button.clicked.connect(self.clear_preview)
         self.detail_toggle.toggled.connect(self._detail_expanded_changed)
@@ -168,9 +169,9 @@ class OrganizerPage(QWidget):
         self._update_preview_controls()
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        self._page_layout = QVBoxLayout(self)
+        self._page_layout.setContentsMargins(24, 20, 24, 18)
+        self._page_layout.setSpacing(12)
 
         self.search = PreviewSearch(self)
         self.page_header = PageHeader("整理文件夹", secondary_action=self.search)
@@ -178,7 +179,21 @@ class OrganizerPage(QWidget):
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Fixed,
         )
-        layout.addWidget(self.page_header)
+        self._page_layout.addWidget(self.page_header)
+
+        # Keep Find, Rename and Undo within reach when details or banners grow.
+        self.review_scroll = QScrollArea()
+        self.review_scroll.setWidgetResizable(True)
+        self.review_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.review_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._review_body = QWidget()
+        layout = self._review_layout = QVBoxLayout(self._review_body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        self.review_scroll.verticalScrollBar().setObjectName("reviewScrollBar")
+        self.review_scroll.setWidget(self._review_body)
+        self._review_body.setAutoFillBackground(False)
+        self._page_layout.addWidget(self.review_scroll, 1)
         self._build_directory_input()
         layout.addWidget(self.input_panel)
         self._build_preview_context()
@@ -200,7 +215,7 @@ class OrganizerPage(QWidget):
         self._build_details()
         layout.addWidget(self.detail_panel)
         self._build_footer()
-        layout.addWidget(self.footer)
+        self._page_layout.addWidget(self.footer)
 
         self._feedback_timer = QTimer(self)
         self._feedback_timer.setSingleShot(True)
@@ -379,6 +394,9 @@ class OrganizerPage(QWidget):
 
     def _build_preview_table(self) -> None:
         self.table = QTableView()
+        self._row_scroll_timer = QTimer(self)
+        self._row_scroll_timer.setSingleShot(True)
+        self._row_scroll_timer.timeout.connect(self._reveal_selection)
         self._column_layout_timer = QTimer(self)
         self._column_layout_timer.setSingleShot(True)
         self._column_layout_timer.timeout.connect(self._resize_table_columns)
@@ -400,7 +418,7 @@ class OrganizerPage(QWidget):
         self.preview_model.rowsRemoved.connect(self._schedule_column_layout)
         self.preview_model.dataChanged.connect(self._preview_data_changed)
         # Keep a useful width hint while the empty state hides the table.
-        self.table.setMinimumWidth(680)
+        self.table.setMinimumWidth(600)
         self.table.setSortingEnabled(False)
         self.table.setAcceptDrops(False)
         self.table.viewport().setAcceptDrops(False)
@@ -944,6 +962,12 @@ class OrganizerPage(QWidget):
         self._update_empty_state()
 
     @Slot()
+    def _current_row_changed(self) -> None:
+        self._table_selection_changed()
+        if self.table.currentIndex().isValid():
+            self._row_scroll_timer.start(0)
+
+    @Slot()
     def _table_selection_changed(self) -> None:
         selection = self.table.selectionModel()
         current = self.table.currentIndex()
@@ -1380,8 +1404,25 @@ class OrganizerPage(QWidget):
 
     def _locate_row(self, row: int) -> None:
         if 0 <= row < len(self.state.plans) and not self.is_busy():
-            self.table.selectRow(row)
-            self.table.scrollTo(self.preview_model.index(row, 2))
+            # selectRow() applies held modifiers, so Shift+F3/F8 could otherwise
+            # select hundreds of unrelated rows for the next Remove action.
+            index = self.preview_model.index(row, 0)
+            flags = QItemSelectionModel.SelectionFlag
+            self.table.selectionModel().setCurrentIndex(index, flags.ClearAndSelect | flags.Rows)
+            self.table.scrollTo(index)
+            self._row_scroll_timer.start(0)
+
+    def _reveal_selection(self) -> None:
+        scroll = self.review_scroll
+        if not self.detail_panel.isVisible() or not scroll.verticalScrollBar().maximum():
+            return
+        # After the detail panel changes height, a row may be visible in the
+        # table's own viewport but outside the visible part of the workspace.
+        scroll.ensureWidgetVisible(self.detail_panel, 0, 2)
+        row = self.table.visualRect(self.table.currentIndex())
+        if row.isValid():
+            center = self.table.viewport().mapTo(self._review_body, row.center())
+            scroll.ensureVisible(center.x(), center.y(), 0, row.height() // 2 + 1)
 
     @Slot()
     def _locate_issue(self, *, previous: bool = False) -> None:
@@ -1592,6 +1633,13 @@ class OrganizerPage(QWidget):
     def _detail_expanded_changed(self, expanded: bool) -> None:
         self._detail_user_touched = True
         self._update_detail_expanded(expanded)
+        if expanded:
+            self._row_scroll_timer.stop()
+            QTimer.singleShot(0, self, self._reveal_details)
+
+    def _reveal_details(self) -> None:
+        if self.detail_panel.isVisible() and self.detail_toggle.isChecked():
+            self.review_scroll.ensureWidgetVisible(self.detail_panel, 0, 2)
 
     def _update_detail_expanded(self, expanded: bool) -> None:
         self.detail_content.setVisible(expanded)
@@ -1716,8 +1764,10 @@ class OrganizerPage(QWidget):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._schedule_column_layout()
-        # At the native 1160 x 800 window the page has about 760 px of height.
-        # An expanded diagnostic pane left only 3-4 rows visible in Windows UAT.
+        short = self.height() < 600
+        self._page_layout.setContentsMargins(*(16, 10, 16, 12) if short else (24, 20, 24, 18))
+        self._page_layout.setSpacing(7 if short else 12)
+        self._review_layout.setSpacing(7 if short else 12)
         compact = self.width() < 880 or self.height() < 780
         if compact != self._compact_layout:
             self._compact_layout = compact

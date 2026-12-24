@@ -481,6 +481,7 @@ def test_tab_to_sidebar_keeps_settings_until_a_page_is_chosen(qapp):
             sidebar.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier,
             pos=sidebar.visualItemRect(history).center(),
         )
+        QTest.keyRelease(sidebar, Qt.Key.Key_Control)
         assert window.current_page is MainPage.HISTORY
         assert sidebar.selectedItems() == [history]
     finally:
@@ -630,6 +631,53 @@ def test_unresolved_organizer_link_opens_read_only_transaction_history(
     assert not target.exists()
     window.close()
     database.dispose()
+
+
+def test_short_window_keeps_the_selected_row_and_actions_reachable(qapp, tmp_path):
+    window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
+    page = window.organizer_page
+    window.resize(776, 402)
+    window.show()
+    page.set_preview(synthetic_preview(tmp_path, 100))
+    page.invalidate_preview()
+    try:
+        window.activateWindow()
+        qapp.processEvents()
+        assert window.width() <= 800 and window.height() <= 426
+        assert not window.settings_button.text()
+        assert window.settings_button.accessibleName() == "设置"
+        assert window.navigation_list.horizontalScrollBar().maximum() == 0
+        assert not page.review_scroll.horizontalScrollBar().maximum()
+        assert page.review_scroll.verticalScrollBar().maximum() > 0
+        assert page.review_scroll.geometry().bottom() < page.footer.geometry().top()
+        assert page.footer.geometry().bottom() <= page.rect().bottom()
+        assert page.execute_button.isVisible()
+        page.table.selectRow(2)
+        viewport = page.review_scroll.viewport()
+
+        def selected_row_is_visible():
+            row = page.table.visualRect(page.table.currentIndex())
+            top = page.table.viewport().mapTo(viewport, row.topLeft())
+            return viewport.rect().contains(QRect(top, row.size()))
+
+        wait_until(qapp, selected_row_is_visible)
+        QTest.mouseClick(page.detail_toggle, Qt.MouseButton.LeftButton)
+        wait_until(qapp, lambda: viewport.rect().contains(
+            QRect(page.detail_panel.mapTo(viewport, QPoint()), page.detail_panel.size())
+        ))
+        assert page.detail_title_label.isVisible()
+        assert page.detail_title_label.geometry().bottom() < page.detail_metadata_label.y()
+        assert not page.table.geometry().intersects(page.detail_panel.geometry())
+        QTest.keyClick(window, Qt.Key.Key_2, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyRelease(window, Qt.Key.Key_Control)
+        assert window.current_page is MainPage.LOOKUP
+        window.resize(1160, 800)
+        qapp.processEvents()
+        assert window.settings_button.text() == "设置"
+        assert window.about_button.text() and window.lightweight_button.text()
+        assert window.navigation_list.currentRow() == 1
+    finally:
+        window.close()
 
 
 def test_organizer_minimum_height_keeps_table_and_footer_disjoint(
