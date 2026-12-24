@@ -209,12 +209,20 @@ class QuickActionController(QObject):
                     queue_depth=previous_depth,
                     detail=quick_rename_batch_limit_message(),
                 )
-            identities = tuple(normalized_path_identity(item) for item in normalized_paths)
-            if len(set(identities)) != len(identities):
-                return QuickActionAdmissionResult(
-                    QuickActionAdmissionStatus.REJECTED,
-                    queue_depth=previous_depth,
-                )
+            positions: dict[str, int] = {}
+            for position, item in enumerate(normalized_paths, 1):
+                identity = normalized_path_identity(item)
+                if identity in positions:
+                    return QuickActionAdmissionResult(
+                        QuickActionAdmissionStatus.REJECTED,
+                        queue_depth=previous_depth,
+                        detail=(
+                            f"第 {position} 项与第 {positions[identity]} 项指向同一文件夹，"
+                            "请只选择一次原文件夹。"
+                        ),
+                    )
+                positions[identity] = position
+            identities = tuple(positions)
             if any(identity in self._identities for identity in identities):
                 return QuickActionAdmissionResult(
                     QuickActionAdmissionStatus.DUPLICATE,

@@ -255,6 +255,8 @@ def test_duplicate_identity_inside_batch_is_rejected_without_partial_admission(
     result = controller.submit((path, path.parent / "." / path.name))
 
     assert result.status is QuickActionAdmissionStatus.REJECTED
+    assert result.detail and "第 2 项" in result.detail and "第 1 项" in result.detail
+    assert str(path) not in result.detail
     assert controller.active_request is None
     assert controller.queue_depth == 0
     assert not runners
