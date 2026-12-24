@@ -73,8 +73,10 @@ class CopyableName(WrappedText):
         self._press_position: QPoint | None = None
         self._single_click_timer = QTimer(self)
         self._single_click_timer.setSingleShot(True)
+        self._single_click_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._single_click_timer.setInterval(QApplication.doubleClickInterval())
         self._single_click_timer.timeout.connect(self.copy_requested)
+        self.selectionChanged.connect(self._single_click_timer.stop)
         self.copy_button = _CopyButton(self)
         self.setViewportMargins(0, 0, self.copy_button.width() + 6, 0)
         self.copy_button.clicked.connect(self.copy_requested)

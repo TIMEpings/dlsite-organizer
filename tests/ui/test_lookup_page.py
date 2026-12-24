@@ -3,7 +3,7 @@ from threading import Event
 
 import httpx
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -470,32 +470,6 @@ def test_lookup_page_shows_delivery_freshness(
     page.close()
 
 
-def test_copy_acknowledgement_does_not_replace_freshness(qapp: QApplication) -> None:
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    page._show_result(
-        LookupResult(
-            work=Work(workno="RJ01609020", title="标题"),
-            formatted_name="[RJ01609020] 标题",
-            freshness=LookupFreshness.CACHE_STALE_FALLBACK,
-        )
-    )
-
-    page.show()
-    page.name_output.setFocus()
-    page._copy_feedback_timer.setInterval(20)
-    page.copy_name()
-    icon = page.name_output.copy_button
-    assert icon.accessibleName() == "已复制"
-    assert page.freshness_label.text() == "旧缓存"
-    assert page.copy_feedback.text() == "已复制"
-    assert QApplication.clipboard().text() == "[RJ01609020] 标题"
-    wait_until(qapp, lambda: page.copy_feedback.text() == "")
-    page.name_output.clearFocus()
-    assert icon.isVisible() and icon.accessibleName() == "复制完整名称"
-    assert page.freshness_label.text() == "旧缓存"
-    page.close()
-
-
 def test_lookup_page_provider_text_is_plain_and_name_is_selectable(qapp: QApplication) -> None:
     page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
     page.setStyleSheet(light_stylesheet())
@@ -560,22 +534,6 @@ def test_lookup_primary_controls_tab_order_and_formatted_name_keyboard_activatio
     assert QApplication.clipboard().text() == formatted_name
     assert page.copy_feedback.text() == "已复制"
     assert page.freshness_label.text() == "实时"
-    page.close()
-
-
-def test_formatted_name_enter_activates_complete_copy(qapp: QApplication) -> None:
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    expected = "[RJ00000001] [complete] 名称/完整"
-    page._show_result(
-        LookupResult(work=Work(workno="RJ00000001", title="标题"), formatted_name=expected)
-    )
-    page.show()
-    page.name_output.setFocus()
-    qapp.processEvents()
-    QTest.keyClick(page.name_output, Qt.Key.Key_Return)
-
-    assert QApplication.clipboard().text() == expected
-    assert page.copy_feedback.text() == "已复制"
     page.close()
 
 
@@ -715,216 +673,6 @@ def test_lookup_cover_missing_and_invalid_images_keep_restrained_placeholder(
     page._show_cover(b"not an image")
     assert page.cover_label.text() == "暂无封面"
     assert page.cover_label.size() == initial_size
-    page.close()
-
-
-@pytest.mark.parametrize(("width", "height"), [(960, 640), (1160, 800), (1540, 900)])
-def test_formatted_name_is_focusable_copy_target_and_wraps(
-    qapp: QApplication, width: int, height: int
-) -> None:
-    formatted_name = "[RJ01609020][测试社团]" + "静かな夜の物語与中文故事" * 90
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    page.setStyleSheet(light_stylesheet())
-    page.resize(width, height)
-    page._show_result(
-        LookupResult(
-            work=Work(workno="RJ01609020", title="静かな夜の物語", maker_name="测试社团"),
-            formatted_name=formatted_name,
-        )
-    )
-    page.show()
-    qapp.processEvents()
-
-    heading = next(
-        label
-        for label in page.name_section.findChildren(QLabel)
-        if label.text() == "文件夹名称"
-    )
-    heading_right = heading.mapTo(page.name_section, heading.rect().topRight()).x()
-    content_width = page.name_section.width()
-
-    assert heading_right < content_width
-    assert page.name_output.toPlainText() == formatted_name
-    assert not page.name_output.horizontalScrollBar().maximum()
-    assert not page.name_output.verticalScrollBar().maximum()
-    assert page.name_output.document().size().height() > page.name_output.fontMetrics().height()
-    assert page.name_output.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByKeyboard
-    assert page.name_output.focusPolicy() != Qt.FocusPolicy.NoFocus
-    page.name_output.setFocus()
-    qapp.processEvents()
-    icon = page.name_output.copy_button
-    assert icon.isVisible()
-    assert icon.geometry().right() < page.name_output.width()
-    assert page.name_output.viewport().geometry().right() < icon.geometry().left()
-    QTest.keyClick(page.name_output, Qt.Key.Key_Space)
-    assert QApplication.clipboard().text() == formatted_name
-    assert page.copy_feedback.text() == "已复制"
-    assert page.freshness_label.text() == "实时"
-
-    scroll = page.findChild(QScrollArea)
-    assert scroll is not None
-    assert scroll.horizontalScrollBar().maximum() == 0
-    page.close()
-
-
-def _wait_for_click_copy(qapp: QApplication) -> None:
-    QTest.qWait(QApplication.doubleClickInterval() + 30)
-    qapp.processEvents()
-
-
-def test_formatted_name_single_click_copies_exact_authoritative_value_once(
-    qapp: QApplication,
-) -> None:
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    expected = "[RJ00000001]  复制\u00a0原文 " + "完整格式化名称/" * 12
-    page._show_result(
-        LookupResult(work=Work(workno="RJ00000001", title="标题"), formatted_name=expected)
-    )
-    page.show()
-    qapp.processEvents()
-    copies: list[str] = []
-    clipboard = QApplication.clipboard()
-    connection = clipboard.dataChanged.connect(lambda: copies.append(clipboard.text()))
-    try:
-        QTest.mouseClick(page.name_output.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(20, 8))
-        _wait_for_click_copy(qapp)
-        assert copies == [expected]
-        assert clipboard.text() == expected
-        assert page.copy_feedback.text() == "已复制"
-    finally:
-        clipboard.dataChanged.disconnect(connection)
-        page.close()
-
-
-def test_formatted_name_drag_and_double_click_selection_do_not_copy_whole_value(
-    qapp: QApplication,
-) -> None:
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    expected = "[RJ00000001] selection should survive"
-    page._show_result(
-        LookupResult(work=Work(workno="RJ00000001", title="标题"), formatted_name=expected)
-    )
-    page.show()
-    qapp.processEvents()
-    clipboard = QApplication.clipboard()
-    clipboard.setText("sentinel")
-    y = page.name_output.viewport().height() // 2
-    start = QPoint(4, y)
-    end = QPoint(100, y)
-    QTest.mousePress(page.name_output.viewport(), Qt.MouseButton.LeftButton, pos=start)
-    QTest.mouseMove(page.name_output.viewport(), end, delay=50)
-    QTest.mouseRelease(page.name_output.viewport(), Qt.MouseButton.LeftButton, pos=end)
-    _wait_for_click_copy(qapp)
-    assert clipboard.text() == "sentinel"
-    assert page.name_output.textCursor().hasSelection()
-
-    page.name_output.setTextCursor(page.name_output.cursorForPosition(start))
-    QTest.mouseDClick(
-        page.name_output.viewport(),
-        Qt.MouseButton.LeftButton,
-        pos=QPoint(10, page.name_output.viewport().height() // 2),
-    )
-    _wait_for_click_copy(qapp)
-    assert clipboard.text() == "sentinel"
-    assert page.name_output.textCursor().hasSelection()
-    assert page.name_output.textCursor().selectedText() != expected
-    QTest.keyClick(page.name_output, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
-    assert clipboard.text() == page.name_output.textCursor().selectedText()
-
-    clipboard.setText("right click sentinel")
-    QTest.mouseClick(
-        page.name_output.viewport(),
-        Qt.MouseButton.RightButton,
-        pos=QPoint(20, page.name_output.viewport().height() // 2),
-    )
-    assert clipboard.text() == "right click sentinel"
-    page.close()
-
-
-def test_formatted_name_does_not_copy_while_empty_or_after_query_failure(
-    qapp: QApplication,
-) -> None:
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    QApplication.clipboard().setText("sentinel")
-    page.show()
-    QTest.mouseClick(page.name_output.viewport(), Qt.MouseButton.LeftButton)
-    _wait_for_click_copy(qapp)
-    assert QApplication.clipboard().text() == "sentinel"
-
-    page._show_result(
-        LookupResult(work=Work(workno="RJ00000001", title="标题"), formatted_name="fresh name")
-    )
-    page._clear_result()
-    QTest.mouseClick(page.name_output.viewport(), Qt.MouseButton.LeftButton)
-    _wait_for_click_copy(qapp)
-    assert QApplication.clipboard().text() == "sentinel"
-    page.close()
-
-
-def test_pending_single_click_never_copies_a_replaced_result(qapp: QApplication) -> None:
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    page._show_result(
-        LookupResult(work=Work(workno="RJ00000001", title="first"), formatted_name="first result")
-    )
-    page.show()
-    qapp.processEvents()
-    QApplication.clipboard().setText("sentinel")
-    QTest.mouseClick(page.name_output.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(20, 8))
-    page._show_result(
-        LookupResult(work=Work(workno="RJ00000002", title="second"), formatted_name="second result")
-    )
-    _wait_for_click_copy(qapp)
-
-    assert QApplication.clipboard().text() == "sentinel"
-    assert page.copy_feedback.text() == ""
-    page.close()
-
-
-def test_formatted_name_button_copies_immediately_without_taking_focus(
-    qapp: QApplication,
-) -> None:
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    expected = "[RJ00000001] contextual copy"
-    page._show_result(
-        LookupResult(work=Work(workno="RJ00000001", title="标题"), formatted_name=expected)
-    )
-    page.show()
-    qapp.processEvents()
-
-    icon = page.name_output.copy_button
-    assert icon.isVisible()
-    assert icon.focusPolicy() == Qt.FocusPolicy.NoFocus
-    page.name_output.setFocus()
-    qapp.processEvents()
-    QTest.mouseClick(icon, Qt.MouseButton.LeftButton)
-    assert qapp.focusWidget() is page.name_output
-    assert QApplication.clipboard().text() == expected
-    assert icon.accessibleName() == "已复制"
-    assert page.freshness_label.text() == "实时"
-    page.close()
-
-
-def test_result_replacement_clears_copy_acknowledgement(qapp: QApplication) -> None:
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    page._show_result(
-        LookupResult(work=Work(workno="RJ00000001", title="first"), formatted_name="first name")
-    )
-    page.show()
-    page.name_output.setFocus()
-    page.copy_name()
-    assert page.name_output.copy_button.accessibleName() == "已复制"
-
-    page._show_result(
-        LookupResult(work=Work(workno="RJ00000002", title="second"), formatted_name="second name")
-    )
-    assert page.name_output.copy_button.accessibleName() == "复制完整名称"
-    assert page.copy_feedback.text() == ""
-    QApplication.clipboard().setText("sentinel")
-    assert not page._copy_feedback_timer.isActive()
-    qapp.processEvents()
-    assert QApplication.clipboard().text() == "sentinel"
-    assert page.name_output.copy_button.accessibleName() == "复制完整名称"
-    assert page.freshness_label.text() == "实时"
     page.close()
 
 

@@ -27,9 +27,10 @@ $py = ".\.venv\Scripts\python.exe"
 | 修改点 | 从这里开始 |
 | --- | --- |
 | 设置布局、实时预览 | `tests/ui/test_settings_page.py` |
-| 查询、复制与导航 | `tests/ui/test_lookup_page.py` |
+| 查询、复制与导航 | `tests/ui/test_lookup_page.py`、`tests/ui/test_name_copy.py` |
 | 语言版本、特典搜索 | `tests/ui/test_translation_lookup.py`、`tests/ui/test_bonus_lookup.py` |
 | 扫描与文件夹改名 | `tests/services/test_folder_scanner.py`、`tests/services/test_rename_executor.py` |
+| 特典匹配、范围和续查 | `tests/services/test_bonus_search.py` |
 | 元数据读写 | `tests/persistence`、`tests/services/test_lookup.py` |
 | 右键菜单、实例与队列 | `tests/app` 和 [原生助手](../native/shell_helper/README.md) |
 
