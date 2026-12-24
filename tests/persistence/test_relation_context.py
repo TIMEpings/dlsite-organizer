@@ -80,62 +80,57 @@ def full_universe_service(store: MetadataStore) -> LookupService:
     )
 
 
-@pytest.mark.parametrize("size", [100, 1000, 5000])
 def test_fresh_lookup_never_materializes_unrelated_library(
-    store: MetadataStore,
-    monkeypatch: pytest.MonkeyPatch,
-    size: int,
+    store: MetadataStore, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     populate(store, 20, True)
+    expected = full_universe_service(store).lookup(TARGET)
     rows = [
         dict(
-            workno=f"RJ{number:08}",
-            title="無関係",
-            maker_id=f"M{number}",
-            source="fixture",
-            fetched_at=NOW,
-            observed_at=NOW,
+            workno=f"RJ{number:08}", title="無関係", maker_id=f"M{number}",
+            source="fixture", fetched_at=NOW, observed_at=NOW,
         )
-        for number in range(21, size + 1)
+        for number in range(21, 5001)
     ]
     with store._database.session() as session:
         session.execute(insert(WorkMetadataCache), rows)
         session.execute(insert(MetadataObservation), rows)
         session.commit()
-    service = service_for(store)
+
+    # Count data crossing from SQLite into Python, including projected
+    # columns which never create mapped ORM instances.
+    seen = set()
     counts: Counter[str] = Counter()
-    full_reads = []
-    for name in (
-        "list_all_observations",
-        "list_known_work_summaries",
-        "list_current_relation_pairs",
-    ):
-        spy = Mock(side_effect=AssertionError(f"Unexpected whole-library API: {name}"))
-        monkeypatch.setattr(store, name, spy)
-        full_reads.append(spy)
-    history = service._historical_relations
-    assert history is not None
-    history_spy = Mock(wraps=history.for_work)
-    monkeypatch.setattr(history, "for_work", history_spy)
+
+    def track_text(raw: bytes) -> str:
+        value = raw.decode()
+        if value.startswith("RJ"):
+            seen.add(value)
+        return value
+
+    def query(_connection, cursor, *_args):
+        counts["sql"] += 1
+        if cursor.connection.text_factory is not track_text:
+            monkeypatch.setattr(cursor.connection, "text_factory", track_text)
 
     def loaded(_session, obj):
         counts[type(obj).__name__] += 1
 
-    def query(*_args):
-        counts["sql"] += 1
-
+    engine = store._database._engine
     event.listen(Session, "loaded_as_persistent", loaded)
-    event.listen(store._database._engine, "before_cursor_execute", query)
+    event.listen(engine, "before_cursor_execute", query)
     try:
-        result = service.lookup(TARGET)
+        result = service_for(store).lookup(TARGET)
     finally:
         event.remove(Session, "loaded_as_persistent", loaded)
-        event.remove(store._database._engine, "before_cursor_execute", query)
-    assert all(spy.call_count == 0 for spy in full_reads)
-    assert history_spy.call_count == 1
-    assert counts == {"WorkMetadataCache": 16, "MetadataObservation": 17, "sql": 7}
-    assert result.historical_relations.outgoing
-    assert len(result.candidates) == 9
+        event.remove(engine, "before_cursor_execute", query)
+
+    assert result == expected
+    assert result.historical_relations.outgoing and len(result.candidates) == 9
+    assert TARGET in seen
+    assert seen <= {f"RJ{number:08}" for number in range(1, 15)}
+    assert counts["sql"] <= 7
+    assert counts["WorkMetadataCache"] <= 1 and not counts["MetadataObservation"]
     assert len(store.list_relation_observations(TARGET)) == 3
 
 

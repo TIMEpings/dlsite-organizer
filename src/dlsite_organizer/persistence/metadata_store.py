@@ -435,23 +435,32 @@ class MetadataStore:
             session.commit()
         return tuple(saved)
 
+    @staticmethod
+    def _bonus_candidate_codes(maker_id: str, regist_date: date, days: int):
+        radius = timedelta(days=days)
+        first = regist_date - min(regist_date - date.min, radius)
+        last = regist_date + min(date.max - regist_date, radius)
+
+        def matching(model):
+            day = func.coalesce(model.release_date, func.date(model.regist_datetime))
+            return select(model.workno).where(
+                model.maker_id == maker_id,
+                model.workno.like("RJ%"),
+                day.between(first.isoformat(), last.isoformat()),
+            )
+
+        return matching(WorkMetadataCache).union(matching(MetadataObservation))
+
     def list_bonus_candidate_summaries(
         self, maker_id: str, regist_date: date, *, days: int
     ) -> tuple[KnownWorkSnapshot, ...]:
-        """Reuse the local known-work index, scoped to a maker and registration window."""
-        first = regist_date - timedelta(days=days)
-        last = regist_date + timedelta(days=days)
-        with self._database.session() as session:
-            def matching(model):
-                day = func.coalesce(model.release_date, func.date(model.regist_datetime))
-                return select(model.workno).where(
-                    model.maker_id == maker_id,
-                    model.workno.like("RJ%"),
-                    day.between(first.isoformat(), last.isoformat()),
-                )
+        """Read the current summaries of works observed inside the registration window."""
+        return self._known_work_summaries(self._bonus_candidate_codes(maker_id, regist_date, days))
 
-            worknos = matching(WorkMetadataCache).union(matching(MetadataObservation))
-            return self._known_work_summaries(worknos, session=session)
+    def same_day_bonus_codes(self, maker_id: str, regist_date: date) -> set[str]:
+        """Include same-day historical sightings even if newer metadata has a different date."""
+        with self._database.session() as session:
+            return set(session.scalars(self._bonus_candidate_codes(maker_id, regist_date, 0)))
 
     def latest_bonus_listings(self, worknos: tuple[str, ...]) -> dict[str, MetadataObservation]:
         """Get the latest AJAX listing observation for each requested local work."""
@@ -520,54 +529,36 @@ class MetadataStore:
         """Keep cache/newest-valid-observation authority for a constrained universe."""
         try:
             with (self._database.session() if session is None else nullcontext(session)) as session:
-                cache_query = select(WorkMetadataCache)
-                observation_query = select(MetadataObservation).order_by(
-                    MetadataObservation.observed_at.desc(), MetadataObservation.id.desc()
+                current = WorkMetadataCache
+                history = MetadataObservation
+                cache_query = select(
+                    current.workno, current.title, current.maker_id, current.maker_name,
+                    current.regist_datetime, current.fetched_at,
                 )
+                observation_query = select(
+                    history.workno, history.title, history.maker_id, history.maker_name,
+                    history.regist_datetime, history.observed_at,
+                ).order_by(history.observed_at.desc(), history.id.desc())
                 if worknos is not None:
-                    cache_query = cache_query.where(WorkMetadataCache.workno.in_(worknos))
-                    observation_query = observation_query.where(
-                        MetadataObservation.workno.in_(worknos)
-                    )
-                caches = session.scalars(cache_query).all()
-                observations = session.scalars(observation_query).all()
+                    cache_query = cache_query.where(current.workno.in_(worknos))
+                    observation_query = observation_query.where(history.workno.in_(worknos))
+
+                # Read only the summary columns. Earlier valid history remains
+                # eligible when a cached or newer row cannot be decoded.
                 snapshots: dict[str, KnownWorkSnapshot] = {}
-                for row in caches:
-                    try:
-                        snapshots[row.workno] = KnownWorkSnapshot(
-                            workno=row.workno,
-                            title=row.title,
-                            maker_id=row.maker_id,
-                            maker_name=row.maker_name,
-                            regist_datetime=_as_utc(row.regist_datetime),
-                            source=CandidateSnapshotSource.CURRENT_CACHE,
-                            fetched_at=_as_utc(row.fetched_at),
-                        )
-                    except Exception:
-                        logger.warning(
-                            "Skipping malformed current metadata cache %s",
-                            row.workno,
-                            exc_info=True,
-                        )
-                for row in observations:
-                    if row.workno in snapshots:
-                        continue
-                    try:
-                        snapshots[row.workno] = KnownWorkSnapshot(
-                            workno=row.workno,
-                            title=row.title,
-                            maker_id=row.maker_id,
-                            maker_name=row.maker_name,
-                            regist_datetime=_as_utc(row.regist_datetime),
-                            source=CandidateSnapshotSource.HISTORICAL_OBSERVATION,
-                            observed_at=_as_utc(row.observed_at),
-                        )
-                    except Exception:
-                        logger.warning(
-                            "Skipping malformed historical metadata observation %s",
-                            row.id,
-                            exc_info=True,
-                        )
+                for query, source in (
+                    (cache_query, CandidateSnapshotSource.CURRENT_CACHE),
+                    (observation_query, CandidateSnapshotSource.HISTORICAL_OBSERVATION),
+                ):
+                    for row in session.execute(query.execution_options(yield_per=500)):
+                        if row.workno in snapshots:
+                            continue
+                        try:
+                            snapshots[row.workno] = KnownWorkSnapshot(
+                                **row._mapping, source=source
+                            )
+                        except ValueError:
+                            logger.warning("Ignoring malformed %s for %s", source, row.workno)
                 return tuple(sorted(snapshots.values(), key=lambda item: item.workno))
         except Exception:
             logger.exception("Known metadata summary read failed")

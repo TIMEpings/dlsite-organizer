@@ -391,6 +391,12 @@ class BonusSearchService:
         self, code: str, *, as_bonus: bool = False,
         extra: tuple[BonusMatch, ...] = (),
     ) -> tuple[BonusPair, ...]:
+        return self._pairs(code, self._reviews_for_work(code), as_bonus=as_bonus, extra=extra)
+
+    def _pairs(
+        self, code: str, reviews: dict[tuple[str, str], ManualReviewEvent], *,
+        as_bonus: bool = False, extra: tuple[BonusMatch, ...] = (),
+    ) -> tuple[BonusPair, ...]:
         matches: dict[tuple[str, str], BonusMatch] = {}
         for match in (
             *(self._store.list_limited_bonus_matches(code, as_bonus=as_bonus)
@@ -402,7 +408,6 @@ class BonusSearchService:
                 previous = matches.get(key)
                 if previous is None or _evidence_order(match) > _evidence_order(previous):
                     matches[key] = match
-        reviews = self._reviews_for_work(code)
         for key, review in reviews.items():
             if key[int(as_bonus)] != code:
                 continue
@@ -495,8 +500,8 @@ class BonusSearchService:
             raise ValueError("候选特典编号须与本体编号不同。")
 
         store = self._store
-        pairs = self.pairs_for_work(main)
         decisions = self._reviews_for_work(main)
+        pairs = self._pairs(main, decisions)
         rejected = {pair.match.relation.target_workno for pair in pairs if pair.rejected}
         confirmed = {pair.match.relation.target_workno for pair in pairs if pair.confirmed}
         matches = {
@@ -756,12 +761,9 @@ class BonusSearchService:
 
         def evaluate_local() -> list[str]:
             progress("正在检索本地候选…")
-            same_day = store.list_bonus_candidate_summaries(maker, day, days=0) if (
+            local = store.list_bonus_candidate_summaries(maker, day, days=days) if (
                 store and maker and day
             ) else ()
-            local = store.list_bonus_candidate_summaries(maker, day, days=days) if (
-                days and store and maker and day
-            ) else same_day
             summaries = {item.workno: item for item in local}
             explicit = {code for campaign in campaigns if (code := campaign.workno) is not None}
             titles = {
@@ -786,7 +788,14 @@ class BonusSearchService:
                     code,
                 ),
             )
-            rows = store.latest_bonus_listings(tuple(ordered)) if store and not cancelled() else {}
+            # The range query below already covers any candidates in that interval.
+            outside = tuple(
+                code for code in ordered if range_codes is None or code not in range_codes
+            )
+            rows = (
+                store.latest_bonus_listings(outside)
+                if store and outside and not cancelled() else {}
+            )
             if store and range_codes is not None and not cancelled():
                 for row in store.latest_bonus_listings_in_ranges(range_codes.listing_bounds()):
                     if cancelled():
@@ -809,7 +818,12 @@ class BonusSearchService:
                     evaluate(code, listing, cached=True)
             # The date tolerance expands local evaluation only. Keep the original
             # same-day metadata seeds for individual network requests.
-            online_seeds = {item.workno for item in same_day} | explicit | set(matches)
+            if not network_available or cancelled():
+                return []
+            same_day = set(summaries)
+            if days and store and maker and day and same_day:
+                same_day.intersection_update(store.same_day_bonus_codes(maker, day))
+            online_seeds = same_day | explicit | set(matches)
             if manual:
                 online_seeds.add(manual)
             return [code for code in ordered if code in online_seeds]
@@ -840,7 +854,8 @@ class BonusSearchService:
             )
             explicit_pairs = (
                 set(store.list_current_relation_pairs_for_work(main))
-                if current and persist and store and not request.local_only else set()
+                if current and discovered and persist and store and not request.local_only
+                else set()
             )
             proposed: list[BonusMatch] = []
             for match in resolved:
@@ -877,6 +892,9 @@ class BonusSearchService:
                 store.save_limited_bonus_matches(tuple(proposed))
                 if persist and store and proposed else proposed
             )
+            if not retained:
+                return
+            # A decision made during a search takes priority over a new automatic match.
             latest = self._reviews_for_work(main)
             for match in retained:
                 code = match.relation.target_workno
