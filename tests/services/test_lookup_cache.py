@@ -143,6 +143,45 @@ def open_service(
     return database, store, service
 
 
+def test_organizer_skips_review_queries_but_keeps_the_shared_lookup_cache(tmp_path, monkeypatch):
+    from dlsite_organizer.services.organizer import OrganizerService
+
+    clock = MutableClock(datetime(2026, 8, 30, 10, 0, tzinfo=UTC))
+    work = make_work()
+    provider = SequencedProvider([make_lookup(work, translation_info=make_translation())])
+    database, store, lookup = open_service(tmp_path / "metadata.sqlite3", provider, clock)
+    organizer = OrganizerService(lookup)
+    folders = tmp_path / "folders"
+    (folders / work.workno).mkdir(parents=True)
+    requests = []
+
+    def read_relations(code):
+        requests.append(code)
+        return ()
+
+    monkeypatch.setattr(store, "list_relation_observations", read_relations)
+    try:
+        live = organizer.preview(folders)
+        cached = organizer.preview(folders)
+        assert requests == []
+        result = lookup.lookup(work.workno)
+        assert requests == [work.workno]
+        assert result.candidate_relations is not None
+        assert provider.calls == [work.workno]
+        assert len(store.list_observations(work.workno)) == 1
+        for preview, freshness in (
+            (live, LookupFreshness.LIVE),
+            (cached, LookupFreshness.CACHE_FRESH),
+        ):
+            item = preview.lookups[0].result
+            assert item and item.freshness is freshness
+            assert item.formatted_name == result.formatted_name
+            assert item.translation == result.translation
+            assert preview.plans[0].proposed_name == result.formatted_name
+    finally:
+        database.dispose()
+
+
 def test_cache_miss_saves_live_current_row_and_one_observation(tmp_path: Path) -> None:
     now = datetime(2026, 8, 30, 10, 0, tzinfo=UTC)
     clock = MutableClock(now)
@@ -324,12 +363,14 @@ def test_stale_cache_live_success_replaces_current_row_and_keeps_old_observation
 @pytest.mark.parametrize(
     ("age", "expected_freshness"),
     [
+        (timedelta(seconds=-1), LookupFreshness.LIVE),
+        (timedelta(0), LookupFreshness.CACHE_FRESH),
         (timedelta(hours=1) - timedelta(microseconds=1), LookupFreshness.CACHE_FRESH),
         (timedelta(hours=1), LookupFreshness.LIVE),
         (timedelta(hours=1) + timedelta(microseconds=1), LookupFreshness.LIVE),
     ],
 )
-def test_cache_ttl_boundary_treats_age_at_or_above_ttl_as_stale(
+def test_cache_is_fresh_from_fetch_time_up_to_the_ttl(
     tmp_path: Path,
     age: timedelta,
     expected_freshness: LookupFreshness,

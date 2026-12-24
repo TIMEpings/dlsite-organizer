@@ -112,7 +112,7 @@ class OrganizerService:
         """Pin the lookup configuration before scanning or dispatching a worker."""
         operation = copy(self)
         if isinstance(self._lookup_service, LookupService):
-            operation._lookup_service = self._lookup_service.snapshot()
+            operation._lookup_service = self._lookup_service.organizer_snapshot()
         operation._planner = self._planner.snapshot()
         operation._snapshot_captured = True
         return operation

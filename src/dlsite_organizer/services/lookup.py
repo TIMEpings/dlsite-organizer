@@ -242,6 +242,18 @@ class LookupService:
         with self._settings_lock:
             return copy(self)
 
+    def organizer_snapshot(self) -> LookupService:
+        """Pin lookup inputs for a batch that only uses metadata and naming.
+
+        Cache reads, live writes, provenance and current translation data stay
+        shared. Cross-work searches and review history belong to manual lookup.
+        """
+        batch = self.snapshot()
+        batch._historical_relations = None
+        batch._candidate_relations = None
+        batch._manual_review_service = None
+        return batch
+
     def bonus_search(self) -> BonusSearchService:
         configuration = self.snapshot()._configuration
         provider = configuration.provider
@@ -355,7 +367,7 @@ class LookupService:
             and not force_refresh
             # Bonus scans can save core listing data without the ordinary enrichment.
             and not (require_full_metadata and cached.source == BONUS_SCAN_CACHE_SOURCE)
-            and self._now() - cached.fetched_at < configuration.cache_ttl
+            and timedelta(0) <= self._now() - cached.fetched_at < configuration.cache_ttl
         ):
             return self._result(
                 workno,
@@ -382,7 +394,7 @@ class LookupService:
                 obj,
             ) = self._fetch_work(workno)
         except WorkNotFoundError as exc:
-            raise LookupFailure(LookupFailureKind.NOT_FOUND, f"Work not found: {workno}") from exc
+            raise LookupFailure(LookupFailureKind.NOT_FOUND, f"未找到作品 {workno}。") from exc
         except DlsiteParseError as exc:
             logger.exception("DLsite provider contract failure for %s", workno)
             raise LookupFailure(
@@ -410,14 +422,14 @@ class LookupService:
                 else LookupFailureKind.RESPONSE
             )
             msg = (
-                "连接 DLsite 失败，请检查网络后稍后重试。"
+                "连接 DLsite 失败，请检查网络后重试。"
                 if kind is LookupFailureKind.CONNECTION
                 else "DLsite 返回的数据暂时无法读取，请稍后重试。"
             )
             raise LookupFailure(kind, msg) from exc
         except Exception as exc:
             logger.exception("Unexpected lookup failure for %s", workno)
-            raise LookupFailure(LookupFailureKind.UNEXPECTED, "Unexpected lookup failure") from exc
+            raise LookupFailure(LookupFailureKind.UNEXPECTED, "查询失败，请稍后重试。") from exc
         bonus_evidence = cast(
             BonusEvidenceSnapshot | None,
             getattr(obj, "bonus_evidence", None),

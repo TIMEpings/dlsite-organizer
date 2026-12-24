@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -78,6 +78,20 @@ def test_original_discovers_editions_translators_and_reuses_observations(transla
     repeated = discover(service, service.lookup(ORIGINAL))[-1]
     assert repeated.versions == updates[-1].versions
     assert calls == []
+
+
+def test_clock_rollback_rechecks_future_translation_observations(translation_lookup):
+    service, _, _, calls = translation_lookup
+    result = service.lookup(ORIGINAL)
+    discover(service, result)
+    calls.clear()
+    service._clock = lambda: NOW - timedelta(minutes=1)
+
+    refreshed = discover(service, result)[-1]
+
+    # Parent listings are rechecked. Known translator names need no extra probe.
+    assert refreshed.versions[-1].translators[-1].name == "Second translator"
+    assert calls == [(SIMPLIFIED, PARENT)]
 
 
 @pytest.mark.parametrize("code", [PARENT, CHILD])

@@ -151,7 +151,7 @@ def test_organizer_isolates_one_lookup_failure_and_keeps_result_order(tmp_path: 
         failures={
             "RJ01636949": LookupFailure(
                 LookupFailureKind.CONNECTION,
-                "连接 DLsite 失败，请检查网络后稍后重试。",
+                "连接 DLsite 失败，请检查网络后重试。",
             )
         },
     )

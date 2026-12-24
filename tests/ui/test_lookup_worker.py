@@ -20,7 +20,7 @@ def test_worker_emits_user_safe_service_failure() -> None:
 
     worker.run()
 
-    assert messages == ["连接 DLsite 失败，请检查网络后稍后重试。"]
+    assert messages == ["连接 DLsite 失败，请检查网络后重试。"]
     assert completions == [True]
     assert "internal details" not in messages[0]
 

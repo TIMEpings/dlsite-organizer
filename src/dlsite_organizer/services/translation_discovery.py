@@ -125,7 +125,7 @@ class TranslationDiscovery:
                 cached = local(code)
                 if (
                     cached
-                    and self._clock() - cached.observed_at < self._ttl
+                    and timedelta(0) <= self._clock() - cached.observed_at < self._ttl
                     and (not original_probe or cached.analysis.editions is not None)
                 ):
                     continue
