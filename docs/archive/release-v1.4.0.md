@@ -53,8 +53,8 @@
 
 复用的实际证据：
 
-- [candidate-02 acceptance](../research/release-convergence/candidate-02/evidence/acceptance.json)、[migration results](../research/release-convergence/candidate-02/evidence/migration-results.json)：fresh 与三种合成旧 profile，原记录值、sentinel、SQLite 完整性、forward/Undo 恢复提示与门禁、重启保持；不是注入崩溃或自动恢复认证。
-- [candidate-03 最终报告](../research/release-convergence/candidate-03/FINAL_REPORT.md)：204 文件 ZIP/onedir/extraction 一致，81 x64 PE、单个 GUI Helper、许可/branding/CA 与 verified TLS smoke、隔离离线启动退出、有限 UI 观察。ZIP 56,624,427 bytes，SHA-256 `e9cab5eadc1af3fb968a71f4a5e74b9ed97a80820a68cce49d7cfbfce5ebd82b`；本次只读重算一致。
+- candidate-02 acceptance (`research/release-convergence/candidate-02/evidence/acceptance.json`)、migration results (`research/release-convergence/candidate-02/evidence/migration-results.json`)：fresh 与三种合成旧 profile，原记录值、sentinel、SQLite 完整性、forward/Undo 恢复提示与门禁、重启保持；不是注入崩溃或自动恢复认证。
+- candidate-03 最终报告 (`research/release-convergence/candidate-03/FINAL_REPORT.md`)：204 文件 ZIP/onedir/extraction 一致，81 x64 PE、单个 GUI Helper、许可/branding/CA 与 verified TLS smoke、隔离离线启动退出、有限 UI 观察。ZIP 56,624,427 bytes，SHA-256 `e9cab5eadc1af3fb968a71f4a5e74b9ed97a80820a68cce49d7cfbfce5ebd82b`；本次只读重算一致。
 - 用户本次明确报告的五项 Pilot：正常启动与主 UI；设置字形/悬停；真正 Explorer 菜单可见；一次合成目录菜单调用且结果可接受；正常移除注册与退出。作为 user-reported 接受证据保留，不改写 Codex 先前菜单不可见或自动化失败，也不扩展为全部边界/成功重命名证明。
 
 上述生产组件相对 candidate-03 未再修改；版本变更会改变包身份与字节，旧 ZIP 不可重命名冒充 v1.4.0。
@@ -85,7 +85,7 @@
 | Explorer/Helper | 用户菜单/单次调用 Pilot 接受；I1–I4 的全部 warm/cold、worker/journal 关联、32/33、FIFO/dedupe 等组合仍 PARTIAL/未验证；I5 全部真实拖放路径未验证。发布前须取得所缺证据或明确覆盖范围/风险决定；本次不授权注册或再次研究 |
 | DPI/小工作区/字体 | D2/D3 仍 PARTIAL，D4–D6 的原 BLOCKED/未完成状态不变；不能以模拟 DPI 或单个字形测试代替物理显示可用性。建议仅声明已观察配置，其余需明确支持范围决定 |
 | 辅助功能 | A1 PARTIAL、A2 BLOCKED，完整屏幕阅读器体验与人类归因未验收；不能宣称无障碍合规或全面支持 |
-| 其他原强制门禁 | 以 [原矩阵](../research/phase11c-r10-candidate-com-integration/UPDATED_ORIGINAL_GATE_MATRIX.md) 的实际记录及后续窄范围证据为准；其他 W/UI/S 未完成部分保留，不能默认为 PASS。此处未复制/重建矩阵或豁免要求 |
+| 其他原强制门禁 | 以 原矩阵 (`research/phase11c-r10-candidate-com-integration/UPDATED_ORIGINAL_GATE_MATRIX.md`) 的实际记录及后续窄范围证据为准；其他 W/UI/S 未完成部分保留，不能默认为 PASS。此处未复制/重建矩阵或豁免要求 |
 | 已确认产品阻断 | 当前未建立新的 release-blocking 产品/升级兼容缺陷；candidate-01 greenlet 阻断已有接受修复。现存 offscreen 高度失败需如实披露 |
 | 正式身份 | 版本选择已定 1.4.0；新 artifact 尚不存在，须批准一次构建。HEAD+dirty source manifest 可供本地构建；正式发布需另行授权固定源提交、tag 与 artifact 关系，禁止仅标注旧 HEAD 代表全部源码 |
 

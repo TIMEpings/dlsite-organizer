@@ -207,7 +207,7 @@ identity sets, no per-row widgets and no resizeColumnsToContents remain.
 
 ## N. Native Windows UAT
 
-Evidence: [native JSON](H:/GitProjects/dlsite-organizer/research/phase64-native-93fb497d/evidence.json).
+Evidence: native JSON (`research/phase64-native-93fb497d/evidence.json`).
 All mutations used newly created ignored research directories and a sandbox journal.
 The metadata provider was offline; the shared provider rejects live requests.
 
@@ -223,12 +223,12 @@ The metadata provider was offline; the shared provider rejects live requests.
 
 Screenshots:
 
-- [Checkbox states](H:/GitProjects/dlsite-organizer/research/phase64-native-93fb497d/01-checkbox-normal-selected-focus.png)
-- [Disabled checks](H:/GitProjects/dlsite-organizer/research/phase64-native-93fb497d/02-checkbox-disabled-checked.png)
-- [Multi-selection](H:/GitProjects/dlsite-organizer/research/phase64-native-93fb497d/04-context-multiple.png)
-- [Context menu](H:/GitProjects/dlsite-organizer/research/phase64-native-93fb497d/menu.png)
-- [Canonical scoped result](H:/GitProjects/dlsite-organizer/research/phase64-native-93fb497d/05-canonical-scoped-completed.png)
-- [Manual rediscovery](H:/GitProjects/dlsite-organizer/research/phase64-native-93fb497d/06-explicit-rescan.png)
+- Checkbox states (`research/phase64-native-93fb497d/01-checkbox-normal-selected-focus.png`)
+- Disabled checks (`research/phase64-native-93fb497d/02-checkbox-disabled-checked.png`)
+- Multi-selection (`research/phase64-native-93fb497d/04-context-multiple.png`)
+- Context menu (`research/phase64-native-93fb497d/menu.png`)
+- Canonical scoped result (`research/phase64-native-93fb497d/05-canonical-scoped-completed.png`)
+- Manual rediscovery (`research/phase64-native-93fb497d/06-explicit-rescan.png`)
 
 The first probe completed/saved evidence but stdout failed on a GBK-only Japanese
 character. The tool now writes Unicode JSON to disk and ASCII-escaped stdout; its
@@ -341,7 +341,7 @@ Migration**. Neither phase has been started.
 
 Final status, `git log -14 --oneline`, and `git diff HEAD^..HEAD --stat` are saved
 after the final commit in
-[repository evidence](H:/GitProjects/dlsite-organizer/research/phase64-final-repository.txt)
+repository evidence (`research/phase64-final-repository.txt`)
 and linked in the final response. Final branch is main; `git status --short` is
 empty after the three focused commits. No push, tag, publishing, release, Explorer registration,
 or real-library mutation was performed.

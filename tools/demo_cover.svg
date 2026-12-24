@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600">
+  <title>海辺の図書室 — fictional artwork for the desktop preview</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.15" y2="1">
+      <stop stop-color="#34467E"/><stop offset=".55" stop-color="#838ED4"/>
+      <stop offset=".85" stop-color="#F5ADC5"/><stop offset="1" stop-color="#FFD9AC"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2=".1" y2="1">
+      <stop stop-color="#A6B5EA"/><stop offset=".32" stop-color="#7C8ADB"/>
+      <stop offset="1" stop-color="#333F87"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H960V386H0Z"/>
+  <circle cx="644" cy="319" r="100" fill="#FFDEE1" opacity=".18"/>
+  <circle cx="644" cy="319" r="78" fill="#FFF1C5"/>
+  <path fill="#FFDDDC" opacity=".65" d="M0 302q55 -8 72 2q34 -9 70 -4l18 6l96 4H0ZM330 281h85q37 -10 59 -7t34 5l55 5H330ZM710 238q66 -14 90 -10l35 8l125 2v7H710Z"/>
+  <path fill="#838AC5" d="M0 328l70 2 47 13 57 1 40 14 87 5 63 25H0ZM960 321l-115 18 -44 15 -34 -1 -81 33 274 8Z"/>
+  <path fill="#646DB0" d="M0 338l89 16 21 11 64 1 77 21H0ZM960 358l-104 4 -21 12 -77 10H960Z"/>
+  <path fill="url(#water)" d="M0 382H960V600H0Z"/>
+  <g fill="none" stroke-linecap="round">
+    <path stroke="#FFEDDC" stroke-width="4" d="M565 386h155m-139 9h110m-97 8h73m18 0h11m-133 11h158m-112 12h62m-94 8h112m-91 16h59m-83 18h78m-51 24h46m-89 14h61m-18 24h49"/>
+    <path stroke="#CBD2FF" stroke-width="3" opacity=".72" d="M60 404h73m48 24h92m95 -12h30m48 29h78m-403 35h155m-34 18h109m188 -14h26m-52 41h56m143 -51h120M360 571h90"/>
+    <path stroke="#343B78" stroke-width="6" d="M714 166q20 -3 30 11q1 -17 23 -22M596 201q15 -2 21 7q3 -11 16 -12M796 110q16 1 21 12q5 -11 22 -10"/>
+  </g>
+  <g fill="#FFFBE9">
+    <circle cx="52" cy="60" r="3"/><circle cx="410" cy="112" r="2"/><circle cx="814" cy="182" r="3"/>
+    <circle cx="692" cy="85" r="2"/><circle cx="884" cy="48" r="2"/><circle cx="260" cy="77" r="3"/>
+    <path d="M562 59l3 14 13 4 -13 3 -3 14 -4 -14 -13 -3 13 -4Z"/>
+  </g>
+  <path fill="#293A70" d="M0 469l123 39 74 -10 84 40 66 4 101 58H0ZM960 392l-45 11 -42 28 -31 2 -40 53 -66 19 -41 42 -50 5 -83 48h398Z"/>
+  <path fill="#F6D6D3" d="M829 332h50l12 105h-79Z"/>
+  <path fill="#9A699D" d="M860 332h19l12 105h-32Z"/>
+  <path fill="#F7A07B" d="M824 364h59l2 18h-64Z"/>
+  <path fill="#273061" d="M812 326h79v9h-79Zm8 -29 31 -23 32 23Zm29 -40h4v24h-4Zm-19 40h44v29h-44Zm6 104h12v34h-12Z"/>
+  <path fill="#FFE69F" d="M835 302h14v20h-14Zm19 0h14v20h-14Z"/>
+  <path fill="#1B2854" d="M0 514l130 13 58 28 45 -2 109 47H0ZM960 428l-65 20 -30 40 -80 12 -98 100h273Z"/>
+  <g fill="#FFF9EB" font-family="Yu Gothic UI, Microsoft YaHei" font-weight="600">
+    <text x="81" y="139" font-size="22" letter-spacing="7">AMANE RECORDS</text>
+    <text x="74" y="234" font-size="76">海辺の図書室</text>
+  </g>
+  <path stroke="#FFDAB5" stroke-width="3" d="M83 265h153"/>
+</svg>

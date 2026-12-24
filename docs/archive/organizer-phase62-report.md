@@ -142,7 +142,7 @@ No planner, service, journal gate, database or settings contract changed.
 Host: **Windows 11 Pro**, Qt platform `windows`, native **DPR 1.25 / 125%**.
 All captures and worker data use disposable ignored sandbox fixtures.
 
-Evidence: [JSON and capture index](../research/phase62-native-c4aafdbf/evidence.json).
+Evidence: JSON and capture index (`research/phase62-native-c4aafdbf/evidence.json`).
 
 | Required inspection | Result |
 |---|---|
@@ -260,4 +260,4 @@ No concrete remaining implementation defect was identified and no next phase was
 Branch remains `main`; working tree clean after both local commits.
 The outputs of `git status --short`, `git log -12 --oneline` and
 `git diff HEAD^..HEAD --stat` are preserved in
-[repository-final.txt](../research/phase62-native-c4aafdbf/repository-final.txt).
+repository-final.txt (`research/phase62-native-c4aafdbf/repository-final.txt`).

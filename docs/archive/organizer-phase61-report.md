@@ -206,7 +206,7 @@ current observations, not timing assertions or identical-method historical speed
 is constant work across five columns. Single checkbox/current-row changes do not scan all rows;
 delegates paint visible cells and use simple vector marks rather than per-paint icon allocation.
 Reproduce with `python tools/benchmark_organizer_preview.py`.
-Raw measurements: [benchmark.json](../research/phase61-native-57271903/benchmark.json).
+Raw measurements: benchmark.json (`research/phase61-native-57271903/benchmark.json`).
 
 ## N. Native Windows UAT
 
@@ -220,18 +220,18 @@ human visual approval is still pending.
 
 | Scenario | Result | Evidence |
 |---|---|---|
-| Fresh first real worker scan, no resize | PASS | [First scan](../research/phase61-native-57271903/01-first-scan.png); sum=viewport=925 px |
+| Fresh first real worker scan, no resize | PASS | First scan (`research/phase61-native-57271903/01-first-scan.png`); sum=viewport=925 px |
 | Second accepted scan | PASS | Same widths as first scan; no intervening resize |
-| Normal populated | PASS | [Normal/focus](../research/phase61-native-57271903/02-normal-checkbox-focus.png) |
-| Checkbox checked/unchecked/current/selected | PASS | [Normal/focus](../research/phase61-native-57271903/02-normal-checkbox-focus.png) |
-| Disabled checked and unchecked projection | PASS | [Stale projection](../research/phase61-native-57271903/04-disabled-check-projection.png) |
-| Mixed READY/warning/conflict/ambiguous/lookup/invalid | PASS | [Mixed statuses](../research/phase61-native-57271903/03-mixed-status-warning-detail.png) |
-| Expanded error plus independent warning | PASS | [Expanded diagnostics](../research/phase61-native-57271903/03b-expanded-diagnostics.png) |
-| Near minimum, 960 x 680 | PASS | [Near minimum](../research/phase61-native-57271903/05-near-minimum.png) |
+| Normal populated | PASS | Normal/focus (`research/phase61-native-57271903/02-normal-checkbox-focus.png`) |
+| Checkbox checked/unchecked/current/selected | PASS | Normal/focus (`research/phase61-native-57271903/02-normal-checkbox-focus.png`) |
+| Disabled checked and unchecked projection | PASS | Stale projection (`research/phase61-native-57271903/04-disabled-check-projection.png`) |
+| Mixed READY/warning/conflict/ambiguous/lookup/invalid | PASS | Mixed statuses (`research/phase61-native-57271903/03-mixed-status-warning-detail.png`) |
+| Expanded error plus independent warning | PASS | Expanded diagnostics (`research/phase61-native-57271903/03b-expanded-diagnostics.png`) |
+| Near minimum, 960 x 680 | PASS | Near minimum (`research/phase61-native-57271903/05-near-minimum.png`) |
 | Wider/narrower/maximize/restore | PASS | Native harness geometry assertions |
 
 Reproduce with `python tools/inspect_organizer_phase61.py`.
-[Native evidence JSON](../research/phase61-native-57271903/evidence.json) includes dimensions,
+Native evidence JSON (`research/phase61-native-57271903/evidence.json`) includes dimensions,
 column widths and capture paths. Review copies are preserved under ignored `research/`.
 
 ## O. Files changed
@@ -297,7 +297,7 @@ IMPLEMENTATION PASS — HUMAN VISUAL ACCEPTANCE PENDING
 - `90de301` — `fix: correct organizer table interaction visuals`.
 - `style: refine organizer review presentation` — the commit containing this report;
   its exact SHA is recorded in the completion response and
-  [final repository snapshot](../research/phase61-native-57271903/repository-final.txt).
+  final repository snapshot (`research/phase61-native-57271903/repository-final.txt`).
 
 Phase 6 commit was not amended. Commits remain local on `main`.
 
@@ -312,4 +312,4 @@ No additional Phase 6.1.x correction is proposed before reviewing the native cap
 Working tree: **clean** after the two focused commits. Branch remains `main`.
 The post-commit outputs of `git status --short`, `git log -12 --oneline` and
 `git diff HEAD^..HEAD --stat` are preserved verbatim in
-[repository-final.txt](../research/phase61-native-57271903/repository-final.txt).
+repository-final.txt (`research/phase61-native-57271903/repository-final.txt`).

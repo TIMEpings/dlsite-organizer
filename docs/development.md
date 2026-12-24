@@ -1,0 +1,67 @@
+# 在 Windows 上开发
+
+[文档目录](README.md) · [架构](architecture.md) · [发布检查](release-checklist.md)
+
+## 运行源码
+
+在仓库根目录使用 PowerShell 7 和 x64 Python 3.12。下面的命令使用虚拟环境内的解释器，无需激活环境。
+
+```powershell
+py -3.12 -m venv .venv
+$py = ".\.venv\Scripts\python.exe"
+& $py -m pip install -e ".[dev,package]"
+& $py -m dlsite_organizer
+```
+
+源码和便携版默认共用当前用户的数据目录与单实例锁。想看界面，或确认两种模式都能启动，可以直接用下面的工具。它们在临时目录中运行，预览使用虚构作品，无需访问 DLsite。
+
+```powershell
+& $py tools/preview_desktop.py --output build/desktop-preview
+& $py tools/smoke_windows.py
+```
+
+## 选择测试
+
+开发时先运行与改动相关的用例。修复问题时，尽量用一条可复现原问题的操作或数据来验证结果。
+
+| 修改点 | 从这里开始 |
+| --- | --- |
+| 设置布局、实时预览 | `tests/ui/test_settings_page.py` |
+| 查询、复制与导航 | `tests/ui/test_lookup_page.py` |
+| 扫描与文件夹改名 | `tests/services/test_folder_scanner.py`、`tests/services/test_rename_executor.py` |
+| 元数据读写 | `tests/persistence`、`tests/services/test_lookup.py` |
+| 右键菜单、实例与队列 | `tests/app` 和 [原生助手](../native/shell_helper/README.md) |
+
+```powershell
+& $py -m pytest tests/ui/test_settings_page.py -q
+& $py -m pytest tests/services -k "undo or rename" -q
+```
+
+涉及字号、间距或自绘控件时，用实际窗口核对中文和日文的长标题、焦点、最小窗口与系统缩放。也可以临时设置 `QT_SCALE_FACTOR=1.5` 复查布局。默认 UI 测试使用 Qt 离屏平台。
+
+### 完整离线检查
+
+```powershell
+& .\.venv\Scripts\ruff.exe check .
+& .\.venv\Scripts\pyright.exe
+& $py -m pip check
+& $py -m pytest -q --durations=10
+```
+
+`pyproject.toml` 默认排除访问真实服务的 `integration` 用例。查看跳过原因时注意区分以下环境条件。
+
+- **缺少原生客户端**　先按[构建说明](../native/shell_helper/README.md)生成 `build/native/shell_helper/bin/shell_helper_interop_client.exe`。使用单独的打包目录时，将环境变量 `DLSITE_NATIVE_INTEROP_CLIENT` 指向其中的 `native-build/bin/shell_helper_interop_client.exe`。
+- **Windows 错误 1314**　部分用例要实际创建符号链接。需要完整覆盖时，请在具有创建符号链接权限的环境中运行这些用例。目录联接和符号链接各有测试，无法彼此替代。
+
+## 比较性能
+
+在同一台机器上使用相同参数，比较多轮中位数。各脚本使用本地样本，耗时不含真实网络请求。
+
+```powershell
+& $py tools/benchmark_cached_preview.py --works 10000 --folders 20
+& $py tools/benchmark_organizer_append.py
+& $py tools/benchmark_organizer_rename.py
+& $py tools/benchmark_organizer_preview.py
+```
+
+第一个脚本还会输出 SQL 语句数量。最后一个脚本加上 `--interactive 5000` 可打开含 5,000 行的窗口，手动体验查找、滚动和勾选。
