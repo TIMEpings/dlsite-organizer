@@ -10,7 +10,7 @@ from enum import StrEnum
 
 from dlsite_organizer.domain.relation import RelationType, TranslationRole
 from dlsite_organizer.domain.work import Availability, TranslationAttribution
-from dlsite_organizer.persistence.metadata_store import MetadataStore
+from dlsite_organizer.persistence.metadata_store import MetadataSample, MetadataStore
 from dlsite_organizer.providers.dlsite.client import BONUS_BATCH_SIZE, DlsiteProvider
 from dlsite_organizer.providers.dlsite.exceptions import DlsiteProviderError, WorkNotFoundError
 from dlsite_organizer.providers.dlsite.sources import TranslationInfoSource
@@ -143,6 +143,7 @@ class TranslationDiscovery:
                 failed.update(pending)
                 online = False
                 return
+            samples: list[MetadataSample] = []
             for code, listing in batch.listings.items():
                 info = listing.translation_info
                 seen = self._clock()
@@ -155,14 +156,16 @@ class TranslationDiscovery:
                     listing.work.availability,
                 )
                 if self._store is not None:
-                    self._store.append_observation(
-                        listing.work,
-                        info,
+                    samples.append(MetadataSample(
+                        work=listing.work,
+                        translation_info=info,
                         source=listing.source,
                         observed_at=seen,
                         translation_attribution=listing.translation_attribution,
                         core_source=listing.core_source,
-                    )
+                    ))
+            if self._store is not None:
+                self._store.record(samples, cache=False)
             if batch.malformed:
                 online = False
 

@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text
 
 from dlsite_organizer.domain.relation import Confidence, EvidenceType, RelationType, TranslationRole
 from dlsite_organizer.domain.work import AgeCategory, TranslationAttribution, Work
@@ -531,35 +532,29 @@ def test_live_ajax_and_html_append_once_but_fresh_stale_and_failed_lookups_do_no
 
 
 def test_metadata_persistence_failures_do_not_turn_live_lookup_into_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    now = datetime(2026, 8, 30, 10, 0, tzinfo=UTC)
-    clock = MutableClock(now)
-    provider = SequencedProvider([make_lookup(make_work())])
-    database, store, _service = open_service(tmp_path / "metadata.sqlite3", provider, clock)
+    clock = MutableClock(datetime(2026, 8, 30, 10, 0, tzinfo=UTC))
+    work = make_work()
+    provider = SequencedProvider([make_lookup(work)])
+    database, store, service = open_service(tmp_path / "metadata.sqlite3", provider, clock)
+    try:
+        with database.session() as session:
+            for table in ("work_metadata_cache", "metadata_observations"):
+                session.execute(text(f"""
+                    CREATE TRIGGER block_{table} BEFORE INSERT ON {table}
+                    BEGIN SELECT RAISE(ABORT, 'blocked {table}'); END
+                """))
+            session.commit()
 
-    def fail_save(*_args: object, **_kwargs: object) -> None:
-        raise RuntimeError("cache disk failure")
-
-    def fail_append(*_args: object, **_kwargs: object) -> None:
-        raise RuntimeError("observation disk failure")
-
-    monkeypatch.setattr(store, "save", fail_save)
-    monkeypatch.setattr(store, "append_observation", fail_append)
-    service = LookupService(
-        provider,
-        NamingService(),
-        metadata_store=store,
-        clock=clock,
-    )
-
-    result = service.lookup("RJ01609020")
-
-    assert isinstance(result, LookupResult)
-    assert result.freshness is LookupFreshness.LIVE
-    assert "Metadata cache persistence failed" in caplog.text
-    assert "Metadata observation persistence failed" in caplog.text
-    database.dispose()
+        result = service.lookup(work.workno)
+        assert isinstance(result, LookupResult)
+        assert result.freshness is LookupFreshness.LIVE and result.work == work
+        assert store.get(work.workno) is None and not store.list_observations(work.workno)
+        assert "blocked work_metadata_cache" in caplog.text
+        assert "blocked metadata_observations" in caplog.text
+    finally:
+        database.dispose()
 
 
 def test_restart_returns_fresh_cache_without_process_memory_or_provider_call(

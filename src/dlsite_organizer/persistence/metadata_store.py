@@ -1,7 +1,6 @@
 """Persistence for current metadata cache and append-only observations."""
 
 from __future__ import annotations
-# ruff: noqa
 
 import json
 import logging
@@ -13,15 +12,34 @@ from datetime import UTC, date, datetime, timedelta
 from itertools import batched
 from typing import cast
 
-from sqlalchemy import DateTime, Integer, String, Text, UniqueConstraint, and_, case, func, or_, select, text
-from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import (
+    DateTime,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    and_,
+    case,
+    func,
+    or_,
+    select,
+    text,
+)
+from sqlalchemy.dialects.sqlite import Insert, insert
+from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from dlsite_organizer.domain.bonus import (
-    AJAX_TITLE_CROSS_VALIDATION, BonusEvidenceSnapshot, BonusListingSnapshot, BonusMatch,
+    AJAX_TITLE_CROSS_VALIDATION,
+    BonusEvidenceSnapshot,
+    BonusListingSnapshot,
+    BonusMatch,
 )
+from dlsite_organizer.domain.candidate import CandidateSnapshotSource, KnownWorkSnapshot
 from dlsite_organizer.domain.manual_review import (
-    CandidateEvidenceSnapshot, ManualRelationType, canonical_pair,
+    CandidateEvidenceSnapshot,
+    ManualRelationType,
+    canonical_pair,
 )
 from dlsite_organizer.domain.relation import Confidence
 from dlsite_organizer.domain.work import (
@@ -33,7 +51,6 @@ from dlsite_organizer.domain.work import (
     normalize_age_category,
     normalize_language_code,
 )
-from dlsite_organizer.domain.candidate import CandidateSnapshotSource, KnownWorkSnapshot
 from dlsite_organizer.persistence.database import Base, Database
 from dlsite_organizer.persistence.manual_reviews import ManualRelationReviewRecord
 from dlsite_organizer.providers.dlsite.sources import TranslationInfoSource
@@ -177,6 +194,45 @@ class RelationObservation:
     observed_at: datetime
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MetadataSample:
+    """One listing as seen in a provider response, before applying cache precedence."""
+
+    work: Work
+    translation_info: TranslationInfoSource | None
+    source: str
+    observed_at: datetime
+    work_type: str | None = None
+    age_category: str | int | None = None
+    regist_datetime: datetime | None = None
+    translation_attribution: TranslationAttribution | None = None
+    core_source: str | None = None
+    metadata_source: str | None = None
+    bonus_evidence: BonusEvidenceSnapshot | None = None
+    bonus_listing: BonusListingSnapshot | None = None
+
+    def common_fields(self) -> dict[str, object]:
+        work = self.work
+        return dict(
+            workno=work.workno, title=work.title, maker_id=work.maker_id,
+            maker_name=work.maker_name, release_date=work.release_date,
+            regist_datetime=_as_utc(self.regist_datetime or work.regist_datetime),
+            series_name=work.series_name, cvs_json=json.dumps(work.cvs, ensure_ascii=False),
+            tags_json=json.dumps(work.tags, ensure_ascii=False),
+            availability=work.availability.value,
+            age_category=_storage_age_category(self.age_category, work.age_category),
+            language=_storage_language(work.language),
+            translation_json=(
+                self.translation_info.model_dump_json() if self.translation_info else None
+            ),
+            translation_attribution_json=(
+                self.translation_attribution.model_dump_json()
+                if self.translation_attribution else None
+            ),
+            core_source=self.core_source, metadata_source=self.metadata_source,
+        )
+
+
 class MetadataStore:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -213,7 +269,9 @@ class MetadataStore:
                         try:
                             result[row.workno] = self._decode_cache(row, bonus_json, observed_at)
                         except (ValueError, TypeError):
-                            logger.warning("Ignoring malformed cache for %s", row.workno, exc_info=True)
+                            logger.warning(
+                                "Ignoring malformed cache for %s", row.workno, exc_info=True
+                            )
         except Exception:
             logger.exception("Metadata cache read failed for %d works", len(worknos))
         return result
@@ -315,7 +373,8 @@ class MetadataStore:
             if automatic:
                 session.execute(text("BEGIN IMMEDIATE"))
             has_reviews = automatic and bool(session.scalar(text(
-                "SELECT 1 FROM sqlite_master WHERE name = 'manual_relation_reviews' AND type = 'table'"
+                "SELECT 1 FROM sqlite_master "
+                "WHERE name = 'manual_relation_reviews' AND type = 'table'"
             )))
             for match in matches:
                 relation = match.relation
@@ -326,7 +385,9 @@ class MetadataStore:
                     events = session.scalars(select(reviews).where(
                         reviews.workno_a == a, reviews.workno_b == b,
                     ).order_by(reviews.reviewed_at.desc(), reviews.id.desc())).all()
-                    if _blocks_automatic_bonus(events, relation.source_workno, relation.target_workno):
+                    if _blocks_automatic_bonus(
+                        events, relation.source_workno, relation.target_workno,
+                    ):
                         relation = relation.model_copy(update={
                             "detection_source": next(
                                 (item.attributes["source"] for item in relation.evidence
@@ -343,7 +404,9 @@ class MetadataStore:
                     match_json=match.model_dump_json(),
                 )
                 incoming = statement.excluded
-                was_direct = func.json_extract(table.match_json, "$.relation.confidence") == "confirmed"
+                was_direct = (
+                    func.json_extract(table.match_json, "$.relation.confidence") == "confirmed"
+                )
                 was_auto = (
                     func.json_extract(table.match_json, "$.relation.detection_source")
                     == AJAX_TITLE_CROSS_VALIDATION
@@ -463,7 +526,9 @@ class MetadataStore:
                 )
                 if worknos is not None:
                     cache_query = cache_query.where(WorkMetadataCache.workno.in_(worknos))
-                    observation_query = observation_query.where(MetadataObservation.workno.in_(worknos))
+                    observation_query = observation_query.where(
+                        MetadataObservation.workno.in_(worknos)
+                    )
                 caches = session.scalars(cache_query).all()
                 observations = session.scalars(observation_query).all()
                 snapshots: dict[str, KnownWorkSnapshot] = {}
@@ -515,7 +580,10 @@ class MetadataStore:
         only constrain work identities: complete effective snapshots are then
         selected using the same authority rules as the full-universe API.
         """
-        from dlsite_organizer.services.candidate_relations import maker_identity_key, normalize_maker_name
+        from dlsite_organizer.services.candidate_relations import (
+            maker_identity_key,
+            normalize_maker_name,
+        )
 
         source = next(iter(self._known_work_summaries((workno,))), None)
         if source is None or (identity := maker_identity_key(source)) is None:
@@ -524,7 +592,9 @@ class MetadataStore:
             with self._database.session() as session:
                 # This stateless function reproduces Python's NFKC/strip rule.
                 # It stores no metadata or derived results and changes no schema.
-                connection = cast(sqlite3.Connection, session.connection().connection.driver_connection)
+                connection = cast(
+                    sqlite3.Connection, session.connection().connection.driver_connection
+                )
                 connection.create_function(
                     "dlsite_normalize_maker_name", 1, normalize_maker_name, deterministic=True
                 )
@@ -588,56 +658,38 @@ class MetadataStore:
             return row
 
     def list_current_relation_pairs_for_work(self, workno: str) -> tuple[tuple[str, str], ...]:
-        """Return current confirmed exclusions involving this work only."""
-        from dlsite_organizer.services.translation_relations import TranslationRelationService
-
-        pairs: set[tuple[str, str]] = set()
-        try:
-            translator = TranslationRelationService()
-            with self._database.session() as session:
-                rows = session.execute(
-                    select(WorkMetadataCache.workno, WorkMetadataCache.translation_json).where(
-                        _relation_context_predicate(WorkMetadataCache, workno)
-                    )
-                )
-                for row in rows:
-                    if not row.translation_json:
-                        continue
-                    try:
-                        info = TranslationInfoSource.model_validate(json.loads(row.translation_json))
-                        for relation in translator.analyze(row.workno, info).relations:
-                            if workno in (relation.source_workno, relation.target_workno):
-                                left, right = sorted((relation.source_workno, relation.target_workno))
-                                pairs.add((left, right))
-                    except Exception:
-                        logger.warning("Skipping malformed current translation cache %s", row.workno)
-            return tuple(sorted(pairs))
-        except Exception:
-            logger.exception("Current relation read failed")
-            return ()
+        """Return only the current explicit pairs involving this work."""
+        return self._current_relation_pairs(workno)
 
     def list_current_relation_pairs(self) -> tuple[tuple[str, str], ...]:
         """Return canonical pairs from current cached explicit relations."""
+        return self._current_relation_pairs(None)
+
+    def _current_relation_pairs(self, workno: str | None) -> tuple[tuple[str, str], ...]:
+        from dlsite_organizer.services.translation_relations import TranslationRelationService
+
+        model = WorkMetadataCache
+        query = select(model.workno, model.translation_json).where(
+            model.translation_json.is_not(None)
+        )
+        if workno is not None:
+            query = query.where(_relation_context_predicate(model, workno))
+        translator = TranslationRelationService()
         pairs: set[tuple[str, str]] = set()
         try:
-            from dlsite_organizer.services.translation_relations import TranslationRelationService
-
-            translator = TranslationRelationService()
             with self._database.session() as session:
-                rows = session.scalars(select(WorkMetadataCache)).all()
-                for row in rows:
+                for row in session.execute(query):
                     if not row.translation_json:
                         continue
                     try:
-                        info = TranslationInfoSource.model_validate(json.loads(row.translation_json))
+                        info = TranslationInfoSource.model_validate_json(row.translation_json)
                         for relation in translator.analyze(row.workno, info).relations:
-                            pairs.add(
-                                tuple(
-                                    sorted((relation.source_workno, relation.target_workno))
-                                )  # type: ignore[arg-type]
-                            )
+                            codes = relation.source_workno, relation.target_workno
+                            if workno is None or workno in codes:
+                                left, right = sorted(codes)
+                                pairs.add((left, right))
                     except Exception:
-                        logger.warning("Skipping malformed current translation cache %s", row.workno)
+                        logger.warning("Skipping invalid translations for %s", row.workno)
             return tuple(sorted(pairs))
         except Exception:
             logger.exception("Current relation read failed")
@@ -658,43 +710,14 @@ class MetadataStore:
         metadata_source: str | None = None,
         from_bonus_scan: bool = False,
     ) -> None:
-        now = _as_utc(fetched_at) or datetime.now(UTC)
-        normalized_regist_datetime = _as_utc(regist_datetime or work.regist_datetime)
-        stored_age_category = _storage_age_category(age_category, work.age_category)
-        stored_language = _storage_language(work.language)
-        try:
-            with self._database.session() as session:
-                if from_bonus_scan:
-                    source = BONUS_SCAN_CACHE_SOURCE
-                values = dict(
-                    workno=work.workno, title=work.title, maker_id=work.maker_id,
-                    maker_name=work.maker_name, release_date=work.release_date,
-                    regist_datetime=normalized_regist_datetime,
-                    work_regist_datetime=_as_utc(work.regist_datetime),
-                    series_name=work.series_name, cvs_json=json.dumps(work.cvs, ensure_ascii=False),
-                    tags_json=json.dumps(work.tags, ensure_ascii=False), cover_url=work.cover_url,
-                    availability=work.availability.value, source_section=work.source_section,
-                    age_category=stored_age_category, language=stored_language,
-                    translation_json=translation_info.model_dump_json() if translation_info else None,
-                    translation_attribution_json=(
-                        translation_attribution.model_dump_json() if translation_attribution else None
-                    ),
-                    core_source=core_source, metadata_source=metadata_source,
-                    source=source, fetched_at=now,
-                )
-                table = WorkMetadataCache
-                statement = insert(table).values(**values)
-                newer = statement.excluded.fetched_at >= table.fetched_at
-                if from_bonus_scan:
-                    newer = newer & (table.source == BONUS_SCAN_CACHE_SOURCE)
-                else:
-                    newer = newer | (table.source == BONUS_SCAN_CACHE_SOURCE)
-                session.execute(statement.on_conflict_do_update(
-                    index_elements=[table.workno], set_=values, where=newer,
-                ))
-                session.commit()
-        except Exception:
-            logger.exception("Metadata cache write failed for %s", work.workno)
+        sample = MetadataSample(
+            work=work, translation_info=translation_info, source=source,
+            observed_at=fetched_at or datetime.now(UTC), work_type=work_type,
+            age_category=age_category, regist_datetime=regist_datetime,
+            translation_attribution=translation_attribution, core_source=core_source,
+            metadata_source=metadata_source,
+        )
+        self.record((sample,), observe=False, from_bonus_scan=from_bonus_scan)
 
     def append_observation(
         self,
@@ -712,50 +735,105 @@ class MetadataStore:
         core_source: str | None = None,
         metadata_source: str | None = None,
     ) -> None:
-        normalized_observed_at = _as_utc(observed_at) or datetime.now(UTC)
-        normalized_regist_datetime = _as_utc(regist_datetime or work.regist_datetime)
-        stored_age_category = _storage_age_category(age_category, work.age_category)
-        stored_language = _storage_language(work.language)
+        sample = MetadataSample(
+            work=work, translation_info=translation_info, source=source,
+            observed_at=observed_at or datetime.now(UTC), work_type=work_type,
+            age_category=age_category, regist_datetime=regist_datetime,
+            translation_attribution=translation_attribution, core_source=core_source,
+            metadata_source=metadata_source, bonus_evidence=bonus_evidence,
+            bonus_listing=bonus_listing,
+        )
+        self.record((sample,), cache=False)
+
+    def record(
+        self,
+        samples: Sequence[MetadataSample],
+        *,
+        cache: bool = True,
+        observe: bool = True,
+        from_bonus_scan: bool = False,
+    ) -> None:
+        """Commit a single response before requesting the next one."""
+        if not samples:
+            return
         try:
+            writes = list(_metadata_writes(
+                samples, cache=cache, observe=observe, from_bonus_scan=from_bonus_scan,
+            ))
             with self._database.session() as session:
-                session.add(
-                    MetadataObservation(
-                        workno=work.workno,
-                        title=work.title,
-                        maker_id=work.maker_id,
-                        maker_name=work.maker_name,
-                        release_date=work.release_date,
-                        regist_datetime=normalized_regist_datetime,
-                        work_type=work_type,
-                        age_category=stored_age_category,
-                        availability=work.availability.value,
-                        source=source,
-                        translation_json=translation_info.model_dump_json()
-                        if translation_info
-                        else None,
-                        series_name=work.series_name,
-                        cvs_json=json.dumps(work.cvs, ensure_ascii=False),
-                        tags_json=json.dumps(work.tags, ensure_ascii=False),
-                        language=stored_language,
-                        translation_attribution_json=(
-                            translation_attribution.model_dump_json()
-                            if translation_attribution is not None
-                            else None
-                        ),
-                        core_source=core_source,
-                        metadata_source=metadata_source,
-                        bonus_evidence_json=bonus_evidence.model_dump_json()
-                        if bonus_evidence is not None
-                        else None,
-                        bonus_listing_json=bonus_listing.model_dump_json()
-                        if bonus_listing is not None
-                        else None,
-                        observed_at=normalized_observed_at,
-                    )
-                )
+                try:
+                    for statement, rows in writes:
+                        session.connection().execute(statement, rows)
+                except (IntegrityError, DataError, UnicodeError):
+                    # Only isolate invalid rows after a known rollback. Do not
+                    # retry locked databases or indeterminate commits.
+                    session.rollback()
+                    _write_individually(session, writes)
+                    return
                 session.commit()
         except Exception:
-            logger.exception("Metadata observation write failed for %s", work.workno)
+            logger.exception("Metadata persistence failed for %s", [s.work.workno for s in samples])
+
+
+type _MetadataWrite = tuple[Insert, list[dict[str, object]]]
+
+
+def _write_individually(session: Session, writes: Sequence[_MetadataWrite]) -> None:
+    for statement, rows in writes:
+        for row in rows:
+            try:
+                session.connection().execute(statement, row)
+                session.commit()
+            except (IntegrityError, DataError, UnicodeError):
+                session.rollback()
+                logger.exception("Skipping invalid metadata for %s", row["workno"])
+
+
+def _metadata_writes(
+    samples: Sequence[MetadataSample], *, cache: bool, observe: bool, from_bonus_scan: bool,
+) -> Iterator[_MetadataWrite]:
+    """Serialize shared columns once, preserving the original source in history."""
+    caches: list[dict[str, object]] = []
+    observations: list[dict[str, object]] = []
+    for sample in samples:
+        common = sample.common_fields()
+        timestamp = _as_utc(sample.observed_at)
+        if cache:
+            caches.append(dict(
+                **common,
+                work_regist_datetime=_as_utc(sample.work.regist_datetime),
+                cover_url=sample.work.cover_url, source_section=sample.work.source_section,
+                source=BONUS_SCAN_CACHE_SOURCE if from_bonus_scan else sample.source,
+                fetched_at=timestamp,
+            ))
+        if observe:
+            observations.append(dict(
+                **common,
+                source=sample.source, observed_at=timestamp, work_type=sample.work_type,
+                bonus_evidence_json=(
+                    sample.bonus_evidence.model_dump_json() if sample.bonus_evidence else None
+                ),
+                bonus_listing_json=(
+                    sample.bonus_listing.model_dump_json() if sample.bonus_listing else None
+                ),
+            ))
+
+
+    if caches:
+        table = WorkMetadataCache
+        statement = insert(table)
+        newer = statement.excluded.fetched_at >= table.fetched_at
+        scan = table.source == BONUS_SCAN_CACHE_SOURCE
+        # Scans may only refresh previous scans. Ordinary lookups can
+        # replace even newer scan data with full listing metadata.
+        update = statement.on_conflict_do_update(
+            index_elements=[table.workno],
+            set_={k: statement.excluded[k] for k in caches[0] if k != "workno"},
+            where=(newer & scan) if from_bonus_scan else (newer | scan),
+        )
+        yield update, caches
+    if observations:
+        yield insert(MetadataObservation), observations
 
 
 def _blocks_automatic_bonus(

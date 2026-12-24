@@ -1,27 +1,27 @@
 from __future__ import annotations
-# ruff: noqa
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from threading import Lock
-from typing import TYPE_CHECKING, Any, Callable, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
 if TYPE_CHECKING:
     from dlsite_organizer.app.settings import AppSettings
 
 from dlsite_organizer.domain.bonus import DEFAULT_BONUS_DATE_TOLERANCE_DAYS, BonusEvidenceSnapshot
-from dlsite_organizer.domain.relation import TranslationRole, WorkRelation
 from dlsite_organizer.domain.candidate import CandidateSearchResult
 from dlsite_organizer.domain.manual_review import ManualReviewEvent
+from dlsite_organizer.domain.relation import TranslationRole, WorkRelation
 from dlsite_organizer.domain.work import TranslationAttribution, Work
 from dlsite_organizer.domain.work_code import WorkCodeError, normalize_workno
 from dlsite_organizer.persistence.metadata_store import (
     BONUS_SCAN_CACHE_SOURCE,
     CachedMetadata,
+    MetadataSample,
     MetadataStore,
 )
 from dlsite_organizer.providers.base import WorkProvider
@@ -33,19 +33,27 @@ from dlsite_organizer.providers.dlsite.exceptions import (
     WorkNotFoundError,
 )
 from dlsite_organizer.providers.dlsite.sources import TranslationInfoSource
-from dlsite_organizer.services.naming import NamingService
 from dlsite_organizer.services.bonus_search import (
     BonusScanSession,
-    BonusSearchRequest, BonusSearchResult, BonusSearchService,
+    BonusSearchRequest,
+    BonusSearchResult,
+    BonusSearchService,
+)
+from dlsite_organizer.services.candidate_relations import CandidateRelationService
+from dlsite_organizer.services.historical_relations import (
+    HistoricalRelations,
+    HistoricalRelationService,
+)
+from dlsite_organizer.services.manual_reviews import ManualReviewService
+from dlsite_organizer.services.naming import NamingService
+from dlsite_organizer.services.translation_discovery import (
+    TranslationDiscovery,
+    TranslationListings,
 )
 from dlsite_organizer.services.translation_relations import (
     TranslationAnalysis,
     TranslationRelationService,
 )
-from dlsite_organizer.services.translation_discovery import TranslationDiscovery, TranslationListings
-from dlsite_organizer.services.historical_relations import HistoricalRelationService, HistoricalRelations
-from dlsite_organizer.services.candidate_relations import CandidateRelationService
-from dlsite_organizer.services.manual_reviews import ManualReviewService
 
 logger = logging.getLogger(__name__)
 
@@ -170,7 +178,10 @@ def _configured_provider(
     configured = cast(
         WorkProvider | _SourceAwareProvider, snapshot() if callable(snapshot) else copy(provider)
     )
-    getattr(configured, "apply_settings")(
+    apply = getattr(configured, "apply_settings", None)
+    if not callable(apply):
+        raise TypeError("Provider snapshot must support apply_settings")
+    apply(
         timeout_seconds=settings.provider.timeout_seconds,
         metadata_locale=settings.provider.metadata_locale,
     )
@@ -207,13 +218,17 @@ class LookupService:
                 settings.cache.ttl_hours if settings is not None else cache_ttl_hours
             ),
             allow_stale_on_error=(
-                settings.cache.allow_stale_on_error if settings is not None else allow_stale_on_error
+                settings.cache.allow_stale_on_error
+                if settings is not None else allow_stale_on_error
             ),
             cache_enabled=settings.cache.enabled if settings is not None else True,
             settings=settings,
         )
         self._translation_relations = translation_relations or TranslationRelationService()
-        self._historical_relations = historical_relations or (HistoricalRelationService(metadata_store, self._translation_relations) if metadata_store else None)
+        self._historical_relations = historical_relations or (
+            HistoricalRelationService(metadata_store, self._translation_relations)
+            if metadata_store else None
+        )
         self._manual_review_service = manual_review_service
         self._candidate_relations = candidate_relations or (
             CandidateRelationService(
@@ -289,7 +304,8 @@ class LookupService:
             scan_session=self._bonus_scan_session,
             save_scan_metadata=settings is None or settings.cache.save_bonus_scan_metadata,
             date_tolerance_days=(
-                settings.bonus_date_tolerance_days if settings else DEFAULT_BONUS_DATE_TOLERANCE_DAYS
+                settings.bonus_date_tolerance_days
+                if settings else DEFAULT_BONUS_DATE_TOLERANCE_DAYS
             ),
         )
 
@@ -460,38 +476,21 @@ class LookupService:
             )
             work_type = cast(str | None, getattr(product, "work_type", None))
             age_category = cast(str | int | None, getattr(product, "age_category", None))
-            try:
-                store.save(
-                    work,
-                    info,
-                    source=source,
-                    fetched_at=fetched,
-                    work_type=work_type,
-                    age_category=age_category,
-                    regist_datetime=regist_datetime,
-                    translation_attribution=attribution,
-                    core_source=core_source,
-                    metadata_source=metadata_source,
-                )
-            except Exception:
-                logger.exception("Metadata cache persistence failed for %s", workno)
-            try:
-                store.append_observation(
-                    work,
-                    info,
-                    source=source,
-                    observed_at=fetched,
-                    work_type=work_type,
-                    age_category=age_category,
-                    regist_datetime=regist_datetime,
-                    bonus_evidence=bonus_evidence,
-                    bonus_listing=getattr(product, "bonus_listing", None),
-                    translation_attribution=attribution,
-                    core_source=core_source,
-                    metadata_source=metadata_source,
-                )
-            except Exception:
-                logger.exception("Metadata observation persistence failed for %s", workno)
+            sample = MetadataSample(
+                work=work,
+                translation_info=info,
+                source=source,
+                observed_at=fetched,
+                work_type=work_type,
+                age_category=age_category,
+                regist_datetime=regist_datetime,
+                bonus_evidence=bonus_evidence,
+                bonus_listing=getattr(product, "bonus_listing", None),
+                translation_attribution=attribution,
+                core_source=core_source,
+                metadata_source=metadata_source,
+            )
+            store.record((sample,))
         return self._result(
             workno,
             work,
@@ -581,14 +580,15 @@ class LookupService:
             else HistoricalRelations()
         )
         candidates = None
-        if self._configuration.cache_enabled and self._candidate_relations:
+        service = self._candidate_relations
+        if self._configuration.cache_enabled and service:
             if (
-                type(self._candidate_relations) is CandidateRelationService
-                and self._candidate_relations.historical_relations_service is self._historical_relations
+                type(service) is CandidateRelationService
+                and service.historical_relations_service is self._historical_relations
             ):
-                candidates = self._candidate_relations.for_work(workno, historical_relations=historical)
+                candidates = service.for_work(workno, historical_relations=historical)
             else:
-                candidates = self._candidate_relations.for_work(workno)
+                candidates = service.for_work(workno)
         return LookupResult(
             work=work,
             formatted_name=formatted_name,
@@ -603,5 +603,8 @@ class LookupService:
             bonus_observed_at=bonus_observed_at,
             historical_relations=historical,
             candidate_relations=candidates,
-            manual_reviews=(self._manual_review_service.reviews_for_work(workno) if self._manual_review_service else ()),
+            manual_reviews=(
+                self._manual_review_service.reviews_for_work(workno)
+                if self._manual_review_service else ()
+            ),
         )

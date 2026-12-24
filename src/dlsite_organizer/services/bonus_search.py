@@ -37,7 +37,11 @@ from dlsite_organizer.domain.relation import (
     WorkRelation,
 )
 from dlsite_organizer.domain.work_code import WorkCode
-from dlsite_organizer.persistence.metadata_store import MetadataObservation, MetadataStore
+from dlsite_organizer.persistence.metadata_store import (
+    MetadataObservation,
+    MetadataSample,
+    MetadataStore,
+)
 from dlsite_organizer.providers.dlsite.client import (
     BONUS_BATCH_SIZE,
     DLSITE_ENRICHED_SOURCE,
@@ -736,6 +740,20 @@ class BonusSearchService:
             discovered.pop(code, None)
             return False
 
+        def evaluate_response(items: Iterable[tuple[str, DlsiteWorkLookup]]) -> set[str]:
+            found: set[str] = set()
+            retained: list[tuple[DlsiteWorkLookup, _Listing]] = []
+            for code, lookup in items:
+                listing = self._listing(lookup)
+                if range_codes is not None and code in range_codes and not _can_screen(listing):
+                    mark_unverified((code,), _Unverified.MALFORMED)
+                if evaluate(code, listing, cached=False):
+                    found.add(code)
+                if self._save_scan_metadata or code in found:
+                    retained.append((lookup, listing))
+            self._record_listings(retained)
+            return found
+
         def evaluate_local() -> list[str]:
             progress("正在检索本地候选…")
             same_day = store.list_bonus_candidate_summaries(maker, day, days=0) if (
@@ -911,7 +929,9 @@ class BonusSearchService:
             progress(f"{status.describe()}\n正在查询本体 AJAX…" if status else "正在查询本体 AJAX…")
             live_main = fetch(main)
             if live_main is not None and live_main.product_info is not None and not cancelled():
-                main_listing = self._record_listing(live_main, retain_evidence=True)
+                main_listing = self._listing(live_main)
+                if self._save_scan_metadata or live_main.bonus_evidence is not None:
+                    self._record_listings([(live_main, main_listing)])
                 main_ajax_at = main_listing.observed_at
                 current_evidence = live_main.bonus_evidence
                 if _translated(main_listing.translation, main):
@@ -963,13 +983,8 @@ class BonusSearchService:
             if cancelled() and (range_codes is None or code not in range_codes):
                 break
             if lookup is not None and lookup.product_info is not None:
-                listing = self._record_listing(lookup)
-                if range_codes is not None and code in range_codes and not _can_screen(listing):
-                    mark_unverified((code,), _Unverified.MALFORMED)
-                found = evaluate(code, listing, cached=False)
-                if found and not self._save_scan_metadata:
-                    self._record_evidence(lookup, listing)
-                if not found and code == manual and code not in matches:
+                found = evaluate_response(((code, lookup),))
+                if code not in found and code == manual and code not in matches:
                     notices.append(f"{code} 未通过社团、日期、特典状态或翻译关系检查。")
 
         provider = self._provider
@@ -1014,52 +1029,38 @@ class BonusSearchService:
                                 _Unverified.MISSING)
                 mark_unverified((code for code in batch if code in response.malformed),
                                 _Unverified.MALFORMED)
-                for code, lookup in response.listings.items():
-                    listing = self._record_listing(lookup)
-                    if not _can_screen(listing):
-                        mark_unverified((code,), _Unverified.MALFORMED)
-                    found = evaluate(code, listing, cached=False)
-                    if found and not self._save_scan_metadata:
-                        self._record_evidence(lookup, listing)
+                evaluate_response(response.listings.items())
                 if response.malformed:
                     stop_online(batch[0], DlsiteParseError())
                     break
         retain_discoveries(persist=True)
         return result()
 
-    def _record_listing(
-        self, lookup: DlsiteWorkLookup, *, retain_evidence: bool = False
-    ) -> _Listing:
+    def _listing(self, lookup: DlsiteWorkLookup) -> _Listing:
         product = lookup.product_info
         assert product is not None
-        listing = _Listing(
+        return _Listing(
             product.bonus_listing, lookup.translation_info, self._clock(), lookup.source,
             _identity_conflict(product.bonus_listing, lookup.work.title, lookup.work.maker_id,
                                lookup.work.release_date),
         )
-        if self._store and self._save_scan_metadata:
-            self._store.save(
-                lookup.work, listing.translation, source=listing.source,
-                fetched_at=listing.observed_at,
-                work_type=product.work_type, age_category=product.age_category,
-                regist_datetime=lookup.regist_datetime, core_source=lookup.core_source,
-                translation_attribution=lookup.translation_attribution, from_bonus_scan=True,
-            )
-        if self._save_scan_metadata or (retain_evidence and lookup.bonus_evidence is not None):
-            self._record_evidence(lookup, listing)
-        return listing
 
-    def _record_evidence(self, lookup: DlsiteWorkLookup, listing: _Listing) -> None:
-        product = lookup.product_info
-        if self._store and product is not None:
-            self._store.append_observation(
-                lookup.work, listing.translation, source=listing.source,
-                observed_at=listing.observed_at,
-                work_type=product.work_type, age_category=product.age_category,
-                regist_datetime=lookup.regist_datetime, bonus_evidence=lookup.bonus_evidence,
-                bonus_listing=listing.snapshot, core_source=lookup.core_source,
+    def _record_listings(self, listings: list[tuple[DlsiteWorkLookup, _Listing]]) -> None:
+        if not self._store or not listings:
+            return
+        samples = []
+        for lookup, listing in listings:
+            product = lookup.product_info
+            assert product is not None
+            samples.append(MetadataSample(
+                work=lookup.work, translation_info=listing.translation, source=listing.source,
+                observed_at=listing.observed_at, work_type=product.work_type,
+                age_category=product.age_category, regist_datetime=lookup.regist_datetime,
+                bonus_evidence=lookup.bonus_evidence, bonus_listing=listing.snapshot,
+                core_source=lookup.core_source,
                 translation_attribution=lookup.translation_attribution,
-            )
+            ))
+        self._store.record(samples, cache=self._save_scan_metadata, from_bonus_scan=True)
 
     @staticmethod
     def _retain(matches: dict[str, BonusMatch], match: BonusMatch) -> None:

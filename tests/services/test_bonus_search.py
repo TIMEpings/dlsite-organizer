@@ -4,7 +4,7 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 
 from dlsite_organizer.app.settings import AppSettings, CacheSettings
 from dlsite_organizer.domain.bonus import (
@@ -414,6 +414,54 @@ def test_historical_coverage_uses_monotone_positive_sample(end, expected):
         assert value is not None and 0 <= value <= 100
         values.append(value)
     assert values == sorted(values)
+
+
+def test_scan_commits_each_response_before_continuing(tmp_path):
+    database, store = _store(tmp_path)
+    codes = tuple(bonus_range_worknos(MAIN, (1, 10)))
+    products = {code: _listing(code, is_sale=True, is_oly=False) for code in codes}
+    products[MAIN] = _listing("Main", is_sale=True)
+    calls = []
+    commits = []
+    with database.session() as session:
+        engine = session.get_bind()
+    event.listen(engine, "commit", lambda _: commits.append(len(calls)))
+    try:
+        result = _search(_service(store, products, calls), offsets=(1, 10), online=True)
+        assert result.scan and result.scan.complete
+        assert calls == [MAIN, ",".join(codes[:5]), ",".join(codes[5:])]
+        assert commits == [1, 2, 3]
+        for code in codes:
+            cached = store.get(code)
+            assert cached and cached.work.title == code
+            (observation,) = store.list_observations(code)
+            assert observation.bonus_listing and observation.bonus_listing.title == code
+    finally:
+        database.dispose()
+
+
+def test_bad_observation_in_batch_keeps_other_rows_and_ordinary_metadata(tmp_path):
+    database, store = _store(tmp_path)
+    codes = tuple(bonus_range_worknos(MAIN, (1, 5)))
+    original = _known(store, codes[1], title="Ordinary lookup")
+    with database.session() as session:
+        session.execute(text(f"""
+            CREATE TRIGGER fail_one BEFORE INSERT ON metadata_observations
+            WHEN NEW.workno = '{codes[2]}'
+            BEGIN SELECT RAISE(ABORT, 'broken row'); END
+        """))
+        session.commit()
+    products = {code: _listing(code, is_sale=True, is_oly=False) for code in codes}
+    products[MAIN] = _listing("Main", is_sale=True)
+    try:
+        result = _search(_service(store, products, []), offsets=(1, 5), online=True)
+        assert result.scan and result.scan.complete
+        for code in codes:
+            cached = store.get(code)
+            assert cached and cached.work.title == (original.title if code == codes[1] else code)
+            assert len(store.list_observations(code)) == (0 if code == codes[2] else 1)
+    finally:
+        database.dispose()
 
 
 def test_scan_cache_toggle_and_ordinary_lookup_share_current_cache(tmp_path):
