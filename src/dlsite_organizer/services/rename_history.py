@@ -11,6 +11,7 @@ from pathlib import Path
 
 from dlsite_organizer.domain.rename_execution import RenameTransaction, RenameTransactionSummary
 from dlsite_organizer.persistence.rename_journal import RenameJournal
+from dlsite_organizer.services.rename_paths import is_link_like
 
 logger = logging.getLogger(__name__)
 
@@ -106,9 +107,7 @@ def _observe_current_path(path: Path) -> CurrentPathObservation:
     except OSError as exc:
         return CurrentPathObservation(path, CurrentPathState.ERROR, str(exc))
 
-    if stat.S_ISLNK(metadata.st_mode) or (
-        getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    ):
+    if is_link_like(metadata):
         return CurrentPathObservation(path, CurrentPathState.LINK_LIKE)
     if stat.S_ISDIR(metadata.st_mode):
         state = CurrentPathState.DIRECTORY

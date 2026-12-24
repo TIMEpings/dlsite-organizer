@@ -10,8 +10,8 @@ from PySide6.QtWidgets import QApplication
 
 from dlsite_organizer.domain.organizer import RenamePlan, RenamePlanStatus, ScanResult
 from dlsite_organizer.domain.work import Work
-from dlsite_organizer.services.drop_input import normalized_path_identity
 from dlsite_organizer.services.organizer import OrganizerPreview
+from dlsite_organizer.services.rename_paths import normalized_path_identity
 from dlsite_organizer.ui.models.organizer_preview_model import OrganizerPreviewModel
 from dlsite_organizer.ui.state.organizer_state import (
     BusyOperation,

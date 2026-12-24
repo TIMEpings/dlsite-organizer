@@ -53,10 +53,10 @@ from dlsite_organizer.domain.rename_execution import (
 from dlsite_organizer.services.drop_input import (
     DropInputError,
     DropInputService,
-    normalized_path_identity,
 )
 from dlsite_organizer.services.organizer import OrganizerPreview, OrganizerService
 from dlsite_organizer.services.rename_executor import RenameExecutor
+from dlsite_organizer.services.rename_paths import normalized_path_identity
 from dlsite_organizer.services.undo_service import UndoService
 from dlsite_organizer.ui.confirmations import confirm_action, confirm_undo
 from dlsite_organizer.ui.delegates.organizer_delegates import (

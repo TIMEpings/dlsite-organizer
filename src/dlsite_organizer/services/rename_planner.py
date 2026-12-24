@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import ntpath
-import stat
 from collections.abc import Callable, Iterable
 from copy import copy
 from dataclasses import dataclass, replace
@@ -21,7 +20,7 @@ from dlsite_organizer.domain.organizer import (
 from dlsite_organizer.domain.work import Work
 from dlsite_organizer.domain.work_code import WorkCodeError, normalize_workno
 from dlsite_organizer.services.naming import NamingService
-from dlsite_organizer.services.rename_paths import path_key
+from dlsite_organizer.services.rename_paths import is_link_like, path_key
 
 logger = logging.getLogger(__name__)
 
@@ -363,8 +362,7 @@ class _PlanningBatch:
             except OSError:
                 pass
             else:
-                reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-                if not reparse and not stat.S_ISLNK(info.st_mode):
+                if not is_link_like(info):
                     return ntpath.join(self._root_key, path.name.casefold())
         return path_key(path, self._case_insensitive)
 

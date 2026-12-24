@@ -1,12 +1,10 @@
-"""Normalize and validate directories received from drag-and-drop entry points."""
+"""Interpret folders dropped on the organizer or sent for quick renaming."""
 
 from __future__ import annotations
 
-import ntpath
-import os
+import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
 
 from dlsite_organizer.domain.quick_rename import (
@@ -14,22 +12,19 @@ from dlsite_organizer.domain.quick_rename import (
     quick_rename_batch_limit_message,
 )
 from dlsite_organizer.domain.work_code import extract_work_codes
-
-
-class DropInputKind(StrEnum):
-    """The two deliberate meanings of a directory dropped on the app."""
-
-    ROOT = "root"
-    WORK_FOLDERS = "work_folders"
+from dlsite_organizer.services.rename_paths import (
+    absolute_path,
+    is_link_like,
+    normalized_path_identity,
+)
 
 
 class DropInputError(ValueError):
-    """A drop cannot be interpreted safely without touching the filesystem."""
+    """A folder selection cannot be used as a rename batch."""
 
-    def __init__(self, message: str, *, kind: DropInputKind | None = None) -> None:
+    def __init__(self, message: str) -> None:
         super().__init__(message)
         self.user_message = message
-        self.kind = kind
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,125 +41,59 @@ class DroppedDirectorySelection:
 
 
 class DropInputService:
-    """Apply one shared, fail-closed interpretation to all directory drops."""
-
     def validate_full_drop(self, paths: Sequence[Path | str]) -> DroppedDirectorySelection:
-        """Interpret a full-mode drop as either a root or selected work folders."""
-        normalized = _normalize_unique_paths(paths)
-        if len(normalized) == 1:
-            path = normalized[0]
-            _validate_directory(path, role="作品目录")
-            codes = _codes_or_empty(path)
-            if not codes:
-                return DroppedDirectorySelection(root_path=path, selected_paths=None)
-            if len(codes) > 1:
-                raise DropInputError(f"“{path.name}”含多个不同作品编号，请保留一个。")
-            _validate_parent(path)
-            return DroppedDirectorySelection(
-                root_path=path.parent,
-                selected_paths=(path,),
-                work_codes=(codes[0],),
-            )
+        """In full mode a single folder without a code selects the scan root."""
+        return _selection(paths, allow_root=True)
 
-        selection = self.validate_work_folders(normalized)
-        return selection
-
-    def validate_work_folders(
-        self, paths: Sequence[Path | str]
-    ) -> DroppedDirectorySelection:
-        """Validate an explicit batch of work directories for Quick Rename."""
-        normalized = _normalize_unique_paths(paths)
-        if not normalized:
-            raise DropInputError("请至少拖入一个作品文件夹。")
-        if len(normalized) > MAX_QUICK_RENAME_ITEMS:
-            raise DropInputError(quick_rename_batch_limit_message())
-        for path in normalized:
-            _validate_directory(path, role="轻量模式")
-            _validate_parent(path)
-
-        parent = normalized[0].parent
-        parent_key = _path_key(parent)
-        if any(_path_key(path.parent) != parent_key for path in normalized[1:]):
-            raise DropInputError("请选择同一父目录下的文件夹。")
-
-        codes: list[str] = []
-        for path in normalized:
-            found = _codes_or_empty(path)
-            if not found:
-                raise DropInputError(
-                    f"“{path.name}”不包含作品编号。"
-                )
-            if len(found) > 1:
-                raise DropInputError(f"“{path.name}”含多个不同作品编号，请保留一个。")
-            codes.append(found[0])
-        return DroppedDirectorySelection(
-            root_path=parent,
-            selected_paths=tuple(normalized),
-            work_codes=tuple(codes),
-        )
+    def validate_work_folders(self, paths: Sequence[Path | str]) -> DroppedDirectorySelection:
+        """Quick rename always operates on the selection itself."""
+        return _selection(paths, allow_root=False)
 
 
-def _normalize_unique_paths(paths: Sequence[Path | str]) -> tuple[Path, ...]:
-    normalized = tuple(Path(path).expanduser().absolute() for path in paths)
+def _selection(paths: Sequence[Path | str], *, allow_root: bool) -> DroppedDirectorySelection:
+    if len(paths) > MAX_QUICK_RENAME_ITEMS:
+        raise DropInputError(quick_rename_batch_limit_message())
+
+    selected = tuple(absolute_path(path) for path in paths)
+    if not selected:
+        raise DropInputError("请至少拖入一个作品文件夹。")
+    root = selected[0].parent
+    codes: list[str] = []
     seen: set[str] = set()
-    for path in normalized:
-        key = _path_key(path)
-        if key in seen:
-            raise DropInputError("重复选择了同一文件夹。")
-        seen.add(key)
-    return normalized
+    for path in selected:
+        _validate_directory(path)
+        found = extract_work_codes(path.name)
+        if not found:
+            if allow_root and len(selected) == 1:
+                return DroppedDirectorySelection(root_path=path, selected_paths=None)
+            raise DropInputError(f"“{path.name}”不包含作品编号。")
+        if len(found) > 1:
+            raise DropInputError(f"“{path.name}”含多个不同作品编号，请保留一个。")
+        if len(selected) > 1:
+            key = normalized_path_identity(path)
+            if key in seen:
+                raise DropInputError(f"重复选择了“{path.name}”。")
+            seen.add(key)
+        codes.append(found[0])
+
+    # Validate each spelling before resolving aliases for comparison.
+    parents = tuple(dict.fromkeys(str(path.parent) for path in selected))
+    for parent in parents:
+        _validate_directory(Path(parent))
+    if len(parents) > 1 and len({normalized_path_identity(p) for p in parents}) > 1:
+        raise DropInputError("请选择同一父目录下的文件夹。")
+    return DroppedDirectorySelection(root, selected, tuple(codes))
 
 
-def _validate_directory(path: Path, *, role: str) -> None:
-    if _link_like(path):
-        raise DropInputError(f"{role}不支持符号链接、junction 或 reparse point 目录。")
+def _validate_directory(path: Path) -> None:
+    name = path.name or str(path)
     try:
-        exists = path.exists()
-        is_dir = path.is_dir()
-    except OSError as exc:
-        raise DropInputError(f"{role}无法读取，请检查目录后重试。") from exc
-    if not exists or not is_dir:
-        raise DropInputError(f"{role}必须是一个存在的文件夹。")
-
-
-def _validate_parent(path: Path) -> None:
-    parent = path.parent
-    if _link_like(parent) or not parent.exists() or not parent.is_dir():
-        raise DropInputError("作品文件夹的父目录无效，已拒绝本次操作。")
-
-
-def _codes_or_empty(path: Path) -> list[str]:
-    try:
-        return extract_work_codes(path.name)
-    except OSError as exc:
-        raise DropInputError(f"无法读取目录名称：{path.name}") from exc
-
-
-def _link_like(path: Path) -> bool:
-    try:
-        if path.is_symlink():
-            return True
-        is_junction = getattr(path, "is_junction", None)
-        if is_junction is not None and is_junction():
-            return True
-        try:
-            stat_result = path.stat(follow_symlinks=False)
-        except FileNotFoundError:
-            return False
-        reparse_point = getattr(os, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-        return bool(getattr(stat_result, "st_file_attributes", 0) & reparse_point)
-    except (OSError, ValueError):
-        return True
-
-
-def _path_key(path: Path) -> str:
-    return normalized_path_identity(path)
-
-
-def normalized_path_identity(path: Path | str) -> str:
-    """Return the canonical, case-insensitive identity used for local paths."""
-    try:
-        value = str(Path(path).resolve(strict=False))
-    except OSError:
-        value = str(path)
-    return ntpath.normcase(value)
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise DropInputError(f"找不到文件夹“{name}”。") from exc
+    except (OSError, ValueError) as exc:
+        raise DropInputError(f"无法读取“{name}”，请检查访问权限。") from exc
+    if is_link_like(info):
+        raise DropInputError(f"“{name}”是链接或重解析点，请选择原文件夹。")
+    if not stat.S_ISDIR(info.st_mode):
+        raise DropInputError(f"“{name}”不是文件夹。")

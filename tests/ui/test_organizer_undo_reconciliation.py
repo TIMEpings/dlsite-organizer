@@ -12,7 +12,7 @@ from tests.ui.test_organizer_reconciliation import checked_codes
 
 from dlsite_organizer.domain.organizer import RenamePlanStatus
 from dlsite_organizer.domain.rename_execution import TransactionStatus, UndoStatus
-from dlsite_organizer.services.drop_input import normalized_path_identity
+from dlsite_organizer.services.rename_paths import normalized_path_identity
 from dlsite_organizer.services.undo_service import UndoService
 from dlsite_organizer.ui.state.organizer_state import PreviewStaleReason
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorkerResult

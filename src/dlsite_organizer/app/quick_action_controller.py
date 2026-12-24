@@ -18,7 +18,7 @@ from dlsite_organizer.domain.quick_rename import (
     MAX_QUICK_RENAME_ITEMS,
     quick_rename_batch_limit_message,
 )
-from dlsite_organizer.services.drop_input import normalized_path_identity
+from dlsite_organizer.services.rename_paths import normalized_path_identity
 
 logger = logging.getLogger(__name__)
 

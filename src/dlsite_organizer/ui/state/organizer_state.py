@@ -17,8 +17,8 @@ from dlsite_organizer.domain.rename_execution import (
     UndoResult,
     UndoStatus,
 )
-from dlsite_organizer.services.drop_input import normalized_path_identity
 from dlsite_organizer.services.organizer import OrganizerPreview, WorkLookup
+from dlsite_organizer.services.rename_paths import normalized_path_identity
 
 
 class ScanMode(StrEnum):

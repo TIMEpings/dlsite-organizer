@@ -9,9 +9,9 @@ from tests.ui.test_organizer_preview_model import synthetic_preview
 from tests.ui.test_organizer_reconciliation import checked_codes
 
 from dlsite_organizer.domain.organizer import RenamePlanStatus
-from dlsite_organizer.services.drop_input import normalized_path_identity
 from dlsite_organizer.services.folder_scanner import FolderScanFailure
 from dlsite_organizer.services.organizer import OrganizerService
+from dlsite_organizer.services.rename_paths import normalized_path_identity
 from dlsite_organizer.ui.delegates.organizer_delegates import OrganizerCheckDelegate
 from dlsite_organizer.ui.models.organizer_preview_model import OrganizerPreviewModel
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage

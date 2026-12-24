@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import ctypes
 import logging
-import ntpath
 import os
+import stat
 from collections.abc import Callable, Sequence
 from enum import StrEnum
 from pathlib import Path
@@ -18,9 +17,11 @@ from dlsite_organizer.domain.organizer import (
     ScanSkipReason,
 )
 from dlsite_organizer.domain.work_code import extract_work_codes
+from dlsite_organizer.services.rename_paths import is_link_like, normalized_path_identity
 
 logger = logging.getLogger(__name__)
 CancelCheck = Callable[[], bool]
+ScanEntry = Path | os.DirEntry[str]
 
 
 class FolderScanFailureKind(StrEnum):
@@ -51,10 +52,10 @@ class FolderScanner:
         """Return valid and ambiguous candidates without touching their contents."""
         root_path = self._validated_root(root)
         try:
-            children = sorted(
-                root_path.iterdir(),
-                key=lambda path: (path.name.casefold(), path.name),
-            )
+            # Windows supplies directory attributes in the enumeration. Use them
+            # only for this preview, never as authorization for a later rename.
+            with os.scandir(root_path) as entries:
+                children = sorted(entries, key=lambda item: (item.name.casefold(), item.name))
         except OSError as exc:
             logger.warning("Cannot read organizer root %s: %s", root_path, exc)
             raise FolderScanFailure(
@@ -80,11 +81,15 @@ class FolderScanner:
         """
         root_path = self._validated_root(root)
         normalized = tuple(Path(path).expanduser().absolute() for path in paths)
-        if any(_path_key(path.parent) != _path_key(root_path) for path in normalized):
-            raise FolderScanFailure(
-                FolderScanFailureKind.INVALID_ROOT,
-                "作品文件夹必须是所选根目录的直接子目录。",
-            )
+        for parent in dict.fromkeys(str(path.parent) for path in normalized):
+            if parent == str(root_path):
+                continue
+            alternative = self._validated_root(parent)
+            if normalized_path_identity(alternative) != normalized_path_identity(root_path):
+                raise FolderScanFailure(
+                    FolderScanFailureKind.INVALID_ROOT,
+                    "作品文件夹必须是所选根目录的直接子目录。",
+                )
         children = normalized if preserve_order else tuple(
             sorted(normalized, key=lambda path: (path.name.casefold(), path.name))
         )
@@ -93,23 +98,28 @@ class FolderScanner:
     def _validated_root(self, root: Path | str) -> Path:
         try:
             root_path = Path(root).expanduser().absolute()
-        except (OSError, RuntimeError, TypeError) as exc:
+            metadata = root_path.lstat()
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
             raise FolderScanFailure(
                 FolderScanFailureKind.INVALID_ROOT,
-                "作品根目录无效，无法开始扫描。",
+                "无法打开所选目录，请检查路径和访问权限。",
             ) from exc
-
-        if _is_link_like(root_path) or not root_path.exists() or not root_path.is_dir():
+        if is_link_like(metadata):
             raise FolderScanFailure(
                 FolderScanFailureKind.INVALID_ROOT,
-                "请选择一个存在的文件夹作为作品根目录。",
+                "请选择原文件夹，暂不支持链接和重解析点。",
+            )
+        if not stat.S_ISDIR(metadata.st_mode):
+            raise FolderScanFailure(
+                FolderScanFailureKind.INVALID_ROOT,
+                "请选择文件夹。",
             )
         return root_path
 
     def _scan_children(
         self,
         root_path: Path,
-        children: Sequence[Path],
+        children: Sequence[ScanEntry],
         *,
         cancel_check: CancelCheck | None = None,
     ) -> ScanResult:
@@ -117,11 +127,12 @@ class FolderScanner:
         candidates: list[ScanCandidate] = []
         skipped: list[ScanSkipped] = []
         cancelled = False
-        for child in children:
+        for entry in children:
             if cancel_check is not None and cancel_check():
                 cancelled = True
                 break
-            reason = self._skip_reason(child)
+            child = entry if isinstance(entry, Path) else Path(entry.path)
+            reason = self._skip_reason(entry)
             if reason is not None:
                 skipped.append(ScanSkipped(source_path=child, reason=reason))
                 continue
@@ -177,51 +188,18 @@ class FolderScanner:
         )
 
     @staticmethod
-    def _skip_reason(path: Path) -> ScanSkipReason | None:
+    def _skip_reason(entry: ScanEntry) -> ScanSkipReason | None:
         try:
-            if _is_link_like(path):
-                return ScanSkipReason.SYMLINK
-            if _is_hidden_or_system(path):
-                return ScanSkipReason.HIDDEN
-            if not path.is_dir():
-                return ScanSkipReason.NOT_DIRECTORY
-        except OSError:
+            metadata = entry.stat(follow_symlinks=False)
+        except (OSError, ValueError):
             return ScanSkipReason.READ_ERROR
+        if is_link_like(metadata):
+            return ScanSkipReason.SYMLINK
+        attributes = getattr(metadata, "st_file_attributes", 0)
+        if entry.name.startswith(".") or attributes & (
+            stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
+        ):
+            return ScanSkipReason.HIDDEN
+        if not stat.S_ISDIR(metadata.st_mode):
+            return ScanSkipReason.NOT_DIRECTORY
         return None
-
-
-def _is_hidden_or_system(path: Path) -> bool:
-    """Recognize dot-hidden entries and Windows hidden/system attributes."""
-    if path.name.startswith("."):
-        return True
-    if os.name != "nt":
-        return False
-    try:
-        attributes = ctypes.windll.kernel32.GetFileAttributesW(str(path))
-    except (AttributeError, OSError):
-        return False
-    if attributes == -1:
-        return False
-    return bool(attributes & (0x2 | 0x4))  # FILE_ATTRIBUTE_HIDDEN | SYSTEM
-
-
-def _is_link_like(path: Path) -> bool:
-    """Reject symlink-like directories, including Windows junctions."""
-    try:
-        if path.is_symlink():
-            return True
-        is_junction = getattr(path, "is_junction", None)
-        if is_junction is not None and is_junction():
-            return True
-        attributes = getattr(path.stat(follow_symlinks=False), "st_file_attributes", 0)
-        return bool(attributes & getattr(os, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
-    except (OSError, ValueError):
-        return True
-
-
-def _path_key(path: Path) -> str:
-    try:
-        value = str(path.resolve(strict=False))
-    except OSError:
-        value = str(path)
-    return ntpath.normcase(value)

@@ -1,4 +1,4 @@
-"""Fresh path checks shared by rename and undo, while holding the mutation gate."""
+"""Shared path comparisons and fresh preconditions for rename and undo."""
 
 from __future__ import annotations
 
@@ -16,6 +16,22 @@ class RenamePreconditionError(RuntimeError):
 
 def absolute_path(path: Path | str) -> Path:
     return Path(path).expanduser().absolute()
+
+
+def normalized_path_identity(path: Path | str) -> str:
+    """Compare local selections case-insensitively, including Windows short names."""
+    try:
+        value = str(Path(path).resolve(strict=False))
+    except OSError:
+        value = str(path)
+    return ntpath.normcase(value)
+
+
+def is_link_like(metadata: os.stat_result) -> bool:
+    """Classify metadata obtained without following links, including Windows junctions."""
+    return stat.S_ISLNK(metadata.st_mode) or bool(
+        getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
 
 
 def path_key(path: Path, case_insensitive: bool) -> str:
@@ -44,9 +60,7 @@ def directory_identity(path: Path, role: str) -> DirectoryIdentity:
         metadata = path.lstat()
     except FileNotFoundError as exc:
         raise RenamePreconditionError(f'{role} 已不存在：{path}') from exc
-    if stat.S_ISLNK(metadata.st_mode) or (
-        getattr(metadata, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    ):
+    if is_link_like(metadata):
         raise RenamePreconditionError(f'{role} 是 link-like/reparse entry，已拒绝。')
     if not stat.S_ISDIR(metadata.st_mode):
         raise RenamePreconditionError(f'{role} 不再是目录：{path}')

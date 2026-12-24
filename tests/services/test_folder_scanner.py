@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from dlsite_organizer.services.folder_scanner import (
     FolderScanFailureKind,
     FolderScanner,
 )
+from tests.services.directory_links import make_directory_link
 
 
 def test_scanner_returns_empty_result_for_empty_root(tmp_path: Path) -> None:
@@ -128,10 +130,10 @@ def test_scanner_rejects_invalid_or_non_directory_root(tmp_path: Path, root: str
 
 
 def test_scanner_maps_root_read_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    def fail_iterdir(_path: Path):
+    def deny_access(_path: Path):
         raise PermissionError("permission denied")
 
-    monkeypatch.setattr(Path, "iterdir", fail_iterdir)
+    monkeypatch.setattr(os, "scandir", deny_access)
 
     with pytest.raises(FolderScanFailure) as caught:
         FolderScanner().scan(tmp_path)
@@ -155,3 +157,65 @@ def test_scanner_stops_at_cooperative_cancellation_boundary(tmp_path: Path) -> N
 
     assert result.cancelled
     assert [candidate.work_code for candidate in result.candidates] == ["RJ01609020"]
+
+
+def test_scanner_skips_real_and_dangling_directory_links_on_both_paths(tmp_path: Path) -> None:
+    root = tmp_path / "works"
+    root.mkdir()
+    target = tmp_path / "other"
+    target.mkdir()
+    link = root / "RJ01001234"
+    make_directory_link(link, target)
+    scanner = FolderScanner()
+    for present in (True, False):
+        if not present:
+            target.rmdir()
+        for result in (scanner.scan(root), scanner.scan_paths(root, [link])):
+            assert not result.candidates
+            assert [(skip.source_path, skip.reason) for skip in result.skipped] == [
+                (link, ScanSkipReason.SYMLINK)
+            ]
+
+
+def test_explicit_scan_rejects_alias_via_linked_parent(tmp_path: Path) -> None:
+    root = tmp_path / "works"
+    root.mkdir()
+    (root / "RJ01001234").mkdir()
+    alias = tmp_path / "alias"
+    make_directory_link(alias, root)
+    with pytest.raises(FolderScanFailure) as caught:
+        FolderScanner().scan_paths(root, (alias / "RJ01001234",))
+    assert caught.value.kind is FolderScanFailureKind.INVALID_ROOT
+
+
+def test_removed_explicit_folder_is_reported_as_unreadable(tmp_path: Path) -> None:
+    missing = tmp_path / "RJ01001234"
+    result = FolderScanner().scan_paths(tmp_path, [missing])
+    assert [(skip.source_path, skip.reason) for skip in result.skipped] == [
+        (missing, ScanSkipReason.READ_ERROR)
+    ]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file attributes")
+def test_scanner_skips_hidden_and_system_folders_in_both_modes(tmp_path: Path) -> None:
+    import stat
+    from ctypes import windll
+
+    hidden = tmp_path / "RJ01001000"
+    system = tmp_path / "RJ01001001"
+    hidden.mkdir()
+    system.mkdir()
+    set_attributes = windll.kernel32.SetFileAttributesW
+    try:
+        assert set_attributes(str(hidden), stat.FILE_ATTRIBUTE_HIDDEN)
+        assert set_attributes(str(system), stat.FILE_ATTRIBUTE_SYSTEM)
+        scanner = FolderScanner()
+        for result in (scanner.scan(tmp_path), scanner.scan_paths(tmp_path, [hidden, system])):
+            assert not result.candidates
+            assert [(skip.source_path, skip.reason) for skip in result.skipped] == [
+                (hidden, ScanSkipReason.HIDDEN),
+                (system, ScanSkipReason.HIDDEN),
+            ]
+    finally:
+        set_attributes(str(hidden), stat.FILE_ATTRIBUTE_NORMAL)
+        set_attributes(str(system), stat.FILE_ATTRIBUTE_NORMAL)

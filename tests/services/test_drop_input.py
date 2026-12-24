@@ -64,9 +64,9 @@ def test_quick_rejects_files_and_nonexistent_directories(tmp_path: Path) -> None
     file_path.write_text("not a directory", encoding="utf-8")
     missing = tmp_path / "RJ01609020 missing"
 
-    with pytest.raises(DropInputError, match="存在的文件夹"):
+    with pytest.raises(DropInputError, match="不是文件夹"):
         DropInputService().validate_work_folders((file_path,))
-    with pytest.raises(DropInputError):
+    with pytest.raises(DropInputError, match="找不到文件夹"):
         DropInputService().validate_work_folders((missing,))
 
 
@@ -77,3 +77,19 @@ def test_quick_rejects_oversized_batch_before_filesystem_validation(tmp_path: Pa
 
     with pytest.raises(DropInputError, match="一次最多处理 32 个文件夹"):
         DropInputService().validate_work_folders(paths)
+
+
+def test_folder_drop_rejects_linked_folders_and_names_the_bad_selection(tmp_path: Path) -> None:
+    from tests.services.directory_links import make_directory_link
+
+    root = tmp_path / "works"
+    root.mkdir()
+    first = root / "RJ01001234"
+    first.mkdir()
+    link = root / "RJ01005678"
+    make_directory_link(link, first)
+    service = DropInputService()
+    for validate in (service.validate_full_drop, service.validate_work_folders):
+        with pytest.raises(DropInputError, match=link.name):
+            validate([first, link])
+    assert list(first.iterdir()) == []
