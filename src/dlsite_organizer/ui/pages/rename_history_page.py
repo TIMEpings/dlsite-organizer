@@ -394,7 +394,7 @@ class RenameHistoryPage(QWidget):
     ) -> None:
         if self._history_service is None:
             self.page_label.setText("无法加载")
-            self._show_empty_detail("历史暂不可用", "事务日志未初始化。")
+            self._show_empty_detail("历史暂不可用", "暂时无法读取重命名记录。")
             return
         try:
             transactions = self._history_service.list_recent(

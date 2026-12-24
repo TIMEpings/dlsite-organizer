@@ -1696,8 +1696,8 @@ class OrganizerPage(QWidget):
         if unresolved is not None:
             self.status_banner.show_status(
                 BannerState.BLOCKED,
-                "存在未解决的重命名事务",
-                "先在历史中检查受影响的文件夹，再继续整理。",
+                "上次重命名需要核对",
+                "打开记录核对文件夹路径。重命名和撤销已暂停。",
             )
         elif self._journal_unavailable:
             message = self._journal_error_message or ""

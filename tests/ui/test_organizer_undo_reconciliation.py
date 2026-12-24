@@ -280,7 +280,7 @@ def test_undo_recovery_remains_journal_first(qapp, review, monkeypatch):
     assert page.state.request_id == request and not page.is_busy()
     assert page.state.review_scope == scope and page.state.completed_targets == completed
     assert page.state.stale and page.state.unresolved_transaction_id == result.transaction_id
-    assert page.status_banner.title_label.text() == "存在未解决的重命名事务"
+    assert page.status_banner.title_label.text() == "上次重命名需要核对"
     assert not page.execute_button.isEnabled() and page.retry_refresh_button.isHidden()
 
 

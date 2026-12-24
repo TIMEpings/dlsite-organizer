@@ -132,6 +132,7 @@ def test_missing_source_and_appearing_target_reject_whole_batch(tmp_path: Path) 
 
     assert result.status is TransactionStatus.FAILED
     assert result.operations[0].status is ExecutionStatus.PRECONDITION_FAILED
+    assert result.error and "A" in result.error and "已不存在" in result.error
     assert (root / 'gone').exists()
     assert not (root / 'B').exists()
 
@@ -145,6 +146,8 @@ def test_missing_source_and_appearing_target_reject_whole_batch(tmp_path: Path) 
 
     assert result.operations[0].status is ExecutionStatus.PRECONDITION_FAILED
     assert result.operations[1].status is ExecutionStatus.PRECONDITION_FAILED
+    assert result.error and "B" in result.error and "占用" in result.error
+    assert result.operations[1].error and "其他" in result.operations[1].error
     assert (root / 'A').exists()
     assert (root / 'C').exists()
     assert not (root / 'D').exists()

@@ -461,7 +461,7 @@ def test_real_journal_uncertainty_takes_priority(qapp, review, monkeypatch):
     page._show_execution_result(result)
     assert not page.is_busy() and page.state.request_id == 0
     assert page.state.unresolved_transaction_id == result.transaction_id
-    assert page.status_banner.title_label.text() == "存在未解决的重命名事务"
+    assert page.status_banner.title_label.text() == "上次重命名需要核对"
     assert not page.undo_button.isEnabled() and not page.bulk_menu_button.isEnabled()
     assert not page.state.completed_targets
     assert page.retry_refresh_button.isHidden()

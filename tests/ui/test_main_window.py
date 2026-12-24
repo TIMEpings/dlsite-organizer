@@ -587,7 +587,7 @@ def test_unresolved_organizer_link_opens_read_only_transaction_history(
     assert not window.organizer_page.view_transaction_button.isHidden()
     assert not window.organizer_page.status_banner.isHidden()
     assert window.organizer_page.status_banner.property("state") == "blocked"
-    assert window.organizer_page.status_banner.title_label.text() == "存在未解决的重命名事务"
+    assert window.organizer_page.status_banner.title_label.text() == "上次重命名需要核对"
     window.organizer_page.view_transaction_button.click()
 
     assert window.pages.currentWidget() is window.rename_history_page

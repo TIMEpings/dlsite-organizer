@@ -108,29 +108,30 @@ class UndoService:
             return UndoResult(
                 status=TransactionStatus.FAILED,
                 transaction=None,
-                error='事务日志不可用，已禁止撤销文件操作。',
+                error='重命名记录暂不可用，已暂停撤销。',
             )
         assert self._journal is not None
         try:
             unresolved = self._journal.find_unresolved_transaction()
-        except Exception as exc:
+        except Exception:
+            logger.exception('Could not read journal before undo')
             return UndoResult(
                 status=TransactionStatus.FAILED,
                 transaction=None,
-                error=f'journal health check failed: {exc}',
+                error='无法读取重命名记录，已暂停撤销。',
             )
         if unresolved is not None:
             return UndoResult(
                 status=TransactionStatus.RECOVERY_REQUIRED,
                 transaction=unresolved,
                 operations=unresolved.operations,
-                error='unresolved transaction blocks undo',
+                error='请在重命名历史中核对上次操作。',
             )
         if os.name != 'nt' and isinstance(self._filesystem, LocalRenameFilesystem):
             return UndoResult(
                 status=TransactionStatus.FAILED,
                 transaction=None,
-                error='真实文件系统重命名仅支持 Windows',
+                error='仅支持在 Windows 上恢复原名。',
             )
 
         try:
@@ -139,18 +140,18 @@ class UndoService:
                 if transaction_id is None
                 else self._journal.get_transaction(transaction_id)
             )
-        except Exception as exc:
+        except Exception:
             logger.exception('Could not load transaction for undo')
             return UndoResult(
                 status=TransactionStatus.FAILED,
                 transaction=None,
-                error=f'无法读取待撤销事务：{exc}',
+                error='无法读取待撤销的批次。',
             )
         if transaction is None:
             return UndoResult(
                 status=TransactionStatus.FAILED,
                 transaction=None,
-                error='没有可撤销的重命名事务。',
+                error='没有可撤销的重命名记录。',
             )
 
         pending = [
@@ -164,14 +165,14 @@ class UndoService:
                 status=TransactionStatus.FAILED,
                 transaction=transaction,
                 operations=transaction.operations,
-                error='该重命名事务已经撤销，或没有剩余可撤销操作。',
+                error='这个批次没有待撤销的项目。',
             )
         if transaction.unresolved:
             return UndoResult(
                 status=TransactionStatus.RECOVERY_REQUIRED,
                 transaction=transaction,
                 operations=transaction.operations,
-                error='事务处于需要恢复状态，不能直接执行撤销。',
+                error='请在重命名历史中核对这个批次。',
             )
         if transaction.status not in {
             TransactionStatus.COMPLETED,
@@ -182,14 +183,14 @@ class UndoService:
                 status=TransactionStatus.FAILED,
                 transaction=transaction,
                 operations=transaction.operations,
-                error='该事务状态不允许撤销。',
+                error='当前批次无法撤销。',
             )
         if not confirmed:
             return UndoResult(
                 status=TransactionStatus.FAILED,
                 transaction=transaction,
                 operations=transaction.operations,
-                error='未收到明确确认，未执行任何撤销文件操作。',
+                error='尚未确认撤销。',
             )
 
         root = absolute_path(transaction.root)
@@ -202,7 +203,7 @@ class UndoService:
         issues = preflight.issues
         if issues:
             blocked = next(op for op in ordered if op.sequence in issues)
-            message = f"整批未执行。{blocked.source_path.name} · {issues[blocked.sequence]}"
+            message = f"整批未执行。{blocked.target_path.name} · {issues[blocked.sequence]}"
             if len(issues) > 1:
                 message += f" 另有 {len(issues) - 1} 项冲突。"
             errors = {
@@ -234,7 +235,7 @@ class UndoService:
                 status=TransactionStatus.FAILED,
                 transaction=transaction,
                 operations=transaction.operations,
-                error=f'无法写入撤销意图，未执行任何撤销文件操作：{exc}',
+                error=f'未能开始撤销。{exc}',
             )
         transaction = replace(
             transaction,
@@ -300,7 +301,7 @@ class UndoService:
                         transaction,
                         current_operations,
                         operation.sequence,
-                        f'{error}；同时无法写入 undo journal：{journal_exc}',
+                        f'{error} 未能记录本次失败。{journal_exc}',
                     )
                 snapshot = _read_or_local(
                     self._journal,
@@ -332,7 +333,7 @@ class UndoService:
                     transaction,
                     current_operations,
                     operation.sequence,
-                    f'撤销文件操作已经成功，但 undo journal 更新失败；事务需要恢复：{exc}',
+                    f'已恢复原名，结果未能保存。请核对路径。{exc}',
                 )
             logger.info(
                 'Undo succeeded transaction=%s sequence=%d source=%s target=%s',
@@ -350,7 +351,7 @@ class UndoService:
                 transaction,
                 current_operations,
                 None,
-                f'撤销文件操作已完成，但 transaction journal 更新失败：{exc}',
+                f'已全部恢复原名，批次状态未能保存。{exc}',
             )
         snapshot = _read_or_local(self._journal, transaction, current_operations)
         logger.info(
@@ -430,25 +431,25 @@ def _undo_operation_identity(
 
     These pathname observations are not atomic with the subsequent rename.
     """
-    observed_root = directory_identity(root, 'transaction root')
+    observed_root = directory_identity(root, '根目录')
     if root_identity is not None and observed_root != root_identity:
-        raise RenamePreconditionError('transaction root 目录身份已改变，已拒绝。')
+        raise RenamePreconditionError('根目录身份已改变。')
     current = absolute_path(operation.target_path)
     original = absolute_path(operation.source_path)
     root_key = path_key(root, case_insensitive)
     if path_key(current.parent, case_insensitive) != root_key:
-        raise RenamePreconditionError('undo current path 不在 transaction root 的直接子目录中。')
+        raise RenamePreconditionError('当前文件夹不在原来的根目录下。')
     if path_key(original.parent, case_insensitive) != root_key:
-        raise RenamePreconditionError('undo original path 不在 transaction root 的直接子目录中。')
-    observed_current = directory_identity(current, '重命名后的路径')
+        raise RenamePreconditionError('原路径不在原来的根目录下。')
+    observed_current = directory_identity(current, '当前文件夹')
     if current_identity is not None and observed_current != current_identity:
-        raise RenamePreconditionError('重命名后的目录身份已改变，已拒绝。')
+        raise RenamePreconditionError('当前目录身份已改变。')
     if entry_exists(root, original, case_insensitive):
-        raise RenamePreconditionError('原名已被占用，禁止覆盖。')
+        raise RenamePreconditionError(f'原名“{original.name}”已被占用，禁止覆盖。')
     if current == original or path_key(current, case_insensitive) == path_key(
         original, case_insensitive,
     ):
-        raise RenamePreconditionError('undo source/target 是相同或 case-only 路径。')
+        raise RenamePreconditionError('名称相同或仅大小写不同。')
     return observed_current
 
 
@@ -465,7 +466,7 @@ def _undo_preflight(
         issues.setdefault(sequence, []).append(message)
 
     try:
-        root_identity = directory_identity(root, 'transaction root')
+        root_identity = directory_identity(root, '根目录')
     except (OSError, RenamePreconditionError) as exc:
         return _UndoPreflight(
             {operation.sequence: str(exc) for operation in operations}, None, {},
@@ -491,19 +492,19 @@ def _undo_preflight(
     for values in source_keys.values():
         if len(values) > 1:
             for sequence in values:
-                add(sequence, 'undo batch 中包含重复 original path。')
+                add(sequence, '同一批中有多个文件夹使用这个原名。')
     for values in target_keys.values():
         if len(values) > 1:
             for sequence in values:
-                add(sequence, 'undo batch 中包含重复 current path。')
+                add(sequence, '同一批中重复选择了这个文件夹。')
     for target_key, target_sequences in target_keys.items():
         for source_sequence in source_keys.get(target_key, []):
             if source_sequence not in target_sequences:
-                add(source_sequence, 'undo 检测到 source/target dependency chain。')
+                add(source_sequence, '原名与同批其他文件夹的现名重复。')
                 for sequence in target_sequences:
-                    add(sequence, 'undo 检测到 source/target dependency chain。')
+                    add(sequence, '原名与同批其他文件夹的现名重复。')
     return _UndoPreflight(
-        {sequence: '；'.join(messages) for sequence, messages in issues.items()},
+        {sequence: ''.join(dict.fromkeys(messages)) for sequence, messages in issues.items()},
         root_identity,
         current_identities,
     )

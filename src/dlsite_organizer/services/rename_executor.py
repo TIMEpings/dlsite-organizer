@@ -132,40 +132,42 @@ class RenameExecutor:
             return RenameExecutionResult(
                 status=TransactionStatus.FAILED,
                 transaction=None,
-                error='没有选中的 READY 重命名计划。',
+                error='未选择要重命名的文件夹。',
             )
         if not confirmed:
             return self._no_mutation_result(
                 ordered,
                 ExecutionStatus.REJECTED,
-                '未收到明确确认，未执行任何文件操作。',
+                '尚未确认重命名。',
             )
         if any(plan.status is not RenamePlanStatus.READY for plan in ordered):
             return self._no_mutation_result(
                 ordered,
                 ExecutionStatus.REJECTED,
-                '只有 READY 重命名计划允许执行。',
+                '选中的项目中有无法重命名的文件夹。',
             )
         if self._journal is None or not _journal_available(self._journal):
             return self._no_mutation_result(
                 ordered,
                 ExecutionStatus.REJECTED,
-                '事务日志不可用，已禁止文件系统重命名。',
+                '重命名记录暂不可用，已暂停重命名。',
             )
         assert self._journal is not None
         if os.name != 'nt' and isinstance(self._filesystem, LocalRenameFilesystem):
             return self._no_mutation_result(
-                ordered, ExecutionStatus.REJECTED, '真实文件系统重命名仅支持 Windows'
+                ordered, ExecutionStatus.REJECTED, '仅支持在 Windows 上重命名文件夹。'
             )
         try:
             unresolved = self._journal.find_unresolved_transaction()
-        except Exception as exc:
+        except Exception:
+            logger.exception('Could not read journal before rename')
             return self._no_mutation_result(
-                ordered, ExecutionStatus.REJECTED, f'无法检查 journal health，已阻止重命名: {exc}'
+                ordered, ExecutionStatus.REJECTED, '无法读取重命名记录，已暂停重命名。'
             )
         if unresolved is not None:
+            logger.warning('Unresolved rename transaction=%s', unresolved.transaction_id)
             return self._no_mutation_result(
-                ordered, ExecutionStatus.REJECTED, _unresolved_message(unresolved)
+                ordered, ExecutionStatus.REJECTED, '请在重命名历史中核对上次操作。'
             )
         root = absolute_path(root_path)
         checks = _preflight(root, ordered, case_insensitive=self._case_insensitive)
@@ -177,6 +179,10 @@ class RenameExecutor:
                 len(ordered),
                 issues,
             )
+            first = min(issues)
+            message = f"整批未执行。{ordered[first - 1].source_path.name} · {issues[first]}"
+            if len(issues) > 1:
+                message += f" 另有 {len(issues) - 1} 项需要检查。"
             return RenameExecutionResult(
                 status=TransactionStatus.FAILED,
                 transaction=None,
@@ -185,11 +191,11 @@ class RenameExecutor:
                         plan,
                         index,
                         ExecutionStatus.PRECONDITION_FAILED,
-                        issues.get(index, '整批 preflight 未通过。'),
+                        issues.get(index, '同批其他项目未通过检查，未重命名。'),
                     )
                     for index, plan in enumerate(ordered, start=1)
                 ),
-                error='执行前验证失败：整批未执行，请重新扫描并确认。',
+                error=message,
             )
 
         try:
@@ -207,11 +213,11 @@ class RenameExecutor:
                         plan,
                         index,
                         ExecutionStatus.REJECTED,
-                        '事务日志写入失败，未执行任何文件操作。',
+                        '未能保存重命名记录。',
                     )
                     for index, plan in enumerate(ordered, start=1)
                 ),
-                error='无法建立事务日志，未执行任何文件操作。',
+                error='无法保存重命名记录，整批未执行。',
             )
 
         logger.info(
@@ -269,7 +275,7 @@ class RenameExecutor:
                         transaction,
                         current_operations,
                         operation.sequence,
-                        f'{error}；同时无法写入失败 journal：{journal_exc}',
+                        f'{error} 未能记录本次失败。{journal_exc}',
                     )
                 snapshot = self._read_transaction_or_local(
                     transaction.transaction_id,
@@ -300,10 +306,7 @@ class RenameExecutor:
                     current_operations[index].executed_at or _now(),
                 )
             except Exception as exc:
-                recovery_error = (
-                    '文件系统重命名已经成功，但 success journal 更新失败；'
-                    f'事务需要恢复：{exc}'
-                )
+                recovery_error = f'文件夹已改名，结果未能保存。请核对路径。{exc}'
                 return self._recovery_result(
                     transaction,
                     current_operations,
@@ -326,7 +329,7 @@ class RenameExecutor:
                 transaction,
                 current_operations,
                 None,
-                f'所有文件操作已尝试完成，但 transaction completion journal 更新失败：{exc}',
+                f'文件夹已全部改名，批次状态未能保存。{exc}',
             )
         snapshot = self._read_transaction_or_local(
             transaction.transaction_id,
@@ -453,9 +456,9 @@ def _preflight(
     target_keys: dict[str, list[int]] = {}
     for index, plan in enumerate(plans, start=1):
         if plan.status is not RenamePlanStatus.READY:
-            add(index, '只有 READY 计划允许执行。')
+            add(index, '这个文件夹无法重命名。')
         if plan.target_path is None:
-            add(index, '计划缺少安全目标路径。')
+            add(index, '缺少目标路径。')
             continue
         source = absolute_path(plan.source_path)
         target = absolute_path(plan.target_path)
@@ -475,28 +478,30 @@ def _preflight(
                 add(index, "名称相同或仅大小写不同。")
             identities[index] = directory_identity(source, "源文件夹")
             if entry_exists(root, target, case_insensitive):
-                add(index, "目标名称已被占用。")
+                add(index, f"目标名称“{target.name}”已被占用。")
+        except RenamePreconditionError as exc:
+            add(index, str(exc))
         except (OSError, RuntimeError) as exc:
-            add(index, f"无法检查源文件夹或目标路径：{exc}")
+            add(index, f"无法检查文件夹。{exc}")
 
     for indexes in source_keys.values():
         if len(indexes) > 1:
             for index in indexes:
-                add(index, 'batch 中包含重复 source。')
+                add(index, '同一批中重复选择了这个文件夹。')
     for indexes in target_keys.values():
         if len(indexes) > 1:
             for index in indexes:
-                add(index, 'batch 中包含重复 target。')
+                add(index, '同一批中有多个文件夹使用这个新名称。')
     for target_key, target_indexes in target_keys.items():
         source_indexes = source_keys.get(target_key, [])
         for target_index in target_indexes:
             for source_index in source_indexes:
                 if source_index != target_index:
-                    add(target_index, '检测到 source/target dependency chain 或 cycle。')
-                    add(source_index, '检测到 source/target dependency chain 或 cycle。')
+                    add(target_index, '新名称与同批其他文件夹的原名重复。')
+                    add(source_index, '新名称与同批其他文件夹的原名重复。')
 
     return _RenamePreflight(
-        {index: '；'.join(messages) for index, messages in issues.items()},
+        {index: ''.join(dict.fromkeys(messages)) for index, messages in issues.items()},
         root_identity,
         identities,
     )
@@ -537,9 +542,9 @@ def _filesystem_error(exc: Exception, source: Path, target: Path) -> str:
     if isinstance(exc, RenamePreconditionError):
         return str(exc)
     if isinstance(exc, FileExistsError):
-        return f'target 已存在，未覆盖：{target}'
+        return f'目标已存在，未覆盖“{target.name}”。'
     if isinstance(exc, FileNotFoundError):
-        return f'source 不存在：{source}'
+        return f'源文件夹“{source.name}”已不存在。'
     if isinstance(exc, PermissionError):
         return f'没有权限重命名：{source}'
     if isinstance(exc, OSError):
@@ -571,10 +576,3 @@ def _validate_before_rename(
         raise RenamePreconditionError("目标名称不是有效的 Windows 文件夹名。")
     if entry_exists(root, target, case_insensitive):
         raise RenamePreconditionError("目标名称已被占用。")
-
-
-def _unresolved_message(transaction: RenameTransaction) -> str:
-    return (
-        f'检测到未解决的重命名事务: {transaction.transaction_id} '
-        f'root={transaction.root} status={transaction.display_status.value}；已阻止新的文件系统修改'
-    )

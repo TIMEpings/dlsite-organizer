@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 # Windows Explorer and many Win32 APIs become risky before MAX_PATH itself.
 WINDOWS_PATH_WARNING_THRESHOLD = 240
 BATCH_CONFLICT_WARNING = "本轮扫描中的多个目录计划使用同一个目标目录。"
-TARGET_INSPECTION_WARNING = "无法确认目标目录是否已存在，因此不会标记为 READY。"
+TARGET_INSPECTION_WARNING = "检查目录访问权限后重新扫描。"
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,7 +209,7 @@ class RenamePlanner:
                 target_path=target,
                 status=RenamePlanStatus.CONFLICT,
                 warnings=warnings,
-                error="目标目录已存在，未生成可执行的重命名计划。",
+                error="目标目录已存在。",
                 work_codes=(normalized_code,),
             )
 

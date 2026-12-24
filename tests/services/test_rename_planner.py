@@ -63,7 +63,7 @@ def test_planner_marks_existing_file_target_as_conflict(tmp_path: Path) -> None:
 
     assert plan.status is RenamePlanStatus.CONFLICT
     assert plan.target_path == target
-    assert plan.error == "目标目录已存在，未生成可执行的重命名计划。"
+    assert plan.error == "目标目录已存在。"
 
 
 @pytest.mark.parametrize("existing_name", ["Title", "title", "TITLE"])
@@ -92,7 +92,7 @@ def test_planner_matches_windows_case_insensitive_sibling_aliases(
     )
 
     assert plan.status is RenamePlanStatus.CONFLICT
-    assert plan.error == "目标目录已存在，未生成可执行的重命名计划。"
+    assert plan.error == "目标目录已存在。"
 
 
 def test_planner_treats_link_like_sibling_as_occupied_name(
@@ -127,7 +127,7 @@ def test_planner_treats_link_like_sibling_as_occupied_name(
     )
 
     assert plan.status is RenamePlanStatus.CONFLICT
-    assert plan.error == "目标目录已存在，未生成可执行的重命名计划。"
+    assert plan.error == "目标目录已存在。"
 
 
 def test_planner_batch_preserves_directory_symlink_occupancy(tmp_path: Path) -> None:
@@ -188,7 +188,7 @@ def test_planner_does_not_schedule_rename_into_another_batch_source(tmp_path: Pa
         RenamePlanStatus.READY,
         RenamePlanStatus.CONFLICT,
     ]
-    assert plans[1].error == "目标目录已存在，未生成可执行的重命名计划。"
+    assert plans[1].error == "目标目录已存在。"
 
 
 def test_planner_reports_sibling_enumeration_failure_as_conflict(
@@ -211,7 +211,7 @@ def test_planner_reports_sibling_enumeration_failure_as_conflict(
     )
 
     assert plan.status is RenamePlanStatus.CONFLICT
-    assert plan.warnings == ("无法确认目标目录是否已存在，因此不会标记为 READY。",)
+    assert plan.warnings == ("检查目录访问权限后重新扫描。",)
     assert plan.error == "无法检查目标目录是否已存在。"
 
 
@@ -559,7 +559,7 @@ def test_planner_batch_repeats_existing_failure_result_without_reenumerating(
     assert root_enumerations == 1
     assert [plan.status for plan in plans] == [RenamePlanStatus.CONFLICT] * 3
     assert all(
-        plan.warnings == ("无法确认目标目录是否已存在，因此不会标记为 READY。",)
+        plan.warnings == ("检查目录访问权限后重新扫描。",)
         for plan in plans
     )
     assert all(plan.error == "无法检查目标目录是否已存在。" for plan in plans)

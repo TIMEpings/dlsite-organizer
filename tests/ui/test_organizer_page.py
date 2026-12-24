@@ -564,7 +564,7 @@ def test_organizer_status_cells_distinguish_normal_warning_and_blocked_states(
     blocked = replace(
         preview.plans[2],
         status=RenamePlanStatus.CONFLICT,
-        error="目标目录已存在，未生成可执行的重命名计划。",
+        error="目标目录已存在。",
     )
     page = OrganizerPage(service)
     page.set_preview(replace(preview, plans=(preview.plans[0], warning, blocked)))

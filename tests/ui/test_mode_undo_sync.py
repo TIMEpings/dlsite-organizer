@@ -211,7 +211,7 @@ def test_organizer_undo_uses_result_despite_runtime_journal_notifications(
             assert result is not None and result.status is TransactionStatus.RECOVERY_REQUIRED
             assert not refreshes and page.state.unresolved_transaction_id is not None
             assert page.state.stale and not page.execute_button.isEnabled()
-            assert page.status_banner.title_label.text() == "存在未解决的重命名事务"
+            assert page.status_banner.title_label.text() == "上次重命名需要核对"
             assert page.retry_refresh_button.isHidden()
         else:
             assert len(refreshes) == 1 and page.state.request_id == request + 1
@@ -272,7 +272,7 @@ def test_quick_rename_then_full_mode_undo_needs_no_restart(
         transaction = result.execution.transaction
         assert transaction is not None
         assert transaction.created_at.astimezone().strftime("%Y-%m-%d %H:%M") in recent.text()
-        assert "未解决的重命名事务" not in full.organizer_page.status_label.text()
+        assert "上次重命名需要核对" not in full.organizer_page.status_label.text()
 
         monkeypatch.setattr(
             QMessageBox,

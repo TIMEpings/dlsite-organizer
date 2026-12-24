@@ -42,30 +42,30 @@ def path_key(path: Path, case_insensitive: bool) -> str:
     return value.casefold() if case_insensitive else value
 
 
-def _link_like(path: Path) -> bool:
+def _link_like(path: Path, role: str) -> bool:
     try:
         if path.is_symlink():
             return True
         is_junction = getattr(path, 'is_junction', None)
         return bool(is_junction is not None and is_junction())
-    except OSError:
-        return True
+    except OSError as exc:
+        raise RenamePreconditionError(f"无法安全检查{role}。") from exc
 
 
 def directory_identity(path: Path, role: str) -> DirectoryIdentity:
     """Inspect the entry without following links; retain only stable metadata."""
-    if _link_like(path):
-        raise RenamePreconditionError(f'{role} 是 symlink/junction 或无法安全检查，已拒绝。')
+    if _link_like(path, role):
+        raise RenamePreconditionError(f'{role}是符号链接或目录联接。')
     try:
         metadata = path.lstat()
     except FileNotFoundError as exc:
-        raise RenamePreconditionError(f'{role} 已不存在：{path}') from exc
+        raise RenamePreconditionError(f'{role}已不存在。') from exc
     if is_link_like(metadata):
-        raise RenamePreconditionError(f'{role} 是 link-like/reparse entry，已拒绝。')
+        raise RenamePreconditionError(f'{role}是重解析点，无法直接重命名。')
     if not stat.S_ISDIR(metadata.st_mode):
-        raise RenamePreconditionError(f'{role} 不再是目录：{path}')
+        raise RenamePreconditionError(f'{role}不再是目录。')
     if not metadata.st_ino:
-        raise RenamePreconditionError(f'{role} 无法取得目录身份，已拒绝：{path}')
+        raise RenamePreconditionError(f'无法取得目录身份（{role}）。')
     # Path.lstat (unlike cached DirEntry.stat on Windows) exposes the file index.
     # Birth time, when available, reduces file-index reuse ambiguity. Do not use
     # mtime/ctime: normal child mutations may change them during a multi-op undo.

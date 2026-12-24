@@ -115,7 +115,7 @@ def _assert_partial(
     [
         ('file', '不再是目录'),
         ('directory', '目录身份已改变'),
-        ('link', 'symlink/junction'),
+        ('link', '符号链接或目录联接'),
         ('missing', '已不存在'),
         ('destination_file', '禁止覆盖'),
         ('destination_directory', '禁止覆盖'),
@@ -225,7 +225,7 @@ def test_late_change_never_moves_unsafe_object_and_stops_remaining_operations(
 @pytest.mark.parametrize(
     ('change', 'diagnostic'),
     [('directory', '目录身份已改变'), ('file', '不再是目录'),
-     ('missing', '已不存在'), ('link', 'symlink/junction')],
+     ('missing', '已不存在'), ('link', '符号链接或目录联接')],
 )
 def test_root_replacement_after_preflight_is_rejected_without_traversal(
     tmp_path: Path,
@@ -320,7 +320,7 @@ def test_redirected_root_ancestor_cannot_bypass_identity_check(
         assert (displaced / 'library' / (name + '2') / 'payload').read_text(
             encoding='utf-8',
         ) == name
-    _assert_partial(journal, before, 0, 'transaction root 目录身份已改变')
+    _assert_partial(journal, before, 0, '根目录身份已改变')
 
 
 def test_known_revalidation_failure_can_be_retried_after_explicit_repair(
@@ -402,7 +402,7 @@ def test_unverifiable_metadata_fails_closed_at_operation_boundary(
     diagnostic = {
         'unavailable_identity': '无法取得目录身份',
         'inspection_error': '无法安全检查',
-        'reparse': 'link-like/reparse',
+        'reparse': '重解析点',
     }[failure]
     _assert_partial(journal, before, 1, diagnostic)
 
