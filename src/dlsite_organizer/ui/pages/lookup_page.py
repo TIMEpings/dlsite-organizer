@@ -1,26 +1,18 @@
 """Public DLsite work-number lookup page."""
 
 from __future__ import annotations
-# ruff: noqa
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from html import escape
 from re import fullmatch
 from typing import cast
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSignalBlocker, QSize, Qt, QThread, QTimer, Slot
+from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QThread, QTimer, Slot
 from PySide6.QtGui import (
-    QColor,
-    QEnterEvent,
-    QFocusEvent,
     QKeyEvent,
     QKeySequence,
-    QMouseEvent,
-    QPainter,
-    QPen,
     QPixmap,
     QResizeEvent,
     QShortcut,
@@ -28,6 +20,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -36,7 +29,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -55,7 +47,12 @@ from dlsite_organizer.domain.bonus_coverage import (
 from dlsite_organizer.domain.manual_review import CandidateReviewOutcome, ManualReviewProvenance
 from dlsite_organizer.domain.relation import Confidence, RelationType, TranslationRole
 from dlsite_organizer.domain.work import AgeCategory, TranslationAttribution, WorkLanguage
-from dlsite_organizer.domain.work_code import WorkCode
+from dlsite_organizer.domain.work_code import (
+    MultipleWorkCodes,
+    WorkCode,
+    WorkCodeError,
+    lookup_code_from_text,
+)
 from dlsite_organizer.services.bonus_search import (
     DEFAULT_RANGE_END,
     BonusPair,
@@ -72,14 +69,18 @@ from dlsite_organizer.services.translation_discovery import (
 )
 from dlsite_organizer.services.translation_relations import TranslationAnalysisStatus
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
+from dlsite_organizer.ui.theme.icons import navigation_icon
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Shape, Spacing
-from dlsite_organizer.ui.workers.lookup_worker import BonusSearchWorker, LookupWorker
 from dlsite_organizer.ui.widgets.bonus_range_slider import SLIDER_MAX_END, BonusRangeSlider
 from dlsite_organizer.ui.widgets.constrained_content import (
     ConstrainedContent,
     ContentAlignment,
 )
+from dlsite_organizer.ui.widgets.copyable_name import CopyableNameLabel
+from dlsite_organizer.ui.widgets.illustration import Illustration
 from dlsite_organizer.ui.widgets.page_header import PageHeader
+from dlsite_organizer.ui.widgets.work_cover import WorkCover
+from dlsite_organizer.ui.workers.lookup_worker import BonusSearchWorker, LookupWorker
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +138,10 @@ class LookupPage(QWidget):
         self._focus_after_busy_entry: QWidget | None = None
         self._focus_moved_while_busy = False
         self._watch_busy_focus = False
-        self.refresh_button = QPushButton("强制刷新")
+        self.refresh_button = QPushButton("刷新")
+        self.refresh_button.setToolTip("跳过缓存，重新查询  F5")
+        self.refresh_button.setAccessibleName("跳过缓存刷新作品")
+        self.refresh_button.setShortcut("F5")
 
         self._build_ui()
         self._focus_watch_timer = QTimer(self)
@@ -156,6 +160,18 @@ class LookupPage(QWidget):
     def _build_ui(self) -> None:
         page_layout = QVBoxLayout(self)
         page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(0)
+        self.toolbar = QWidget()
+        self.toolbar.setMaximumWidth(1120)
+        tools = self._toolbar_layout = QVBoxLayout(self.toolbar)
+        tools.setContentsMargins(24, 20, 24, 12)
+        tools.setSpacing(12)
+        self.freshness_label = QLabel()
+        self.freshness_label.setObjectName("lookupFreshness")
+        self.freshness_label.hide()
+        tools.addWidget(PageHeader("查询作品", secondary_action=self.freshness_label))
+        page_layout.addWidget(self.toolbar)
+
         scroll_area = self._scroll_area = QScrollArea()
         scroll_area.setObjectName("lookupScrollArea")
         scroll_area.setFrameShape(QFrame.Shape.NoFrame)
@@ -167,12 +183,8 @@ class LookupPage(QWidget):
         scroll_area.setAlignment(content.alignment.value | Qt.AlignmentFlag.AlignTop)
         layout = content.content_layout
         self._lookup_content_layout = layout
-        layout.setContentsMargins(Spacing.XL, Spacing.XL, Spacing.XL, Spacing.XL)
-        layout.setSpacing(Spacing.LG)
-
-        layout.addWidget(
-            PageHeader("查询作品", "读取当前作品信息并生成安全的格式化名称。")
-        )
+        layout.setContentsMargins(24, 0, 24, 18)
+        layout.setSpacing(12)
 
         query_row = QHBoxLayout()
         query_row.setSpacing(Spacing.SM)
@@ -182,32 +194,76 @@ class LookupPage(QWidget):
         query_row.addWidget(self.forward_button)
         self.code_input = QLineEdit()
         self.code_input.setObjectName("lookupCodeInput")
-        self.code_input.setPlaceholderText("输入完整作品编号（RJ / BJ / VJ）")
+        self.code_input.setPlaceholderText("作品编号、DLsite 链接或文件夹名")
+        self.code_input.setAccessibleName("查找作品")
+        self.code_input.setToolTip("定位输入框  Ctrl+L")
+        self.code_input.addAction(
+            navigation_icon("lookup"), QLineEdit.ActionPosition.LeadingPosition
+        )
+        focus = QShortcut(QKeySequence("Ctrl+L"), self)
+        focus.activated.connect(self._focus_search)
         self.code_input.setClearButtonEnabled(True)
-        self.code_input.setMinimumHeight(40)
+        self.code_input.setMinimumWidth(0)
         self.query_button = QPushButton("查询")
         self.query_button.setObjectName("primaryButton")
         for button in (self.query_button, self.refresh_button):
-            button.setFixedSize(90, 40)
+            button.setMinimumWidth(76)
         query_row.addWidget(self.code_input, 1)
         query_row.addWidget(self.query_button)
         query_row.addWidget(self.refresh_button)
-        layout.addLayout(query_row)
+        tools.addLayout(query_row)
 
-        self.status_label = QLabel("请输入作品编号开始查询。")
+        self.status_label = QLabel()
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.status_label.setObjectName("statusLabel")
         self.status_label.setWordWrap(True)
-        layout.addWidget(self.status_label)
+        self.status_label.hide()
+        self.code_choices = QComboBox()
+        self.code_choices.setPlaceholderText("选择作品…")
+        self.code_choices.setMinimumWidth(156)
+        self.code_choices.setAccessibleName("选择要查询的作品编号")
+        self.code_choices.textActivated.connect(self._choose_lookup_code)
+        self.code_choices.hide()
+        self._choice_force_refresh = False
+        self.code_input.textEdited.connect(self._clear_lookup_message)
+        feedback = QHBoxLayout()
+        feedback.addWidget(self.status_label, 1)
+        feedback.addWidget(self.code_choices)
+        tools.addLayout(feedback)
 
+        self.empty_state = QWidget()
+        self.empty_state.setMaximumWidth(1120)
+        empty = self._empty_layout = QVBoxLayout(self.empty_state)
+        empty.setContentsMargins(24, 0, 24, 18)
+        panel = QFrame()
+        panel.setObjectName("resultCard")
+        empty.addWidget(panel)
+        welcome = QVBoxLayout(panel)
+        welcome.setSpacing(12)
+        welcome.addStretch(1)
+        welcome.addWidget(Illustration("lookup"), 0, Qt.AlignmentFlag.AlignHCenter)
+        self.empty_caption = QLabel("支持 RJ、BJ 和 VJ 作品编号")
+        self.empty_caption.setObjectName("emptyCaption")
+        welcome.addWidget(self.empty_caption, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.paste_button = QPushButton("粘贴并查询")
+        set_button_role(self.paste_button, ButtonRole.SECONDARY)
+        self.paste_button.clicked.connect(self._paste_lookup)
+        welcome.addWidget(self.paste_button, 0, Qt.AlignmentFlag.AlignHCenter)
+        welcome.addStretch(1)
+        page_layout.addWidget(self.empty_state, 1)
+
+        result_card = QFrame()
+        result_card.setObjectName("resultCard")
+        card = QVBoxLayout(result_card)
+        card.setContentsMargins(18, 16, 18, 16)
+        card.setSpacing(14)
         self.identity_frame = QWidget()
         self.identity_frame.setObjectName("lookupIdentity")
         result_layout = QHBoxLayout(self.identity_frame)
-        result_layout.setContentsMargins(0, 2, 0, 2)
-        result_layout.setSpacing(16)
-        self.cover_label = QLabel()
-        self.cover_label.setObjectName("coverPlaceholder")
-        self.cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.cover_label.setWordWrap(True)
+        result_layout.setContentsMargins(0, 0, 0, 0)
+        result_layout.setSpacing(20)
+        self.cover_label = WorkCover()
+        self._cover_loading = False
         result_layout.addWidget(self.cover_label, 0, Qt.AlignmentFlag.AlignTop)
 
         identity_details = QVBoxLayout()
@@ -215,7 +271,7 @@ class LookupPage(QWidget):
         self.title_value = _value_label()
         self.title_value.setObjectName("lookupTitle")
         title_font = self.title_value.font()
-        title_font.setPointSize(title_font.pointSize() + 2)
+        title_font.setPointSizeF(14.5)
         title_font.setBold(True)
         self.title_value.setFont(title_font)
         identity_details.addWidget(self.title_value)
@@ -227,8 +283,8 @@ class LookupPage(QWidget):
         self.facts.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.facts.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.facts.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self.facts.setHorizontalSpacing(Spacing.MD)
-        self.facts.setVerticalSpacing(Spacing.XS)
+        self.facts.setHorizontalSpacing(16)
+        self.facts.setVerticalSpacing(4)
         self.maker_id_value = _value_label()
         self.release_value = _value_label()
         self.series_value = _value_label()
@@ -251,21 +307,17 @@ class LookupPage(QWidget):
             label.setObjectName("lookupFactCaption")
             self.facts.addRow(label, value)
         identity_details.addLayout(self.facts)
-        self.cover_status_label = QLabel("正在读取封面…")
-        self.cover_status_label.setObjectName("lookupCoverStatus")
-        self.cover_status_label.setVisible(False)
-        identity_details.addWidget(self.cover_status_label)
         result_layout.addLayout(identity_details, 1)
-        layout.addWidget(self.identity_frame)
+        card.addWidget(self.identity_frame)
 
         self.name_section = QWidget()
         self.name_section.setObjectName("lookupNameSection")
         name_layout = QVBoxLayout(self.name_section)
         name_layout.setContentsMargins(0, 0, 0, 0)
-        name_layout.setSpacing(7)
+        name_layout.setSpacing(5)
         heading_row = QHBoxLayout()
         heading_row.setSpacing(10)
-        output_label = QLabel("格式化名称")
+        output_label = QLabel("文件夹名称")
         output_label.setObjectName("sectionLabel")
         heading_row.addWidget(output_label)
         self.copy_feedback = QLabel()
@@ -275,7 +327,7 @@ class LookupPage(QWidget):
         heading_row.addWidget(self.copy_feedback)
         heading_row.addStretch(1)
         name_layout.addLayout(heading_row)
-        self.name_output = _CopyableNameLabel(self._name_copy_requested)
+        self.name_output = CopyableNameLabel(self._name_copy_requested)
         self.name_output.setObjectName("lookupFormattedName")
         self.name_output.setMinimumHeight(40)
         self.name_output.setTextFormat(Qt.TextFormat.PlainText)
@@ -289,12 +341,12 @@ class LookupPage(QWidget):
         self.name_output.setStyleSheet(
             f"""
 QLabel#lookupFormattedName {{
-  background: transparent;
-  border: 1px solid transparent;
+  background: {LIGHT_COLORS.background};
+  border: 1px solid {LIGHT_COLORS.border};
   border-radius: {Shape.CONTROL_RADIUS}px;
-  padding: 4px 28px 4px 6px;
+  padding: 7px 36px 7px 12px;
 }}
-QLabel#lookupFormattedName:hover {{ background: {LIGHT_COLORS.surface_secondary}; }}
+QLabel#lookupFormattedName:hover {{ background: {LIGHT_COLORS.selection}; }}
 QLabel#lookupFormattedName:focus {{ border-color: {LIGHT_COLORS.focus}; }}
 QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_secondary}; }}
 """
@@ -304,7 +356,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             | Qt.TextInteractionFlag.TextSelectableByKeyboard
         )
         name_layout.addWidget(self.name_output)
-        layout.addWidget(self.name_section)
+        card.addWidget(self.name_section)
+        layout.addWidget(result_card)
 
         self.related_card = QFrame()
         self.related_card.setObjectName("relationCard")
@@ -343,8 +396,35 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.identity_frame.setVisible(False)
         self.name_section.setVisible(False)
         scroll_area.setWidget(content)
-        page_layout.addWidget(scroll_area)
+        page_layout.addWidget(scroll_area, 1)
+        scroll_area.hide()
         layout.addStretch(1)
+
+    @Slot()
+    def _focus_search(self) -> None:
+        self.code_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.code_input.selectAll()
+
+    @Slot()
+    def _paste_lookup(self) -> None:
+        self._run_lookup(force_refresh=False, text=QApplication.clipboard().text())
+
+    @Slot(str)
+    def _choose_lookup_code(self, code: str) -> None:
+        self._run_lookup(force_refresh=self._choice_force_refresh, text=code)
+
+    def _clear_lookup_message(self) -> None:
+        self.code_choices.hide()
+        self.status_label.clear()
+        self.status_label.hide()
+
+    def _set_result_visible(self, visible: bool) -> None:
+        self.empty_state.setVisible(not visible)
+        self._scroll_area.setVisible(visible)
+        self.identity_frame.setVisible(visible)
+        self.name_section.setVisible(visible)
+        self.freshness_label.setVisible(visible)
+
 
     def _history_button(
         self, name: str, icon: QStyle.StandardPixmap, offset: int,
@@ -352,8 +432,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         button = QPushButton()
         button.setObjectName("lookupHistoryButton")
         button.setIcon(self.style().standardIcon(icon))
-        button.setFixedSize(36, 40)
-        button.setToolTip(name)
+        button.setFixedSize(36, 36)
+        button.setToolTip(name + ("  Alt+←" if offset < 0 else "  Alt+→"))
         button.setAccessibleName(name)
         set_button_role(button, ButtonRole.SECONDARY)
         button.setEnabled(False)
@@ -422,12 +502,14 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.bonus_panel = QFrame()
         self.bonus_panel.setObjectName("bonusCard")
         controls = QVBoxLayout(self.bonus_panel)
-        controls.setContentsMargins(Spacing.LG, Spacing.MD, Spacing.LG, Spacing.MD)
+        controls.setContentsMargins(18, 12, 18, 14)
         controls.setSpacing(Spacing.SM)
 
         heading = QLabel("期限特典")
         heading.setObjectName("sectionLabel")
-        controls.addWidget(heading)
+        header = QHBoxLayout()
+        header.addWidget(heading, 1)
+        controls.addLayout(header)
         self.bonus_campaign = QWidget()
         self.bonus_campaigns = QVBoxLayout(self.bonus_campaign)
         self.bonus_campaigns.setContentsMargins(0, 0, 0, 0)
@@ -445,7 +527,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             widget.setAccessibleName(name)
             widget.setToolTip(name)
             widget.setMinimumWidth(76)
-            widget.setMaximumWidth(max(96, widget.fontMetrics().horizontalAdvance("-9999999999") + 24))
+            digits_width = widget.fontMetrics().horizontalAdvance("-9999999999")
+            widget.setMaximumWidth(max(96, digits_width + 24))
             widget.editingFinished.connect(self._update_bonus_range_hint)
         self.bonus_end.textChanged.connect(self._sync_bonus_slider)
         self.bonus_search_button = QPushButton("查找特典 RJ")
@@ -464,25 +547,26 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.bonus_range_label = _value_label()
         self.bonus_coverage_label = _value_label()
         self.bonus_coverage_label.setToolTip(
-            "来源：2026 年统计表中的 494 对有效 RJ 配对（493 对正向、1 对负向）。"
-            "覆盖率表示已知配对中，差值落入所选范围的样本比例；正向区间以对数坐标单调插值，"
-            "超过 +172,074 后保持 493/494。包含 -18,545 至 +172,074 时为已知样本的 494/494。"
-            "样本可能偏向容易发现的特典，不代表 DLsite 作品的实际发现率或官方保证。"
+            "根据 494 对已知 RJ 编号估算，表示落在所选范围内的样本占比。"
         )
         self.bonus_budget_hint = _value_label()
         self.bonus_range_progress = _value_label()
+        self.bonus_coverage_label.setObjectName("lookupSecondaryText")
+        self.bonus_budget_hint.setObjectName("lookupSecondaryText")
+        notes = QVBoxLayout()
+        notes.setSpacing(3)
         for label in (self.bonus_range_label, self.bonus_coverage_label,
                       self.bonus_budget_hint, self.bonus_range_progress):
-            search_layout.addWidget(label)
+            notes.addWidget(label)
         actions = QHBoxLayout()
+        actions.addLayout(notes, 1)
         actions.addWidget(self.bonus_search_button)
-        actions.addStretch(1)
         search_layout.addLayout(actions)
         controls.addWidget(self.bonus_search_controls)
 
         self.bonus_advanced = QToolButton()
         advanced = QWidget()
-        self._configure_disclosure(self.bonus_advanced, "高级选项", advanced)
+        self._configure_disclosure(self.bonus_advanced, "指定编号", advanced)
         advanced_layout = QVBoxLayout(advanced)
         advanced_layout.setContentsMargins(0, 0, 0, 0)
         manual_row = QHBoxLayout()
@@ -502,7 +586,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.bonus_scan_details = _value_label()
         self.bonus_scan_details.hide()
         advanced_layout.addWidget(self.bonus_scan_details)
-        controls.addWidget(self.bonus_advanced, 0, Qt.AlignmentFlag.AlignLeft)
+        header.addWidget(self.bonus_advanced)
         controls.addWidget(advanced)
         self.bonus_range.valueChanged.connect(self._set_bonus_end_from_slider)
         self.bonus_range.exact_step.connect(self._step_bonus_end)
@@ -598,7 +682,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.bonus_range_label.setText(target)
         estimate = estimate_bonus_coverage(offsets)
         if estimate is None:
-            coverage = "历史编号覆盖参考：暂无可靠覆盖参考"
+            coverage = "暂无可靠的覆盖率估算"
         elif first <= MIN_KNOWN_NEGATIVE_OFFSET and last >= MAX_COVERAGE_OFFSET:
             coverage = "历史样本覆盖：100%（已知样本）"
         else:
@@ -606,11 +690,11 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             if first < 0:
                 coverage += "（未计入负向贡献）"
         if last >= MAX_COVERAGE_OFFSET and first > MIN_KNOWN_NEGATIVE_OFFSET:
-            coverage += "\n已达到历史样本最大正向差值；扩大范围不会提高该样本覆盖率，但仍可能发现样本外特典。"
+            coverage += "\n已达到历史样本最大正向差值；仍可能发现样本外特典。"
         self.bonus_coverage_label.setText(coverage)
         self.bonus_coverage_label.show()
         if count > DEFAULT_RANGE_END:
-            self.bonus_budget_hint.setText("当前预算下，此范围可能需要多次手动继续。")
+            self.bonus_budget_hint.setText("范围较大，可能需要分次搜索。")
             self.bonus_budget_hint.show()
         scan = self._bonus_result.scan if self._bonus_result else None
         if scan is not None and scan.offsets != offsets:
@@ -1029,7 +1113,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         elif not preview:
             blocks.append(f"在线请求 {result.requests} 次")
             self.bonus_scan_details.hide()
-        if not result.has_reliable_match and result.campaigns and not result.cancelled and not preview:
+        if (not result.has_reliable_match and result.campaigns
+                and not result.cancelled and not preview):
             blocks.append("已有特典活动记录，尚未找到可确认的特典 RJ。")
         elif not result.matches and not result.cancelled:
             if result.scan and result.scan.complete:
@@ -1080,14 +1165,32 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             return
         self._run_lookup(force_refresh=True)
 
-    def _run_lookup(self, *, force_refresh: bool) -> None:
+    def _run_lookup(self, *, force_refresh: bool, text: str | None = None) -> None:
         if self._thread is not None:
             return
+        self._clear_lookup_message()
+        try:
+            code = lookup_code_from_text(self.code_input.text() if text is None else text)
+        except MultipleWorkCodes as exc:
+            self._choice_force_refresh = force_refresh
+            self.code_choices.clear()
+            self.code_choices.addItems(list(exc.codes))
+            self.code_choices.setCurrentIndex(-1)
+            self.code_choices.show()
+            self.status_label.setProperty("state", "choice")
+            self.status_label.setText(str(exc))
+            self._refresh_status_style()
+            self.code_choices.setFocus(Qt.FocusReason.OtherFocusReason)
+            return
+        except WorkCodeError as exc:
+            self._accept_worker_updates = True
+            self._show_error(str(exc))
+            self._focus_search()
+            return
+        self.code_input.setText(code)
         self._enter_busy_state(force_refresh)
         thread = QThread()
-        worker = LookupWorker(
-            self._lookup_service, self._cover_service, self.code_input.text(), force_refresh
-        )
+        worker = LookupWorker(self._lookup_service, self._cover_service, code, force_refresh)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.result_ready.connect(self._accept_lookup_result)
@@ -1111,9 +1214,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self._clear_result()
         self._scroll_area.verticalScrollBar().setValue(0)
         self.status_label.setProperty("state", "loading")
-        self.status_label.setText(
-            "正在强制刷新…" if force_refresh else "正在查询…"
-        )
+        self.status_label.setText("正在刷新…" if force_refresh else "正在查询…")
         self._refresh_status_style()
         self._watch_busy_focus = True
         self._focus_after_busy_entry = QApplication.focusWidget()
@@ -1150,8 +1251,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self._current_result = result
         work = result.work
         self._bonus_result = None
-        self.identity_frame.setVisible(True)
-        self.name_section.setVisible(True)
+        self._set_result_visible(True)
         self.code_input.setText(work.workno)
         self.workno_value.setText(work.workno)
         self.title_value.setText(work.title)
@@ -1168,17 +1268,20 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             self.cvs_value, self.tags_value, self.language_value,
         ):
             self.facts.setRowVisible(value, value.text() not in {"", "—"})
-        self.facts.setRowVisible(self.age_value, work.age_category not in {None, AgeCategory.UNKNOWN})
+        show_age = work.age_category not in {None, AgeCategory.UNKNOWN}
+        self.facts.setRowVisible(self.age_value, show_age)
         self._formatted_name = result.formatted_name
+        self.name_output.cancel_pending_copy()
         self.name_output.setText(result.formatted_name)
         self.copy_feedback.clear()
         self._copy_feedback_timer.stop()
         self.name_output.set_copy_acknowledged(False)
         self._cover_content = None
         self._cover_pixmap = QPixmap()
-        self.cover_status_label.setVisible(bool(
-            work.cover_url and self._accept_worker_updates and isinstance(self._worker, LookupWorker)
-        ))
+        self._cover_loading = bool(
+            work.cover_url and self._accept_worker_updates
+            and isinstance(self._worker, LookupWorker)
+        )
         self._set_cover_placeholder()
         self._show_relations()
         if bonus is None:
@@ -1197,11 +1300,13 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
                 label = "本地特典关系"
             elif result.freshness is not LookupFreshness.LOCAL_BONUS_REVIEW:
                 label += " · 本地特典关系"
-        self.status_label.setProperty(
-            "state", "stale" if result.freshness is LookupFreshness.CACHE_STALE_FALLBACK else "success"
-        )
-        self.status_label.setText(f"查询完成 · {label}")
-        self._refresh_status_style()
+        stale = result.freshness is LookupFreshness.CACHE_STALE_FALLBACK
+        self.freshness_label.setProperty("state", "stale" if stale else "success")
+        self.freshness_label.setText(label)
+        self.freshness_label.setAccessibleName(f"数据来源：{label}")
+        self.freshness_label.style().unpolish(self.freshness_label)
+        self.freshness_label.style().polish(self.freshness_label)
+        self._clear_lookup_message()
 
     @Slot(str, bytes)
     def _accept_lookup_cover(self, workno: str, content: bytes) -> None:
@@ -1210,7 +1315,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             or self._current_result is None or self._current_result.work.workno != workno
         ):
             return
-        self.cover_status_label.hide()
+        self._cover_loading = False
         self._show_cover(content)
         if self._cover_pixmap.isNull():
             self._set_cover_placeholder()
@@ -1224,8 +1329,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         if not pixmap.loadFromData(content):
             return
         self._cover_content, self._cover_pixmap = content, pixmap
+        self._cover_loading = False
         self._render_cover()
-        self.cover_status_label.setVisible(False)
 
     @Slot(str)
     def _show_error(self, message: str) -> None:
@@ -1248,7 +1353,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self._bonus_scan_visit = None
         self._accept_worker_updates = True
         self._update_bonus_search_action()
-        self.cover_status_label.setVisible(False)
+        self._cover_loading = False
         if self._cover_pixmap.isNull():
             if self._current_result is not None:
                 cover = self._cover_service.cached_cover_for(self._current_result.work.workno)
@@ -1299,22 +1404,10 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             self.copy_name()
 
     def _set_cover_placeholder(self) -> None:
-        self.cover_label.setPixmap(QPixmap())
-        text = "暂无封面" if self.cover_status_label.isHidden() else ""
-        if self.cover_label.text() != text:
-            self.cover_label.setText(text)
-        width = self._cover_display_width()
-        target_size = QSize(width, min(150, max(96, round(width * 0.56))))
-        if self.cover_label.size() != target_size:
-            self.cover_label.setFixedSize(target_size)
+        self.cover_label.placeholder(self._cover_display_width(), loading=self._cover_loading)
 
     def _cover_display_width(self) -> int:
-        scroll_area = self.findChild(QScrollArea, "lookupScrollArea")
-        available = (
-            scroll_area.viewport().width()
-            if scroll_area is not None
-            else self.identity_frame.width()
-        )
+        available = min(self.width(), 1120)
         if available < 600:
             return max(96, round(available * 0.2))
         return max(160, min(380, round(available * 0.28 + 43)))
@@ -1323,24 +1416,20 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         if self._cover_pixmap.isNull():
             self._set_cover_placeholder()
             return
-        max_width = self._cover_display_width()
-        max_height = 320
-        scaled = self._cover_pixmap.scaled(
-            QSize(max_width, max_height),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        self.cover_label.setText("")
-        self.cover_label.setFixedSize(scaled.size())
-        self.cover_label.setPixmap(scaled)
+        self.cover_label.show_image(self._cover_pixmap, self._cover_display_width())
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.DevicePixelRatioChange:
+            self._cover_resize_timer.start(0)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._apply_responsive_content_margins()
         if self.identity_frame.isVisible():
             self._cover_resize_timer.start(0)
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
+    def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._apply_responsive_content_margins()
         if self.identity_frame.isVisible():
@@ -1348,14 +1437,15 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
 
     def _apply_responsive_content_margins(self) -> None:
         layout = self._lookup_content_layout
-        scroll_area = self.findChild(QScrollArea, "lookupScrollArea")
-        if layout is None or scroll_area is None:
+        if layout is None:
             return
-        horizontal_margin = 16 if scroll_area.viewport().width() < 600 else 24
+        horizontal_margin = 16 if self.width() < 600 else 24
         margins = layout.contentsMargins()
         if margins.left() != horizontal_margin or margins.right() != horizontal_margin:
-            layout.setContentsMargins(
-                horizontal_margin, margins.top(), horizontal_margin, margins.bottom()
+            layout.setContentsMargins(horizontal_margin, 0, horizontal_margin, 18)
+            self._toolbar_layout.setContentsMargins(horizontal_margin, 20, horizontal_margin, 12)
+            self._empty_layout.setContentsMargins(
+                horizontal_margin, 0, horizontal_margin, 18
             )
 
     def is_busy(self) -> bool:
@@ -1366,6 +1456,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.query_button.setEnabled(not loading)
         self.refresh_button.setEnabled(not loading)
         self.code_input.setEnabled(not loading)
+        self.paste_button.setVisible(not loading)
+        self.empty_caption.setVisible(not loading)
         idle = not loading and not self.is_busy()
         scanning = self._accept_worker_updates and isinstance(self._worker, BonusSearchWorker)
         self.bonus_search_button.setEnabled(idle or scanning)
@@ -1397,10 +1489,10 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self._formatted_name = ""
         self._copy_feedback_timer.stop()
         self.name_output.set_copy_acknowledged(False)
+        self.name_output.cancel_pending_copy()
         self.name_output.clear()
         self.copy_feedback.clear()
-        self.identity_frame.setVisible(False)
-        self.name_section.setVisible(False)
+        self._set_result_visible(False)
         for label in (
             self.workno_value,
             self.title_value,
@@ -1416,7 +1508,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             label.setText("—")
         self._cover_content = None
         self._cover_pixmap = QPixmap()
-        self.cover_status_label.setVisible(False)
+        self._cover_loading = False
         self._set_cover_placeholder()
         self._clear_relations()
 
@@ -1442,7 +1534,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             self._pending_lookup = (code, False)
             self._stop_worker_updates()
             self.translation_loading.hide()
-            self.cover_status_label.hide()
+            self._cover_loading = False
             if self._cover_pixmap.isNull():
                 self._set_cover_placeholder()
             return
@@ -1486,7 +1578,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
                 lines.append(f"<br><b>{escape(language)}</b> · {self._work_link(version.workno)}")
                 for translator in version.translators:
                     name = _translator_label(translator)
-                    lines.append(f"&nbsp;&nbsp;译者作品 · {self._work_link(translator.workno)} · {name}")
+                    link = self._work_link(translator.workno)
+                    lines.append(f"&nbsp;&nbsp;译者作品 · {link} · {name}")
                 if not version.children_loaded:
                     lines.append("&nbsp;&nbsp;译者列表暂未获得")
                 elif not version.translators:
@@ -1508,9 +1601,12 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             editions = {edition.workno: edition.language for edition in analysis.editions or ()}
             for edge in analysis.relations:
                 language = editions.get(edge.target_workno)
-                label = _language_label(language) if language else _relation_label(edge.relation_type)
+                label = (_language_label(language) if language
+                         else _relation_label(edge.relation_type))
                 lines.append(f"{escape(label)} · {self._work_link(edge.target_workno)}")
-        if analysis.status in {TranslationAnalysisStatus.INVALID, TranslationAnalysisStatus.INCOMPLETE}:
+        if analysis.status in {
+            TranslationAnalysisStatus.INVALID, TranslationAnalysisStatus.INCOMPLETE
+        }:
             lines.append("DLsite 提供的部分关联资料暂不可用。")
         self.relation_details_value.setText("<br>".join(lines))
         self.relation_details_value.setVisible(bool(lines))
@@ -1528,7 +1624,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
                 f"{item.provider_source} / {item.field}" for item in edge.evidence
             ))
             evidence.append(
-                f"{edge.subject_workno} → {edge.target_workno} · {_relation_label(edge.relation_type)}"
+                f"{edge.subject_workno} → {edge.target_workno}"
+                f" · {_relation_label(edge.relation_type)}"
                 f" · 本地采集 {edge.first_seen.date()} 至 {edge.last_seen.date()}"
                 f" · {edge.observation_count} 次" + (f" · {sources}" if sources else "")
             )
@@ -1537,7 +1634,9 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
                 f"{review.subject_workno} → {review.target_workno}" if review.subject_workno
                 else f"{review.workno_a} / {review.workno_b}"
             )
-            outcome = {"related": "相关", "not_related": "无关", "unsure": "待定"}[review.outcome.value]
+            outcome = {
+                "related": "相关", "not_related": "无关", "unsure": "待定"
+            }[review.outcome.value]
             evidence.append(
                 f"{pair} · 人工标记为{outcome} · {review.reviewed_at:%Y-%m-%d %H:%M}"
                 + (f" · {review.relation_type.value}" if review.relation_type else "")
@@ -1546,7 +1645,9 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         evidence = list(dict.fromkeys(evidence))
         self.historical_relations_value.setText("\n".join(evidence))
         self.relation_evidence.setVisible(bool(evidence))
-        self.historical_relations_value.setVisible(bool(evidence) and self.relation_evidence.isChecked())
+        self.historical_relations_value.setVisible(
+            bool(evidence) and self.relation_evidence.isChecked()
+        )
         if listings is None:
             self.translation_status.setText("正在加载语言版本与译者…")
             self.translation_loading.setVisible(
@@ -1566,6 +1667,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.historical_relations_value.clear()
 
     def _refresh_status_style(self) -> None:
+        self.status_label.setVisible(bool(self.status_label.text()))
         self.status_label.style().unpolish(self.status_label)
         self.status_label.style().polish(self.status_label)
 
@@ -1584,159 +1686,13 @@ class _CampaignStatusLink(QLabel):
         style = f"color:{LIGHT_COLORS.success};font-weight:bold" if active else ""
         self.setText(f'<a href="details" style="{style}">{escape(headline)}</a>')
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return, Qt.Key.Key_Space):
             if not event.isAutoRepeat():
                 self.linkActivated.emit("details")
             event.accept()
             return
         super().keyPressEvent(event)
-
-
-class _CopyAffordance(QLabel):
-    """Small noninteractive vector copy/check glyph inside the name region."""
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__("⧉", parent)
-        self._acknowledged = False
-        self.setObjectName("lookupCopyAffordance")
-        self.setFixedSize(22, 22)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-
-    def set_acknowledged(self, acknowledged: bool) -> None:
-        self._acknowledged = acknowledged
-        self.setText("✓" if acknowledged else "⧉")
-        self.update()
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        del event
-        color = QColor(LIGHT_COLORS.success if self._acknowledged else LIGHT_COLORS.text_muted)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(color)
-        pen.setWidthF(1.5 if not self._acknowledged else 2.0)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        if self._acknowledged:
-            painter.drawLine(5, 11, 9, 15)
-            painter.drawLine(9, 15, 17, 7)
-        else:
-            painter.drawRoundedRect(QRectF(4.5, 3.5, 9, 12), 1.2, 1.2)
-            painter.drawRoundedRect(QRectF(8.5, 7.5, 9, 12), 1.2, 1.2)
-        painter.end()
-
-
-class _CopyableNameLabel(QLabel):
-    """Selectable formatted name with delayed single-click copy activation."""
-
-    def __init__(
-        self,
-        copy_requested: Callable[[str], None],
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self._copy_requested = copy_requested
-        self._copy_acknowledged = False
-        self._press_position: QPoint | None = None
-        self._press_name = ""
-        self._dragged = False
-        self._double_click = False
-        self._captured_name = ""
-        self._single_click_timer = QTimer(self)
-        self._single_click_timer.setSingleShot(True)
-        self._single_click_timer.setInterval(QApplication.doubleClickInterval())
-        self._single_click_timer.timeout.connect(self._copy_captured_name)
-        self.setMouseTracking(True)
-        self.copy_affordance = _CopyAffordance(self)
-        self.copy_affordance.hide()
-
-    def enterEvent(self, event: QEnterEvent) -> None:  # noqa: N802
-        super().enterEvent(event)
-        self._update_copy_affordance()
-
-    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802
-        super().leaveEvent(event)
-        self._update_copy_affordance()
-
-    def focusInEvent(self, event: QFocusEvent) -> None:  # noqa: N802
-        super().focusInEvent(event)
-        self._update_copy_affordance()
-
-    def focusOutEvent(self, event: QFocusEvent) -> None:  # noqa: N802
-        super().focusOutEvent(event)
-        self._update_copy_affordance()
-
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self.copy_affordance.move(
-            self.width() - self.copy_affordance.width() - 6,
-            (self.height() - self.copy_affordance.height()) // 2,
-        )
-
-    def set_copy_acknowledged(self, acknowledged: bool) -> None:
-        self._copy_acknowledged = acknowledged
-        self.copy_affordance.set_acknowledged(acknowledged)
-        self._update_copy_affordance()
-
-    def _update_copy_affordance(self) -> None:
-        self.copy_affordance.setVisible(
-            self.underMouse() or self.hasFocus() or self._copy_acknowledged
-        )
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._single_click_timer.stop()
-            self._press_position = event.position().toPoint()
-            self._press_name = self.text()
-            self._dragged = False
-            self._double_click = False
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if (
-            self._press_position is not None
-            and event.buttons() & Qt.MouseButton.LeftButton
-            and (event.position().toPoint() - self._press_position).manhattanLength()
-            >= QApplication.startDragDistance()
-        ):
-            self._dragged = True
-            self._single_click_timer.stop()
-        super().mouseMoveEvent(event)
-
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        self._single_click_timer.stop()
-        self._double_click = True
-        self._dragged = False
-        super().mouseDoubleClickEvent(event)
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        super().mouseReleaseEvent(event)
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-        if not self._double_click and not self._dragged:
-            self._captured_name = self._press_name
-            if self._captured_name:
-                self._single_click_timer.start()
-        self._press_position = None
-        self._press_name = ""
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            name = self.text()
-            if name:
-                self._copy_requested(name)
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-    @Slot()
-    def _copy_captured_name(self) -> None:
-        name, self._captured_name = self._captured_name, ""
-        if name:
-            self._copy_requested(name)
 
 
 def _value_label() -> QLabel:

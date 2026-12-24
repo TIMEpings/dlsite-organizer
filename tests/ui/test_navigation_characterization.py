@@ -54,7 +54,7 @@ class BlockingLookupProvider:
 
 @pytest.mark.parametrize(
     ("force_refresh", "expected_status"),
-    [(False, "正在查询…"), (True, "正在强制刷新…")],
+    [(False, "正在查询…"), (True, "正在刷新…")],
 )
 def test_lookup_busy_guard_and_loading_feedback(
     qapp: QApplication,

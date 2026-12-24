@@ -5,8 +5,8 @@ from threading import Event
 
 import httpx
 import pytest
-from PySide6.QtCore import QBuffer, QEvent, QEventLoop, QIODevice, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QEnterEvent, QImage, QPainter, QTextDocument
+from PySide6.QtCore import QBuffer, QEvent, QEventLoop, QIODevice, QPoint, Qt, QTimer
+from PySide6.QtGui import QColor, QImage, QPainter, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -266,8 +266,7 @@ def test_history_ignores_abandoned_cover_translation_and_bonus_callbacks(
         page.start_lookup()
         assert started.wait(timeout=2)
         _wait_until(qapp, lambda: page.workno_value.text() == b)
-        assert not page.cover_status_label.isHidden()
-        assert page.cover_label.text() != "暂无封面"
+        assert page.cover_label.isVisible() and "读取" in page.cover_label.text()
         page.back_button.click()
         release.set()
         _wait_until(qapp, lambda: not page.is_busy())
@@ -336,21 +335,42 @@ def historical_relation(target: str) -> HistoricalRelation:
     )
 
 
-def test_lookup_page_uses_generic_work_code_placeholder_and_subtitle(
-    qapp: QApplication,
-) -> None:
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-
-    assert page.code_input.placeholderText() == "输入完整作品编号（RJ / BJ / VJ）"
-    assert "RJ01609020" not in page.code_input.placeholderText()
-    labels = "\n".join(label.text() for label in page.findChildren(QLabel))
-    assert "读取当前作品信息并生成安全的格式化名称。" in labels
-    assert "输入 RJcode" not in labels
-    assert page.status_label.text() == "请输入作品编号开始查询。"
-    assert page.status_label.property("state") != "error"
-    assert page.identity_frame.isHidden()
-    assert page.name_section.isHidden()
-    page.close()
+def test_paste_lookup_uses_only_the_code_and_keeps_ambiguous_input_offline(qapp):
+    code = "BJ01234567"
+    provider = FakeProvider(Work(workno=code, title="海辺"))
+    page = LookupPage(LookupService(provider, NamingService()), CoverService())
+    previous = qapp.clipboard().text()
+    try:
+        page.show()
+        page.activateWindow()
+        qapp.processEvents()
+        assert page.empty_state.isVisible() and page.paste_button.isVisible()
+        assert page.status_label.isHidden() and page.identity_frame.isHidden()
+        qapp.clipboard().setText(f"{code} + RJ000001")
+        page.paste_button.click()
+        assert page.code_choices.isVisible() and page.code_choices.hasFocus()
+        assert page.code_choices.count() == 2 and page.code_choices.currentIndex() == -1
+        assert not page.code_input.text()
+        assert provider.received_workno is None and not page.is_busy()
+        qapp.clipboard().setText(f"https://www.dlsite.com/books/work/=/product_id/{code}.html")
+        page.paste_button.click()
+        _wait_until(qapp, lambda: not page.is_busy())
+        assert provider.received_workno == code
+        assert page.code_input.text() == code
+        assert page.empty_state.isHidden() and page.identity_frame.isVisible()
+        assert page.status_label.isHidden()
+        QTest.keyClick(page, Qt.Key.Key_L, Qt.KeyboardModifier.ControlModifier)
+        assert page.code_input.selectedText() == code
+        page.code_input.setText(f"old {code} + RJ012345")
+        page.start_lookup()
+        assert page.code_choices.isVisible()
+        provider.received_workno = None
+        page.code_choices.textActivated.emit(code)
+        _wait_until(qapp, lambda: not page.is_busy())
+        assert provider.received_workno == code and not page.code_choices.isVisible()
+    finally:
+        qapp.clipboard().setText(previous)
+        page.close()
 
 
 def test_lookup_page_idle_and_no_result_error_hide_result_sections(
@@ -580,7 +600,7 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     page.bonus_start.setText("-50")
     page.bonus_end.setText("+100")
     page.bonus_end.editingFinished.emit()
-    assert "可能需要多次手动继续" in page.bonus_budget_hint.text()
+    assert "分次搜索" in page.bonus_budget_hint.text()
     assert "未计入负向贡献" in page.bonus_coverage_label.text()
     assert "重叠的已核验编号有 1 个" in page.bonus_range_progress.text()
     page.bonus_end.setText("-1")
@@ -767,7 +787,7 @@ def test_lookup_page_starts_lookup_for_every_supported_work_code(
     loop.exec()
     qapp.processEvents()
 
-    assert page.status_label.text().startswith("查询完成")
+    assert page.status_label.isHidden() and page.freshness_label.text()
     assert page.workno_value.text() == workno
     page.close()
 
@@ -898,7 +918,7 @@ def test_lookup_page_shows_delivery_freshness(
         )
     )
 
-    assert label in page.status_label.text()
+    assert label in page.freshness_label.text()
     page.close()
 
 
@@ -912,13 +932,19 @@ def test_copy_acknowledgement_does_not_replace_freshness(qapp: QApplication) -> 
         )
     )
 
+    page.show()
+    page.name_output.setFocus()
+    page._copy_feedback_timer.setInterval(20)
     page.copy_name()
-
-    assert page.status_label.text() == "查询完成 · 旧缓存"
+    icon = page.name_output.copy_affordance
+    assert icon.text() == "✓"
+    assert page.freshness_label.text() == "旧缓存"
     assert page.copy_feedback.text() == "已复制"
     assert QApplication.clipboard().text() == "[RJ01609020] 标题"
-    QTest.qWait(page._copy_feedback_timer.interval() + 100)
-    assert page.copy_feedback.text() == ""
+    _wait_until(qapp, lambda: page.copy_feedback.text() == "")
+    page.name_output.clearFocus()
+    assert icon.isVisible() and icon.text() == "⧉"
+    assert page.freshness_label.text() == "旧缓存"
     page.close()
 
 
@@ -973,7 +999,7 @@ def test_lookup_primary_controls_tab_order_and_formatted_name_keyboard_activatio
 
     assert QApplication.clipboard().text() == formatted_name
     assert page.copy_feedback.text() == "已复制"
-    assert page.status_label.text() == "查询完成 · 实时"
+    assert page.freshness_label.text() == "实时"
     page.close()
 
 
@@ -993,26 +1019,36 @@ def test_formatted_name_enter_activates_complete_copy(qapp: QApplication) -> Non
     page.close()
 
 
-def test_lookup_page_force_refresh_uses_bypass_cache_path_and_is_disabled_while_busy(
-    qapp: QApplication,
-) -> None:
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    page.code_input.setText("RJ01609020")
-    calls: list[bool] = []
-    page._run_lookup = lambda *, force_refresh: calls.append(force_refresh)
+def test_f5_refresh_bypasses_fresh_cache_and_replaces_visit(qapp, tmp_path):
+    from tests.services.test_lookup_cache import (
+        MutableClock,
+        SequencedProvider,
+        make_lookup,
+        make_work,
+        open_service,
+    )
 
-    page.force_refresh()
-    assert calls == [True]
-
-    page._thread = object()  # type: ignore[assignment]
-    page.force_refresh()
-    assert calls == [True]
-    page._thread = None
-    page._set_loading(True)
-    assert not page.refresh_button.isEnabled()
-    page._set_loading(False)
-    assert page.refresh_button.isEnabled()
-    page.close()
+    provider = SequencedProvider([make_lookup(make_work(title=title)) for title in ("A", "B")])
+    clock = MutableClock(datetime(2026, 8, 30, 10, 0, tzinfo=UTC))
+    database, _, service = open_service(tmp_path / "metadata.sqlite3", provider, clock)
+    code = "RJ01609020"
+    page = LookupPage(service, CoverService())
+    try:
+        service.lookup(code)
+        page.show()
+        page.activateWindow()
+        qapp.processEvents()
+        page.code_input.setText(code)
+        page.start_lookup()
+        _wait_until(qapp, lambda: not page.is_busy())
+        assert page.title_value.text() == "A" and provider.calls == [code]
+        QTest.keyClick(page.code_input, Qt.Key.Key_F5)
+        _wait_until(qapp, lambda: page.title_value.text() == "B" and not page.is_busy())
+        assert provider.calls == [code, code]
+        assert not page.back_button.isEnabled() and page.refresh_button.isEnabled()
+    finally:
+        page.close()
+        database.dispose()
 
 
 @pytest.mark.parametrize("width,height", [(960, 640), (1160, 800), (1540, 900)])
@@ -1026,7 +1062,7 @@ def test_lookup_query_buttons_share_geometry_and_keep_distinct_roles(
     qapp.processEvents()
 
     assert page.query_button.size() == page.refresh_button.size()
-    assert page.query_button.height() == page.refresh_button.height() >= 40
+    assert page.query_button.height() == page.code_input.height()
     assert page.query_button.geometry().right() < page.refresh_button.geometry().left()
     assert page.query_button.property("visualRole") == "primary"
     assert page.refresh_button.property("visualRole") == "secondary"
@@ -1085,7 +1121,9 @@ def test_lookup_cover_uses_available_width_and_preserves_source_aspect(
     page._show_cover(_png_bytes(*source_size))
     qapp.processEvents()
 
-    displayed = page.cover_label.pixmap().size()
+    pixmap = page.cover_label.pixmap()
+    assert pixmap.devicePixelRatio() == page.devicePixelRatioF()
+    displayed = pixmap.deviceIndependentSize().toSize()
     ratio_error = abs(displayed.width() / displayed.height() - source_size[0] / source_size[1])
     assert expected_range[0] <= displayed.width() <= expected_range[1]
     assert ratio_error < 0.01
@@ -1269,13 +1307,12 @@ def test_formatted_name_is_focusable_copy_target_and_wraps(
     heading = next(
         label
         for label in page.name_section.findChildren(QLabel)
-        if label.text() == "格式化名称"
+        if label.text() == "文件夹名称"
     )
     heading_right = heading.mapTo(page.name_section, heading.rect().topRight()).x()
     content_width = page.name_section.width()
 
     assert heading_right < content_width
-    assert not hasattr(page, "copy_button")
     assert page.name_output.text() == formatted_name
     assert page.name_output.wordWrap()
     assert page.name_output.height() > page.name_output.fontMetrics().height()
@@ -1286,11 +1323,11 @@ def test_formatted_name_is_focusable_copy_target_and_wraps(
     icon = page.name_output.copy_affordance
     assert icon.isVisible()
     assert icon.geometry().right() < page.name_output.width()
-    assert "padding: 4px 28px 4px 6px" in page.name_output.styleSheet()
+    assert page.name_output.contentsRect().right() < icon.geometry().left()
     QTest.keyClick(page.name_output, Qt.Key.Key_Space)
     assert QApplication.clipboard().text() == formatted_name
     assert page.copy_feedback.text() == "已复制"
-    assert page.status_label.text() == "查询完成 · 实时"
+    assert page.freshness_label.text() == "实时"
 
     scroll = page.findChild(QScrollArea)
     assert scroll is not None
@@ -1315,14 +1352,16 @@ def test_formatted_name_single_click_copies_exact_authoritative_value_once(
     qapp.processEvents()
     copies: list[str] = []
     clipboard = QApplication.clipboard()
-    clipboard.dataChanged.connect(lambda: copies.append(clipboard.text()))
-    QTest.mouseClick(page.name_output, Qt.MouseButton.LeftButton, pos=QPoint(20, 16))
-    _wait_for_click_copy(qapp)
-
-    assert copies == [expected]
-    assert QApplication.clipboard().text() == expected
-    assert page.copy_feedback.text() == "已复制"
-    page.close()
+    connection = clipboard.dataChanged.connect(lambda: copies.append(clipboard.text()))
+    try:
+        QTest.mouseClick(page.name_output, Qt.MouseButton.LeftButton, pos=QPoint(20, 16))
+        _wait_for_click_copy(qapp)
+        assert copies == [expected]
+        assert clipboard.text() == expected
+        assert page.copy_feedback.text() == "已复制"
+    finally:
+        clipboard.dataChanged.disconnect(connection)
+        page.close()
 
 
 def test_formatted_name_drag_and_double_click_selection_do_not_copy_whole_value(
@@ -1408,7 +1447,7 @@ def test_pending_single_click_never_copies_a_replaced_result(qapp: QApplication)
     page.close()
 
 
-def test_formatted_name_copy_affordance_is_contextual_and_mouse_transparent(
+def test_formatted_name_copy_affordance_is_visible_and_mouse_transparent(
     qapp: QApplication,
 ) -> None:
     page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
@@ -1420,60 +1459,16 @@ def test_formatted_name_copy_affordance_is_contextual_and_mouse_transparent(
     qapp.processEvents()
 
     icon = page.name_output.copy_affordance
-    assert icon.isHidden()
-
-    QApplication.sendEvent(
-        page.name_output,
-        QEnterEvent(QPointF(24, 20), QPointF(24, 20), QPointF(0, 0)),
-    )
-    qapp.processEvents()
-    assert not icon.isHidden()
-    assert icon.text() == "⧉"
+    assert icon.isVisible()
     assert icon.focusPolicy() == Qt.FocusPolicy.NoFocus
     assert icon.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-    QApplication.sendEvent(page.name_output, QEvent(QEvent.Type.Leave))
-    qapp.processEvents()
-    assert icon.isHidden()
-
-    page.name_output.setFocus()
-    qapp.processEvents()
-    assert not icon.isHidden()
-    page.name_output.clearFocus()
-    qapp.processEvents()
-    assert icon.isHidden()
 
     # The overlay remains part of the name region's original click target.
     icon_center = icon.geometry().center()
     QTest.mouseClick(page.name_output, Qt.MouseButton.LeftButton, pos=icon_center)
-    _wait_for_click_copy(qapp)
     assert QApplication.clipboard().text() == expected
     assert icon.text() == "✓"
-    assert page.status_label.text() == "查询完成 · 实时"
-    page.close()
-
-
-def test_formatted_name_copy_acknowledgement_expires_to_contextual_icon(
-    qapp: QApplication,
-) -> None:
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    page._show_result(
-        LookupResult(
-            work=Work(workno="RJ00000001", title="标题"),
-            formatted_name="[RJ00000001] acknowledged",
-        )
-    )
-    page.show()
-    qapp.processEvents()
-    page.name_output.setFocus()
-    page.copy_name()
-    assert page.name_output.copy_affordance.text() == "✓"
-
-    QTest.qWait(page._copy_feedback_timer.interval() + 100)
-    qapp.processEvents()
-    assert page.copy_feedback.text() == ""
-    assert page.name_output.copy_affordance.text() == "⧉"
-    page.name_output.clearFocus()
-    assert page.name_output.copy_affordance.isHidden()
+    assert page.freshness_label.text() == "实时"
     page.close()
 
 
@@ -1493,10 +1488,11 @@ def test_result_replacement_clears_copy_acknowledgement(qapp: QApplication) -> N
     assert page.name_output.copy_affordance.text() == "⧉"
     assert page.copy_feedback.text() == ""
     QApplication.clipboard().setText("sentinel")
-    QTest.qWait(page._copy_feedback_timer.interval() + 100)
+    assert not page._copy_feedback_timer.isActive()
+    qapp.processEvents()
     assert QApplication.clipboard().text() == "sentinel"
     assert page.name_output.copy_affordance.text() == "⧉"
-    assert page.status_label.text() == "查询完成 · 实时"
+    assert page.freshness_label.text() == "实时"
     page.close()
 
 

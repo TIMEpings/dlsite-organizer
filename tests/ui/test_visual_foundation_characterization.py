@@ -5,8 +5,9 @@ from PySide6.QtGui import QFontInfo, QFontMetrics
 from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QSplitter
 from tests.services.test_lookup import FakeProvider
 
+from dlsite_organizer.domain.work import Work
 from dlsite_organizer.services.cover import CoverService
-from dlsite_organizer.services.lookup import LookupService
+from dlsite_organizer.services.lookup import LookupResult, LookupService
 from dlsite_organizer.services.naming import NamingService
 from dlsite_organizer.ui.main_window import MainPage, MainWindow
 from dlsite_organizer.ui.theme.tokens import FONT_ROLES, FontRole, Geometry
@@ -112,6 +113,9 @@ def test_page_content_alignment_policy_and_page_header_axes(
     }
 
     window = _window()
+    window.lookup_page._show_result(LookupResult(
+        work=Work(workno="RJ000001", title="海辺"), formatted_name="[RJ000001]海辺",
+    ))
     window.show()
     qapp.processEvents()
 

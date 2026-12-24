@@ -119,7 +119,45 @@ QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{
   border: 1px solid {colors.border};
   border-radius: {Shape.PANEL_RADIUS}px;
 }}
-#lookupSecondaryText {{ color: {colors.text_secondary}; }}
+#lookupIdentity QLabel#lookupFactCaption {{ color: {colors.text_secondary}; }}
+#lookupIdentity QLabel {{ font-size: 10.5pt; }}
+#lookupIdentity QLabel#lookupTitle {{ font-size: 14.5pt; font-weight: 600; }}
+QSlider#lookupBonusRange {{ min-height: 22px; border: 1px solid transparent; }}
+QSlider#lookupBonusRange:focus {{ border: 1px solid {colors.focus}; border-radius: 5px; }}
+QSlider#lookupBonusRange::groove:horizontal {{
+  background: {colors.border};
+  height: 5px;
+  border-radius: 2px;
+}}
+QSlider#lookupBonusRange::sub-page:horizontal {{
+  background: {colors.accent};
+  border-radius: 2px;
+}}
+QSlider#lookupBonusRange::handle:horizontal {{
+  background: {colors.surface};
+  border: 3px solid {colors.accent};
+  width: 10px;
+  margin: -6px 0;
+  border-radius: 8px;
+}}
+QSlider#lookupBonusRange::handle:horizontal:hover {{ border-color: {colors.accent_hover}; }}
+QSlider#lookupBonusRange::handle:horizontal:disabled {{ border-color: {colors.text_muted}; }}
+#lookupSecondaryText {{
+  color: {colors.text_secondary};
+}}
+#lookupFreshness {{
+  padding: 4px 10px;
+  color: {colors.text_secondary};
+  background: {colors.surface};
+  border: 1px solid {colors.border};
+  border-radius: 12px;
+  font-size: 9.5pt;
+}}
+#lookupFreshness[state="stale"] {{
+  color: {colors.stale};
+  background: #FFF4DB;
+  border-color: #F6DFA7;
+}}
 #lookupCampaignStatus {{ border: 1px solid transparent; border-radius: {Shape.SOFT_RADIUS}px; }}
 #lookupCampaignStatus:hover {{ background: {colors.surface_secondary}; }}
 #lookupCampaignStatus:focus {{ border-color: {colors.focus}; }}

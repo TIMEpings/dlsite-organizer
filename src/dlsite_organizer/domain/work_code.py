@@ -6,10 +6,19 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import ClassVar
+from urllib.parse import unquote, urlsplit
 
 
 class WorkCodeError(ValueError):
     """Raised when a DLsite work identifier is invalid or unsupported."""
+
+
+class MultipleWorkCodes(WorkCodeError):
+    """The user must select one of the distinct identifiers in the input."""
+
+    def __init__(self, codes: list[str]) -> None:
+        self.codes = tuple(codes)
+        super().__init__(f"找到 {len(codes)} 个作品编号")
 
 
 SUPPORTED_WORK_CODE_PREFIXES = ("RJ", "BJ", "VJ")
@@ -70,6 +79,29 @@ def normalize_workno(value: str) -> str:
     return str(WorkCode.parse(value))
 
 
+def lookup_code_from_text(value: str) -> str:
+    """Resolve pasted text locally. A URL itself never goes to the provider."""
+    text = value.strip()
+    if "://" in text or text.startswith("//"):
+        try:
+            url = urlsplit(text)
+        except ValueError as exc:
+            raise WorkCodeError("作品链接无效。") from exc
+        if (
+            url.scheme.lower() not in {"http", "https"}
+            or url.hostname not in {"dlsite.com", "www.dlsite.com"}
+            or url.username is not None
+        ):
+            raise WorkCodeError("请粘贴 DLsite 作品链接或作品编号。")
+        text = unquote(url.path)
+    codes = extract_work_codes(text)
+    if len(codes) > 1:
+        raise MultipleWorkCodes(codes)
+    if not codes:
+        raise WorkCodeError(INVALID_WORK_CODE_MESSAGE)
+    return codes[0]
+
+
 def normalize_rjcode(value: str) -> str:
     """Compatibility alias for callers that used the old RJ-only name.
 
@@ -89,15 +121,14 @@ def extract_work_codes(text: str) -> list[str]:
     if not isinstance(text, str):
         return []
 
-    codes: list[str] = []
+    codes: dict[str, None] = {}
     for match in _EMBEDDED_PATTERN.finditer(text):
         try:
             normalized = normalize_workno(match.group(0))
         except WorkCodeError:
             continue
-        if normalized not in codes:
-            codes.append(normalized)
-    return codes
+        codes[normalized] = None
+    return list(codes)
 
 
 _EMBEDDED_PATTERN = re.compile(r"(?:RJ|BJ|VJ)\d+", re.IGNORECASE)
