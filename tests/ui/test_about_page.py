@@ -402,7 +402,9 @@ def test_about_info_icon_uses_shared_vector_size_and_color_states(qapp: QApplica
     normal = icon.pixmap(QSize(18, 18), QIcon.Mode.Normal).toImage()
     selected = icon.pixmap(QSize(18, 18), QIcon.Mode.Selected).toImage()
     assert normal != selected
-    assert normal.pixelColor(9, 5).alpha() > 0
+    # QIcon rasterizes for the current display. Sample the dot in logical units.
+    ratio = normal.devicePixelRatio()
+    assert normal.pixelColor(int(9 * ratio), int(5.8 * ratio)).alpha() > 0
     assert normal.pixelColor(0, 0).alpha() == 0
 
 
