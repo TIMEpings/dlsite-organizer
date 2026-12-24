@@ -7,7 +7,8 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QApplication, QPushButton, QStyle, QStyleOptionButton
 
 if TYPE_CHECKING:
     from dlsite_organizer.ui.main_window import MainWindow
@@ -49,3 +50,19 @@ def wait_for_scan_idle(qapp: QApplication, page: OrganizerPage) -> None:
         ),
         timeout_seconds=3,
     )
+
+
+def render_button_state(
+    button: QPushButton, state: QStyle.StateFlag, *, enabled: bool = True,
+) -> QImage:
+    option = QStyleOptionButton()
+    option.initFrom(button)
+    option.rect = button.rect()
+    option.text = button.text()
+    option.state = (QStyle.StateFlag.State_Enabled | state) if enabled else state
+    image = QImage(button.size(), QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    button.style().drawControl(QStyle.ControlElement.CE_PushButton, option, painter, button)
+    painter.end()
+    return image

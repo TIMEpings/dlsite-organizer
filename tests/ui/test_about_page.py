@@ -6,16 +6,14 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QLabel,
-    QPushButton,
     QScrollArea,
     QStyle,
-    QStyleOptionButton,
 )
-from tests.ui.qt_helpers import wait_until
+from tests.ui.qt_helpers import render_button_state, wait_until
 
 from dlsite_organizer import __version__
 from dlsite_organizer.services.update_checker import (
@@ -62,20 +60,6 @@ def _result(
         release_url=release_url,
         detail=detail,
     )
-
-
-def _render_button_state(button: QPushButton, state: QStyle.StateFlag) -> QImage:
-    option = QStyleOptionButton()
-    option.initFrom(button)
-    option.rect = button.rect()
-    option.text = button.text()
-    option.state = state
-    image = QImage(button.size(), QImage.Format.Format_ARGB32)
-    image.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(image)
-    button.style().drawControl(QStyle.ControlElement.CE_PushButton, option, painter, button)
-    painter.end()
-    return image
 
 
 def _themed_page(qapp: QApplication) -> AboutPage:
@@ -132,16 +116,13 @@ def test_about_secondary_update_buttons_render_hover_pressed_and_disabled_states
     for label in ("检查更新", "重新检查"):
         button = page.check_update_button
         button.setText(label)
-        normal = _render_button_state(button, QStyle.StateFlag.State_Enabled)
-        hover = _render_button_state(
-            button, QStyle.StateFlag.State_Enabled | QStyle.StateFlag.State_MouseOver
+        normal = render_button_state(button, QStyle.StateFlag.State_None)
+        hover = render_button_state(button, QStyle.StateFlag.State_MouseOver)
+        pressed = render_button_state(button, QStyle.StateFlag.State_Sunken)
+        disabled = render_button_state(button, QStyle.StateFlag.State_None, enabled=False)
+        disabled_hover = render_button_state(
+            button, QStyle.StateFlag.State_MouseOver, enabled=False
         )
-        pressed = _render_button_state(
-            button,
-            QStyle.StateFlag.State_Enabled | QStyle.StateFlag.State_Sunken,
-        )
-        disabled = _render_button_state(button, QStyle.StateFlag.State_None)
-        disabled_hover = _render_button_state(button, QStyle.StateFlag.State_MouseOver)
 
         sample = (button.width() - 8, button.height() // 2)
         normal_pixel = normal.pixelColor(*sample)

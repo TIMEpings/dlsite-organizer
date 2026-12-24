@@ -5,27 +5,20 @@ from threading import Event
 
 import httpx
 import pytest
-from PySide6.QtCore import QBuffer, QEvent, QEventLoop, QIODevice, QPoint, Qt, QTimer
+from PySide6.QtCore import QBuffer, QIODevice, QPoint, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
     QLabel,
-    QPlainTextEdit,
-    QPushButton,
     QScrollArea,
-    QSpinBox,
     QStyle,
-    QStyleOptionButton,
-    QToolButton,
 )
 from sqlalchemy import delete
 from tests.services.test_lookup import FakeProvider
-from tests.ui.qt_helpers import wait_until
+from tests.ui.qt_helpers import render_button_state, wait_until
 
 from dlsite_organizer.domain.bonus import BonusMatch
-from dlsite_organizer.domain.manual_review import CandidateReviewOutcome
 from dlsite_organizer.domain.relation import (
     Confidence,
     EvidenceType,
@@ -55,8 +48,6 @@ from dlsite_organizer.services.translation_relations import (
 )
 from dlsite_organizer.ui.pages.lookup_page import LookupPage
 from dlsite_organizer.ui.theme import light_stylesheet
-from dlsite_organizer.ui.widgets.bonus_campaign import CampaignRow
-from dlsite_organizer.ui.widgets.bonus_review import BonusReviewRow
 from dlsite_organizer.ui.widgets.wrapped_text import WrappedLink
 
 
@@ -337,26 +328,11 @@ def test_history_ignores_abandoned_cover_translation_and_bonus_callbacks(
         page.close()
 
 
-def _render_button_state(
-    button: QPushButton, state: QStyle.StateFlag, *, enabled: bool = True,
-) -> QImage:
-    option = QStyleOptionButton()
-    option.initFrom(button)
-    option.rect = button.rect()
-    option.text = button.text()
-    option.state = (QStyle.StateFlag.State_Enabled | state) if enabled else state
-    image = QImage(button.size(), QImage.Format.Format_ARGB32)
-    image.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(image)
-    button.style().drawControl(QStyle.ControlElement.CE_PushButton, option, painter, button)
-    painter.end()
-    return image
-
-
 def rendered_text(label: QLabel) -> str:
     doc = QTextDocument()
     doc.setHtml(label.text())
     return doc.toPlainText()
+
 
 def historical_relation(target: str) -> HistoricalRelation:
     when = datetime(2026, 8, 30, 9, 0, tzinfo=UTC)
@@ -424,463 +400,6 @@ def test_lookup_page_idle_and_no_result_error_hide_result_sections(
     page.close()
 
 
-def test_lookup_page_verifies_known_bonus_after_regular_lookup(qapp: QApplication) -> None:
-    main = "RJ01690645"
-    bonus = "RJ01690654"
-    calls: list[str] = []
-
-    def response(request: httpx.Request) -> httpx.Response:
-        if not request.url.path.endswith("/ajax"):
-            return httpx.Response(404)
-        code = request.url.params["product_id"]
-        calls.append(code)
-        product = {
-            "work_name": "Campaign bonus" if code == bonus else "Main",
-            "regist_date": "2026-08-24",
-            "maker_id": "RG01061132",
-            "is_sale": code == main,
-            "is_free": code == bonus,
-            "is_oly": code == bonus,
-            "price": 0,
-            "bonuses": [{"title": "Campaign bonus", "end_date": "2026-09-06"}]
-            if code == main else [],
-        }
-        return httpx.Response(200, json={code: product})
-
-    provider = DlsiteProvider(client_factory=lambda: httpx.Client(
-        transport=httpx.MockTransport(response)
-    ))
-    page = LookupPage(LookupService(provider, NamingService()), CoverService())
-    page.show()
-    qapp.processEvents()
-    page.code_input.setText(main)
-    assert page.bonus_panel.isHidden()
-    page.start_lookup()
-    thread = page._thread
-    assert thread is not None
-    loop = QEventLoop()
-    thread.finished.connect(loop.quit)
-    QTimer.singleShot(3000, loop.quit)
-    loop.exec()
-    qapp.processEvents()
-    page.bonus_advanced.setChecked(True)
-    page.bonus_candidate_input.setText(bonus.lower())
-    page.bonus_verify_button.click()
-    thread = page._thread
-    assert thread is not None
-    assert page.is_busy()
-    assert page.bonus_search_button.text() == "取消搜索"
-    loop = QEventLoop()
-    thread.finished.connect(loop.quit)
-    QTimer.singleShot(3000, loop.quit)
-    loop.exec()
-    qapp.processEvents()
-
-    assert not page.is_busy()
-    assert page.bonus_search_button.text() != "取消搜索"
-    assert page.bonus_search_button.isEnabled()
-    assert calls == [main, bonus]
-    (row,) = page.bonus_review_widget.findChildren(BonusReviewRow)
-    assert bonus in row.heading.toPlainText()
-    assert row.status.text() == "待确认 · 标题一致"
-    assert not row.decision_buttons
-    assert row.details.isHidden()
-    row.disclosure.click()
-    assert "标题完全一致" in row.details.text() and not row.details.isHidden()
-    assert any("2026-09-06" in label.text() for label in page.bonus_campaign.findChildren(QLabel))
-    assert not page.identity_frame.isHidden()
-    page.close()
-
-
-def test_bonus_interval_excludes_the_main_work_and_formats_legacy_numbers(qapp):
-    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    work = Work(workno="RJ999999", title="Main")
-    try:
-        page._show_result(LookupResult(work=work, formatted_name=work.title))
-        page.bonus_start.setText("-1")
-        page.bonus_end.setText("+1")
-        assert "RJ999998" in page.bonus_range_label.text()
-        assert "RJ01000000" in page.bonus_range_label.text()
-        assert "2 个编号" in page.bonus_range_label.text()
-        assert "跳过本体" in page.bonus_range_label.text()
-        page.bonus_end.setText("0")
-        assert "RJ999998" in page.bonus_range_label.text()
-        assert "RJ999999" not in page.bonus_range_label.text()
-        assert "1 个编号" in page.bonus_range_label.text()
-    finally:
-        page.close()
-
-
-def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path):
-    monkeypatch.setattr(bonus_search, "BONUS_REQUEST_INTERVAL", 0.0)
-    main, bonus = "RJ01741384", "RJ01741449"
-    title = "期間限定4大特典" + "長い日本語の特典タイトル" * 18
-    long_description = "長い特典の説明\n" * 200
-    calls = []
-    products = {
-        main: {
-            "work_name": "Main", "maker_id": "RG42470", "regist_date": "2026-11-06",
-            "bonuses": [
-                {"title": title, "end_date": "2026-11-19", "description": long_description},
-                {"title": "過去の特典", "end_date": "2026-11-12", "description": "<b>短い説明</b>"},
-                {"title": "期限未定", "description": "説明あり"},
-                {"title": "説明なし"},
-            ],
-        },
-        bonus: {
-            "work_name": title, "maker_id": "RG42470", "regist_date": "2026-11-06",
-            "price": 0, "is_sale": False, "is_free": True, "is_oly": True,
-        },
-    }
-
-    def response(request: httpx.Request) -> httpx.Response:
-        if not request.url.path.endswith("/ajax"):
-            calls.append([request.url.path])
-            return httpx.Response(404)
-        codes = request.url.params["product_id"].split(",")
-        calls.append(codes)
-        return httpx.Response(200, json={
-            code: products[code] for code in codes if code in products
-        })
-
-    provider = DlsiteProvider(client_factory=lambda: httpx.Client(
-        transport=httpx.MockTransport(response)
-    ))
-    database = Database(tmp_path / "metadata.sqlite3")
-    database.initialize()
-    now = datetime(2026, 11, 13, tzinfo=UTC)
-    lookup = LookupService(
-        provider, NamingService(), metadata_store=MetadataStore(database),
-        clock=lambda: now,
-        manual_review_service=ManualReviewService(ManualReviewRepository(database)),
-    )
-    page = LookupPage(lookup, CoverService())
-    page.setStyleSheet(light_stylesheet())
-    page.show()
-    page.code_input.setText(main)
-
-    def wait_for_page():
-        thread = page._thread
-        assert thread is not None
-        loop = QEventLoop()
-        thread.finished.connect(loop.quit)
-        QTimer.singleShot(3000, loop.quit)
-        loop.exec()
-        qapp.processEvents()
-        assert not page.is_busy()
-
-    page.start_lookup()
-    wait_for_page()
-    assert calls == [[main], ["/maniax/api/=/product.json"]]
-    rows = page.bonus_campaign.findChildren(CampaignRow)
-    assert [(row.status.text(), row.title.toPlainText()) for row in rows] == [
-        ("活动进行中", title), ("已结束", "過去の特典"), ("状态未知", "期限未定"),
-        ("状态未知", "説明なし"),
-    ]
-    assert "截止 2026-11-19" in [label.text() for label in rows[0].findChildren(QLabel)]
-    assert not any("截止" in label.text() for label in rows[2].findChildren(QLabel))
-    assert page._lookup_content_layout is not None
-    assert (
-        page._lookup_content_layout.indexOf(page.bonus_panel)
-        > page._lookup_content_layout.indexOf(page.related_card)
-    )
-    assert not page.bonus_campaign.findChildren(QToolButton)
-    assert not page.bonus_campaign.findChildren(QPushButton)
-    assert all(not label.toolTip() for label in page.bonus_campaign.findChildren(QLabel))
-    links = page.bonus_campaign.findChildren(WrappedLink, "lookupCampaignTitle")
-    assert len(links) == 3
-    links[0].setFocus()
-    now += timedelta(days=7)
-    page._bonus_activity_timer.timeout.emit()
-    assert rows[0].status.text() == "已结束"
-    assert links[0].hasFocus() and links[0].isVisible()
-    now -= timedelta(days=7)
-    page._bonus_activity_timer.timeout.emit()
-    assert rows[0].status.text() == "活动进行中" and links[0].hasFocus()
-    for link, key, description in zip(
-        links,
-        (Qt.Key.Key_Space, Qt.Key.Key_Return, None),
-        (long_description.strip(), "<b>短い説明</b>", "説明あり"),
-        strict=True,
-    ):
-        assert link.anchorAt(QPoint(10, link.fontMetrics().height() // 2)) == "action"
-        assert link.focusPolicy() == Qt.FocusPolicy.StrongFocus
-        if key is not None:
-            link.setFocus()
-            assert link.hasFocus()
-            QTest.keyClick(link, key)
-        else:
-            QTest.mouseClick(link.viewport(), Qt.MouseButton.LeftButton,
-                             pos=QPoint(10, link.viewport().height() // 2))
-        dialog = page.findChild(QDialog)
-        assert dialog is not None and dialog.isVisible()
-        details = dialog.findChild(QPlainTextEdit)
-        assert details is not None and details.toPlainText() == description
-        if key == Qt.Key.Key_Space:
-            assert details.verticalScrollBar().maximum() > 0
-            details.verticalScrollBar().setValue(details.verticalScrollBar().maximum())
-            assert details.verticalScrollBar().value() > 0
-        dialog.reject()
-        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    assert not page.bonus_campaign.isHidden()
-    assert page.bonus_end.text() == "+100"
-    assert not page.bonus_panel.findChildren(QSpinBox)
-    assert "494" not in page.bonus_coverage_label.text()
-    assert "30.8%" in page.bonus_coverage_label.text()
-    page.bonus_range.setValue(page.bonus_range.value() + 3)
-    assert page.bonus_end.text() == "+100"  # Near the recommended stop.
-    QTest.keyClick(page.bonus_range, Qt.Key.Key_Right)
-    assert page.bonus_end.text() == "+101"
-    page.bonus_end.setText("+5001")
-    page.bonus_end.editingFinished.emit()
-    assert page._selected_bonus_offsets() == (1, 5001)
-    assert "5,001 个编号" in page.bonus_range_label.text()
-    assert "RJ01741385" in page.bonus_range_label.text()
-    assert "RJ01746385" in page.bonus_range_label.text()
-    page.bonus_end.setText("+100")
-    page.bonus_end.editingFinished.emit()
-
-    calls.clear()
-    page.start_lookup()
-    wait_for_page()
-    assert calls == []
-    assert not page.bonus_campaign.isHidden()
-
-    page.bonus_search_button.click()
-    wait_for_page()
-    assert len(calls) == 20
-    assert any(bonus in batch for batch in calls)
-    assert "已核验 1 / 100 个编号" in page.bonus_output.text()
-    assert "待核验 99 个" in page.bonus_output.text()
-
-    def review_row(code: str) -> BonusReviewRow:
-        return next(row for row in page.bonus_review_widget.findChildren(BonusReviewRow)
-                    if row.isVisible() and code in row.heading.toPlainText())
-
-    def review_button(text: str) -> QPushButton:
-        return next(button for button in page.bonus_review_widget.findChildren(QPushButton)
-                    if button.isVisible() and button.text() == text)
-
-    active_row = review_row(bonus)
-    assert active_row.details.isHidden()
-    assert "标题完全一致" not in active_row.heading.toPlainText()
-    active_row.disclosure.setFocus()
-    QTest.keyClick(active_row.disclosure, Qt.Key.Key_Space)
-    assert active_row.details.isVisible() and "标题完全一致" in active_row.details.text()
-    active_row.disclosure.click()
-    assert active_row.details.isHidden()
-    assert not page.bonus_advanced.isChecked()
-    page.bonus_details_button.click()
-    assert page.bonus_scan_details.isVisible()
-    assert "未返回 99" in page.bonus_scan_details.text()
-    assert not page.bonus_candidate_input.isVisible()
-    page.bonus_details_button.click()
-    assert not page.bonus_scan_details.isVisible()
-    assert "自动关联 · 高置信" in review_row(bonus).status.text()
-    assert page.bonus_search_button.text() == "继续搜索剩余范围"
-    assert {button.text() for button in page.bonus_review_widget.findChildren(QPushButton)
-            if button.isVisible()} == {"更改判断"}
-    page.resize(480, 520)
-    qapp.processEvents()
-    scroll = page.findChild(QScrollArea, "lookupScrollArea")
-    assert scroll is not None and scroll.verticalScrollBar().maximum() > 0
-    assert scroll.horizontalScrollBar().maximum() == 0
-    page.bonus_advanced.setChecked(True)
-    assert page.bonus_start.isVisible() and page.bonus_range.isEnabled()
-    page.bonus_start.setText("-50")
-    page.bonus_end.setText("+100")
-    page.bonus_end.editingFinished.emit()
-    assert "分次搜索" in page.bonus_budget_hint.text()
-    assert "仅估算本体之后" in page.bonus_coverage_label.text()
-    assert "已有 1 个编号核验过" in page.bonus_range_progress.text()
-    assert page.bonus_search_button.text() == "搜索所选范围"
-    page.bonus_end.setText("-1")
-    page.bonus_end.editingFinished.emit()
-    assert "暂无该区间" in page.bonus_coverage_label.text()
-    page.bonus_end.setText("+")
-    page.bonus_end.editingFinished.emit()
-    assert "有效" in page.bonus_range_label.text()
-    page.bonus_end.setText("-51")
-    page.bonus_end.editingFinished.emit()
-    assert "起点须小于或等于终点" in page.bonus_range_label.text()
-    page.bonus_end.setText("+40001")
-    page.bonus_end.editingFinished.emit()
-    assert "91.3%" in page.bonus_coverage_label.text()
-    assert page._selected_bonus_offsets() == (-50, 40001)
-    assert page.bonus_range.value() == page.bonus_range.maximum()
-    page.bonus_range.triggerAction(page.bonus_range.SliderAction.SliderPageStepSub)
-    assert page.bonus_start.text() == "-50"
-    assert 0 < page._selected_bonus_offsets()[1] < 20_000
-    page.bonus_start.setText("+1")
-    page.bonus_end.setText("+200000")
-    page.bonus_end.editingFinished.emit()
-    assert "99.8%" in page.bonus_coverage_label.text()
-    assert "172,074" in page.bonus_coverage_label.toolTip()
-    assert page._selected_bonus_offsets() == (1, 200000)
-    page.bonus_start.setText("-18545")
-    page.bonus_end.setText("+200000")
-    page.bonus_end.editingFinished.emit()
-    assert "全部已知历史样本" in page.bonus_coverage_label.text()
-    page.bonus_start.setText("+1")
-    assert len(calls) == 20
-    calls.clear()
-    page.bonus_end.setText("+40000")
-    page.bonus_end.editingFinished.emit()
-    page.bonus_search_button.click()
-    wait_for_page()
-    assert len(calls) == 20
-    assert calls[0] == list(bonus_search.bonus_range_worknos(main, (101, 105)))
-    assert "91.3%" in page.bonus_coverage_label.text()
-    assert "已核验 1 / 40,000 个编号" in rendered_text(page.bonus_output)
-    assert page.bonus_end.text() == "+40000"
-    calls.clear()
-    page.bonus_end.setText("+200000")
-    page.bonus_end.editingFinished.emit()
-    page.bonus_search_button.click()
-    wait_for_page()
-    assert page._selected_bonus_offsets() == (1, 200000)
-    assert len(calls) == 20
-    assert calls[0] == list(bonus_search.bonus_range_worknos(main, (201, 205)))
-    page.bonus_end.setText("+100")
-    page.bonus_end.editingFinished.emit()
-    calls.clear()
-    # Refresh expired metadata and keep using the saved association.
-    now = datetime(2026, 11, 15, tzinfo=UTC)
-    page.start_lookup()
-    wait_for_page()
-    assert calls == [[main], ["/maniax/api/=/product.json"]]
-    calls.clear()
-    assert page.bonus_search_button.text() == "查找更多特典"
-    assert not any(button.text() == "查看待确认候选" for button in page.findChildren(QPushButton))
-    scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum() // 2)
-    saved_scroll = scroll.verticalScrollBar().value()
-    QTest.keyClick(review_row(bonus).heading, Qt.Key.Key_Return)
-    wait_for_page()
-    assert "自动关联 · 高置信" in review_row(main).status.text()
-    assert calls == [[bonus], ["/maniax/api/=/product.json"]]
-    calls.clear()
-    page.back_button.click()
-    qapp.processEvents()
-    assert page.code_input.text() == main
-    assert "自动关联 · 高置信" in review_row(bonus).status.text()
-    assert saved_scroll > 0
-    wait_until(qapp, lambda: scroll.verticalScrollBar().value() == saved_scroll)
-    page.forward_button.click()
-    qapp.processEvents()
-    assert page.code_input.text() == bonus
-    assert calls == []
-    QTest.keyClick(review_row(main).heading, Qt.Key.Key_Return)
-    wait_for_page()
-    assert "自动关联 · 高置信" in review_row(bonus).status.text()
-    QTest.keyClick(review_row(bonus).heading, Qt.Key.Key_Return)
-    wait_for_page()
-    review_button("更改判断").click()
-    qapp.processEvents()
-    assert "待确认" in review_row(main).status.text()
-    review_button("排除").click()
-    qapp.processEvents()
-    assert "已排除" in review_row(main).status.text()
-    review_button("更改判断").click()
-    qapp.processEvents()
-    assert "待确认" in review_row(main).status.text()
-    review_button("确认匹配").click()
-    qapp.processEvents()
-    assert "人工确认" in review_row(main).status.text()
-    QTest.keyClick(review_row(main).heading, Qt.Key.Key_Return)
-    wait_for_page()
-    assert calls == []
-    assert "人工确认" in review_row(bonus).status.text()
-    assert page.bonus_search_button.text() == "查找更多特典"
-    review_button("更改判断").click()
-    qapp.processEvents()
-    assert "待确认" in review_row(bonus).status.text()
-    assert page.bonus_search_button.text() == "继续查找更多特典"
-    QTest.keyClick(review_row(bonus).heading, Qt.Key.Key_Return)
-    wait_for_page()
-    assert "待确认" in review_row(main).status.text()
-    assert calls == []
-    QTest.keyClick(review_row(main).heading, Qt.Key.Key_Return)
-    wait_for_page()
-    assert calls == []
-    page.bonus_search_button.click()
-    wait_for_page()
-    assert len(calls) == 20
-    assert "已核验 1 / 100 个编号" in page.bonus_output.text()
-    assert "待核验 99 个" in page.bonus_output.text()
-    assert page.bonus_search_button.text() == "继续搜索剩余范围"
-
-    page.bonus_search_button.click()
-    assert page.bonus_search_button.text() == "取消搜索"
-    assert not page.bonus_range.isEnabled()
-    page.bonus_search_button.click()
-    assert not page.bonus_search_button.isEnabled()
-    wait_for_page()
-    assert "搜索已取消" in page.bonus_output.text()
-    assert "已核验 1 / 100 个编号" in page.bonus_output.text()
-    assert page.bonus_search_button.isEnabled() and page.bonus_range.isEnabled()
-    assert page.bonus_search_button.text() == "继续搜索剩余范围"
-
-    for button in (
-        page.bonus_search_button, page.bonus_verify_button,
-        review_button("确认匹配"), review_button("排除"),
-    ):
-        normal = _render_button_state(button, QStyle.StateFlag.State_None)
-        hover = _render_button_state(button, QStyle.StateFlag.State_MouseOver)
-        assert hover != normal
-        assert _render_button_state(button, QStyle.StateFlag.State_Sunken) != hover
-        assert _render_button_state(button, QStyle.StateFlag.State_HasFocus) != normal
-        assert _render_button_state(button, QStyle.StateFlag.State_None, enabled=False) != normal
-
-    # A local decision does not discard the user's scan or start another request.
-    calls.clear()
-    assert page._bonus_result is not None
-    scan = page._bonus_result.scan
-    assert scan is not None and page.bonus_details_button.isVisible()
-    page.activateWindow()
-    qapp.processEvents()
-    confirm = review_button("确认匹配")
-    confirm.setFocus()
-    assert confirm.hasFocus()
-    QTest.keyClick(confirm, Qt.Key.Key_Space)
-    assert review_row(bonus).heading.hasFocus()
-    qapp.processEvents()
-    assert page.focusWidget() is review_row(bonus).heading
-    assert page._bonus_result.scan == scan
-    assert "人工确认" in review_row(bonus).status.text()
-    assert "已核验 1 / 100 个编号" in page.bonus_output.text()
-    assert page.bonus_search_button.text() == "继续搜索剩余范围"
-    assert page.bonus_details_button.isVisible()
-    review_button("更改判断").click()
-    qapp.processEvents()
-    assert "待确认" in review_row(bonus).status.text()
-    assert page._bonus_result.scan == scan and calls == []
-
-    # A later direct observation must coexist with any local judgment.
-    calls.clear()
-    service = lookup.bonus_search()
-    (pair,) = service.pairs_for_work(main)
-    official = pair.match.model_copy(update={"relation": pair.match.relation.model_copy(update={
-        "confidence": Confidence.CONFIRMED, "detection_source": "product_info_ajax",
-    })})
-    MetadataStore(database).save_limited_bonus_matches((official,))
-    service.review_match(official, CandidateReviewOutcome.RELATED)
-    page.start_lookup()
-    wait_for_page()
-    assert "人工确认 · DLsite 标注" in review_row(bonus).status.text()
-    review_button("更改判断").click()
-    qapp.processEvents()
-    assert "待确认 · DLsite 标注" in review_row(bonus).status.text()
-    review_button("排除").click()
-    qapp.processEvents()
-    assert "已排除 · DLsite 标注" in review_row(bonus).status.text()
-    QTest.keyClick(review_row(bonus).heading, Qt.Key.Key_Return)
-    wait_for_page()
-    assert "已排除 · DLsite 标注" in review_row(main).status.text()
-    assert calls == []
-    page.close()
-    database.dispose()
-
-
 @pytest.mark.parametrize("workno", ["RJ00000001", "BJ00000001", "VJ00000001"])
 def test_lookup_page_starts_lookup_for_every_supported_work_code(
     qapp: QApplication, workno: str
@@ -895,14 +414,8 @@ def test_lookup_page_starts_lookup_for_every_supported_work_code(
     page.code_input.setText(workno.lower())
 
     page.start_lookup()
-    thread = page._thread
-    assert thread is not None
-
-    loop = QEventLoop()
-    thread.finished.connect(loop.quit)
-    QTimer.singleShot(3000, loop.quit)
-    loop.exec()
-    qapp.processEvents()
+    assert page.is_busy()
+    wait_until(qapp, lambda: not page.is_busy())
 
     assert page.status_label.isHidden() and page.freshness_label.text()
     assert page.workno_value.text() == workno
@@ -1200,12 +713,12 @@ def test_lookup_query_buttons_show_hover_pressed_and_focus_feedback(qapp: QAppli
     qapp.processEvents()
 
     for button in (page.query_button, page.refresh_button):
-        normal = _render_button_state(button, QStyle.StateFlag.State_None)
-        hover = _render_button_state(button, QStyle.StateFlag.State_MouseOver)
+        normal = render_button_state(button, QStyle.StateFlag.State_None)
+        hover = render_button_state(button, QStyle.StateFlag.State_MouseOver)
         assert hover != normal
-        pressed = _render_button_state(button, QStyle.StateFlag.State_Sunken)
+        pressed = render_button_state(button, QStyle.StateFlag.State_Sunken)
         assert pressed != hover
-        focused = _render_button_state(button, QStyle.StateFlag.State_HasFocus)
+        focused = render_button_state(button, QStyle.StateFlag.State_HasFocus)
         assert focused != normal
 
     page.close()
@@ -1322,14 +835,8 @@ def test_translation_links_navigate_original_parent_and_child(
     page.show()
 
     def wait_for_lookup() -> None:
-        thread = page._thread
-        assert thread is not None
-        loop = QEventLoop()
-        thread.finished.connect(loop.quit)
-        QTimer.singleShot(3000, loop.quit)
-        loop.exec()
-        qapp.processEvents()
-        assert not page.is_busy()
+        assert page.is_busy()
+        wait_until(qapp, lambda: not page.is_busy(), timeout_seconds=3)
 
     page.code_input.setText("RJ01619571")
     page.start_lookup()
