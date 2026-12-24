@@ -316,7 +316,8 @@ def test_main_window_exposes_organizer_page_without_running_filesystem_work(
         window.navigation_list.item(index).text()
         for index in range(window.navigation_list.count())
     ] == ["整理", "查询", "重命名历史"]
-    assert window.about_button.text() == f"关于 · v{__version__}"
+    assert "关于" in window.about_button.text()
+    assert __version__ in window.about_button.accessibleName()
     assert window.pages.currentWidget() is window.organizer_page
     assert window.organizer_page.preview_model.rowCount() == 0
     assert not window.organizer_page.is_busy()
@@ -380,6 +381,30 @@ def test_about_footer_opens_about_destination_without_main_nav_entry(
         for index in range(window.navigation_list.count())
     ] == ["整理", "查询", "重命名历史"]
     window.close()
+
+
+def test_active_footer_stays_selected_on_repeat_click_and_help_shortcut(qapp):
+    window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
+    window.show()
+    window.activateWindow()
+    qapp.processEvents()
+    try:
+        for button, page in (
+            (window.settings_button, MainPage.SETTINGS),
+            (window.about_button, MainPage.ABOUT),
+        ):
+            button.click()
+            button.click()
+            assert window.current_page is page
+            assert button.isChecked()
+        window.navigate_to(MainPage.LOOKUP)
+        window.lookup_page.code_input.setFocus()
+        QTest.keyClick(window.lookup_page.code_input, Qt.Key.Key_F1)
+        assert window.current_page is MainPage.ABOUT
+        assert window.about_button.isChecked()
+        assert not window.about_page.is_busy()
+    finally:
+        window.close()
 
 
 def test_main_window_lightweight_settings_selects_settings_page(

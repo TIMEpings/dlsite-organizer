@@ -9,6 +9,7 @@ from PySide6.QtGui import QDesktopServices, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLayout,
@@ -30,7 +31,6 @@ from dlsite_organizer.services.update_checker import (
 )
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 from dlsite_organizer.ui.theme.palette import use_custom_focus_border
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
 from dlsite_organizer.ui.widgets.constrained_content import (
     ConstrainedContent,
     ContentAlignment,
@@ -194,13 +194,12 @@ class AboutPage(QWidget):
         self._update_thread: QThread | None = None
         self._update_worker: UpdateCheckWorker | None = None
         self._restore_update_button_focus = False
-        self._last_update_result: UpdateCheckResult | None = None
         self._release_url: str | None = None
         self._build_ui()
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setContentsMargins(24, 20, 24, 18)
         layout.setSpacing(0)
 
         scroll = QScrollArea()
@@ -214,203 +213,173 @@ class AboutPage(QWidget):
         scroll.setWidget(content)
         layout.addWidget(scroll, 1)
         content_layout = content.content_layout
-        content_layout.setSpacing(24)
+        content_layout.setSpacing(12)
+        content_layout.addWidget(self._product_header())
+        content_layout.addWidget(self._shortcuts())
+        content_layout.addWidget(self._data_and_privacy())
+        content_layout.addWidget(self._licenses())
+        content_layout.addStretch(1)
 
-        header = QHBoxLayout()
-        header.setSpacing(16)
+    def _product_header(self) -> QFrame:
+        hero = QFrame()
+        hero.setObjectName("aboutHero")
+        header = QHBoxLayout(hero)
+        header.setContentsMargins(20, 15, 20, 15)
+        header.setSpacing(20)
         self.branding_image = QLabel()
         self.branding_image.setObjectName("aboutBrandingImage")
         self.branding_image.setFixedSize(104, 104)
         self.branding_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.branding_image.setAccessibleName("DLsite Organizer 图标")
-        pixmap = load_branding_pixmap(104)
+        dpr = self.devicePixelRatioF()
+        pixmap = load_branding_pixmap(round(self.branding_image.width() * dpr))
         if pixmap is None:
             self.branding_image.hide()
         else:
+            pixmap.setDevicePixelRatio(dpr)
             self.branding_image.setPixmap(pixmap)
         header.addWidget(self.branding_image)
 
-        self.about_header = PageHeader("DLsite Organizer", f"v{__version__}")
+        text = QVBoxLayout()
+        text.setSpacing(10)
+        self.about_header = PageHeader("DLsite Organizer", "查询作品信息，整理本地文件夹")
         self.about_header.title_label.setWordWrap(True)
-        version_value = self.about_header.description_label
-        if version_value is None:
-            raise RuntimeError("About identity header must include its version label")
-        self.version_value: QLabel = version_value
-        self.version_label = self.version_value
-        identity_text = QVBoxLayout()
-        identity_text.setSpacing(8)
-        identity_text.addWidget(self.about_header)
-        self.description_value = QLabel("DLsite 作品元数据查询与文件夹整理工具")
-        self.description_value.setWordWrap(True)
-        self.description_value.setObjectName("aboutDescriptionValue")
-        identity_text.addWidget(self.description_value)
-        header.addLayout(identity_text, 1)
-        content_layout.addLayout(header)
-
-        identity = QWidget()
-        identity.setObjectName("aboutProductInfo")
-        self.identity_box = identity
-        identity_layout = QFormLayout(identity)
-        identity_layout.setContentsMargins(0, 0, 0, 0)
-        identity_layout.setHorizontalSpacing(24)
-        identity_layout.setVerticalSpacing(8)
-        identity_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.developer_value = QLabel("TIMEpings")
-        self.developer_value.setObjectName("aboutDeveloperValue")
-        self.developer_label = self.developer_value
-        self.copyright_value = QLabel("Copyright © 2026 TIMEpings")
-        self.copyright_value.setWordWrap(True)
-        self.copyright_value.setObjectName("aboutCopyrightValue")
-        self.copyright_label = self.copyright_value
-        self.license_value = QLabel("MIT")
-        self.license_value.setObjectName("aboutLicenseValue")
-        identity_layout.addRow("开发与维护", self.developer_value)
-        identity_layout.addRow("版权", self.copyright_value)
-        identity_layout.addRow("License", self.license_value)
-        content_layout.addWidget(identity)
-
-        updates = QWidget()
-        updates.setObjectName("aboutUpdateSection")
-        updates.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.update_section = updates
-        updates_section_layout = QVBoxLayout(updates)
-        updates_section_layout.setContentsMargins(0, 0, 0, 0)
-        updates_section_layout.setSpacing(8)
-        updates_heading = QLabel("版本更新")
-        updates_heading.setObjectName("sectionLabel")
-        updates_section_layout.addWidget(updates_heading)
-        updates_layout = _ActionFlow()
-        updates_layout.setSpacing(12)
-        updates_section_layout.addLayout(updates_layout)
-        current_version_row = QHBoxLayout()
-        current_version_row.addWidget(QLabel("当前版本"))
-        self.update_current_version_value = QLabel(f"v{__version__}")
-        self.update_current_version_value.setObjectName("aboutCurrentVersionValue")
-        current_version_row.addWidget(self.update_current_version_value)
-        version_row = QWidget()
-        version_row.setLayout(current_version_row)
-        current_version_row.setContentsMargins(0, 0, 0, 0)
-        updates_layout.addWidget(version_row)
-
-        self.release_page_button = QPushButton("查看发布页面")
-        self.release_page_button.setObjectName("releasePageButton")
-        self.release_page_button.setEnabled(False)
-        self.release_page_button.hide()
-        self.update_status_label = QLabel("尚未检查更新")
-        self.update_status_label.setObjectName("statusLabel")
-        self.update_status_label.setWordWrap(True)
-        self.update_status_label.setMinimumHeight(32)
-        updates_layout.addWidget(self.update_status_label)
-
+        text.addWidget(self.about_header)
+        self.update_section = QWidget()
+        self.update_section.setObjectName("aboutUpdateSection")
+        self.update_section.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        updates = _ActionFlow()
+        self.version_value = QLabel(f"v{__version__}")
+        self.version_value.setObjectName("aboutVersion")
         self.check_update_button = _UpdateActionButton("检查更新")
         self.check_update_button.setObjectName("checkUpdateButton")
-        set_button_role(self.check_update_button, ButtonRole.SECONDARY)
-        set_button_role(self.release_page_button, ButtonRole.SECONDARY)
-        updates_layout.addWidget(self.release_page_button)
-        updates_layout.addWidget(self.check_update_button)
-        for action in (self.check_update_button, self.release_page_button):
+        self.check_update_button.setToolTip("检查 GitHub 上的最新正式版")
+        self.check_update_button.clicked.connect(self.start_update_check)
+        self.release_page_button = QPushButton("查看发布页面")
+        self.release_page_button.setObjectName("releasePageButton")
+        self.release_page_button.clicked.connect(self._open_release_page)
+        self.release_page_button.setEnabled(False)
+        self.release_page_button.hide()
+
+        updates.addWidget(self.version_value)
+        for action, role in (
+            (self.check_update_button, ButtonRole.SECONDARY),
+            (self.release_page_button, ButtonRole.PRIMARY),
+        ):
+            set_button_role(action, role)
             use_custom_focus_border(action)
-            action.setStyleSheet(
-                "QPushButton { min-height: 22px; padding: 4px 12px;"
-                f" border: 1px solid {LIGHT_COLORS.border}; }}"
-                'QPushButton[visualRole="secondary"]:hover:enabled {'
-                f" background: {LIGHT_COLORS.sidebar_hover};"
-                f" border: 1px solid {LIGHT_COLORS.border_strong};"
-                " }"
-                'QPushButton[visualRole="secondary"]:pressed:enabled {'
-                f" background: {LIGHT_COLORS.selection};"
-                f" border: 1px solid {LIGHT_COLORS.focus};"
-                " }"
-                'QPushButton[visualRole="secondary"]:disabled {'
-                f" color: {LIGHT_COLORS.text_muted};"
-                f" background: {LIGHT_COLORS.surface_secondary};"
-                f" border: 1px solid {LIGHT_COLORS.border};"
-                " }"
-                f"QPushButton:focus {{ border: 1px solid {LIGHT_COLORS.focus}; }}"
-            )
-            # QSS dimensions describe the content box: 22 + 8 padding + 2 border.
-            # Keep larger font size hints usable instead of imposing a hard cap.
-            action.setMinimumHeight(32)
-        content_layout.addWidget(updates)
+            action.setCursor(Qt.CursorShape.PointingHandCursor)
+            updates.addWidget(action)
 
-        self.disclaimer_value = QLabel(
-            "本项目为非官方工具，与 DLsite / 株式会社エイシス无官方关联。"
-        )
-        self.disclaimer_value.setObjectName("aboutDisclaimer")
-        self.disclaimer_value.setWordWrap(True)
-        self.privacy_value = QLabel(
-            "应用数据保存在本机。没有遥测、分析或远程错误上报。作品查询和可选封面下载会访问 "
-            "DLsite；只有用户点击“检查更新”时才会以匿名 HTTPS 访问 GitHub 公开 Releases。"
-        )
-        self.privacy_value.setObjectName("aboutPrivacy")
-        self.privacy_value.setWordWrap(True)
-        privacy_section = QWidget()
-        privacy_layout = QVBoxLayout(privacy_section)
-        privacy_layout.setContentsMargins(0, 0, 0, 0)
-        privacy_layout.setSpacing(8)
-        privacy_heading = QLabel("隐私与声明")
-        privacy_heading.setObjectName("sectionLabel")
-        privacy_layout.addWidget(privacy_heading)
-        privacy_layout.addWidget(self.disclaimer_value)
-        privacy_layout.addWidget(self.privacy_value)
-        content_layout.addWidget(privacy_section)
+        self.update_status_label = QLabel()
+        self.update_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.update_status_label.setObjectName("statusLabel")
+        self.update_status_label.setWordWrap(True)
+        self.update_status_label.hide()
+        updates.addWidget(self.update_status_label)
+        self.update_section.setLayout(updates)
+        text.addWidget(self.update_section)
+        header.addLayout(text, 1)
+        return hero
 
-        notices = QWidget()
-        notices.setObjectName("aboutLicenseSection")
-        self.notices_box = notices
-        notices_layout = QVBoxLayout(notices)
-        notices_layout.setContentsMargins(0, 0, 0, 0)
-        notices_layout.setSpacing(8)
-        notices_heading = QLabel("许可证与声明")
-        notices_heading.setObjectName("sectionLabel")
-        notices_layout.addWidget(notices_heading)
-        license_summary = QLabel("本应用使用 MIT 许可证；第三方组件继续适用各自许可证。")
-        license_summary.setWordWrap(True)
-        notices_layout.addWidget(license_summary)
+    @staticmethod
+    def _section(
+        title: str, name: str = "aboutSection", *, caption: QLabel | None = None
+    ) -> tuple[QFrame, QVBoxLayout]:
+        card = QFrame()
+        card.setObjectName(name)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(20, 12, 20, 12)
+        layout.setSpacing(9)
+        heading = QLabel(title)
+        heading.setObjectName("sectionLabel")
+        if caption is None:
+            layout.addWidget(heading)
+        else:
+            title_row = _ActionFlow()
+            title_row.setSpacing(14)
+            title_row.addWidget(heading)
+            title_row.addWidget(caption)
+            layout.addLayout(title_row)
+        return card, layout
+
+    def _shortcuts(self) -> QFrame:
+        card, layout = self._section("常用快捷键")
+        row = QHBoxLayout()
+        row.setSpacing(18)
+        for items in (
+            (
+                ("Ctrl+1 / 2 / 3", "整理、查询、历史"),
+                ("Ctrl+O", "选择目录"),
+                ("Ctrl+L", "定位路径或作品编号"),
+                ("Ctrl+F", "查找预览项"),
+            ),
+            (
+                ("Ctrl+Z", "撤销最近一次重命名"),
+                ("F5", "刷新查询或历史"),
+                ("Ctrl+,", "打开设置"),
+                ("Ctrl+S", "保存设置"),
+            ),
+        ):
+            column = QFormLayout()
+            column.setHorizontalSpacing(14)
+            column.setVerticalSpacing(6)
+            column.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+            for keys, description in items:
+                key = QLabel(keys)
+                key.setObjectName("shortcutKey")
+                label = QLabel(description)
+                label.setObjectName("shortcutLabel")
+                label.setWordWrap(True)
+                column.addRow(key, label)
+            row.addLayout(column, 1)
+        layout.addLayout(row)
+        return card
+
+    @staticmethod
+    def _info(text: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("aboutInfo")
+        label.setWordWrap(True)
+        return label
+
+    def _data_and_privacy(self) -> QFrame:
+        card, layout = self._section("数据与网络")
+        self.privacy_value = self._info(
+            "数据保存在本机，无遥测、分析或远程错误上报。查询作品和下载封面会访问 DLsite。\n"
+            "仅在点击「检查更新」时，应用才会通过匿名 HTTPS 请求访问 GitHub Releases。"
+        )
+        layout.addWidget(self.privacy_value)
+        return card
+
+    def _licenses(self) -> QFrame:
+        self.copyright_value = self._info("Copyright © 2026 TIMEpings")
+        self.copyright_value.setWordWrap(False)
+        card, layout = self._section("开源许可", "aboutLicenses", caption=self.copyright_value)
+        self.disclaimer_value = self._info("本工具与 DLsite 及株式会社エイシス无官方关联。")
+        layout.addWidget(self.disclaimer_value)
         buttons = _ActionFlow()
         buttons.setSpacing(4)
-        self.license_button = QPushButton("LICENSE")
-        self.license_button.setObjectName("licenseButton")
-        set_button_role(self.license_button, ButtonRole.QUIET)
-        self.third_party_notices_button = QPushButton("第三方声明")
-        self.third_party_notices_button.setObjectName("thirdPartyNoticesButton")
-        set_button_role(self.third_party_notices_button, ButtonRole.QUIET)
-        self.third_party_licenses_button = QPushButton("第三方许可证目录")
-        self.third_party_licenses_button.setObjectName("thirdPartyLicensesButton")
-        set_button_role(self.third_party_licenses_button, ButtonRole.QUIET)
-        buttons.addWidget(self.license_button)
-        buttons.addWidget(self.third_party_notices_button)
-        buttons.addWidget(self.third_party_licenses_button)
-        for link in (
-            self.license_button,
-            self.third_party_notices_button,
-            self.third_party_licenses_button,
-        ):
-            use_custom_focus_border(link)
-            link.setCursor(Qt.CursorShape.PointingHandCursor)
-            link.setAccessibleName(link.text())
-            link.setStyleSheet(
-                "QPushButton { min-height: 20px; padding: 3px 5px;"
-                f" color: {LIGHT_COLORS.accent}; background: transparent;"
-                " border: 1px solid transparent; border-radius: 3px; }"
-                "QPushButton:hover { text-decoration: underline; }"
-                f"QPushButton:focus {{ border-color: {LIGHT_COLORS.focus}; }}"
-                f"QPushButton:disabled {{ color: {LIGHT_COLORS.text_muted}; }}"
-            )
-            link.setFixedHeight(28)
-        notices_layout.addLayout(buttons)
-        content_layout.addWidget(notices)
-        content_layout.addStretch(1)
 
-        self.license_button.clicked.connect(lambda: self._open_resource("LICENSE", "LICENSE"))
-        self.third_party_notices_button.clicked.connect(
-            lambda: self._open_resource("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES")
+        def link(title: str, name: str, path: str) -> QPushButton:
+            button = QPushButton(title)
+            button.setObjectName(name)
+            set_button_role(button, ButtonRole.QUIET)
+            use_custom_focus_border(button)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda: self._open_resource(path, title))
+            buttons.addWidget(button)
+            return button
+
+        self.license_button = link("MIT 许可证", "licenseButton", "LICENSE")
+        self.third_party_notices_button = link(
+            "第三方声明", "thirdPartyNoticesButton", "THIRD_PARTY_NOTICES.md"
         )
-        self.third_party_licenses_button.clicked.connect(
-            lambda: self._open_resource("licenses", "第三方许可证目录")
+        self.third_party_licenses_button = link(
+            "第三方许可证目录", "thirdPartyLicensesButton", "licenses"
         )
-        self.check_update_button.clicked.connect(self.start_update_check)
-        self.release_page_button.clicked.connect(self._open_release_page)
+        layout.addLayout(buttons)
+        return card
 
     @Slot()
     def start_update_check(self) -> None:
@@ -427,12 +396,7 @@ class AboutPage(QWidget):
             # focus with the update section while the action is unavailable.
             self.update_section.setFocus(Qt.FocusReason.MouseFocusReason)
 
-        self._last_update_result = None
-        self._release_url = None
-        self.release_page_button.setEnabled(False)
-        self.release_page_button.hide()
-        set_button_role(self.check_update_button, ButtonRole.SECONDARY)
-        set_button_role(self.release_page_button, ButtonRole.SECONDARY)
+        self._clear_release()
         self.check_update_button.setEnabled(False)
         self._set_update_status("正在检查…", "loading")
 
@@ -461,7 +425,6 @@ class AboutPage(QWidget):
             self._update_thread = None
             self._update_worker = None
             self.check_update_button.setText("重新检查")
-            set_button_role(self.check_update_button, ButtonRole.SECONDARY)
             self.check_update_button.setEnabled(True)
             self._set_update_status("检查失败，请稍后重试", "error")
             self._restore_update_focus_if_needed()
@@ -472,45 +435,33 @@ class AboutPage(QWidget):
         if self._update_thread is None:
             return
 
-        if isinstance(value, UpdateCheckResult):
-            self._last_update_result = value
-            self._render_update_result(value)
-        else:
-            self._last_update_result = None
-            self._release_url = None
-            self.release_page_button.setEnabled(False)
-            self.release_page_button.hide()
-            set_button_role(self.check_update_button, ButtonRole.SECONDARY)
-            set_button_role(self.release_page_button, ButtonRole.SECONDARY)
-            self._set_update_status("检查失败，请稍后重试", "error")
+        try:
+            self._render_update_result(value if isinstance(value, UpdateCheckResult) else None)
+        finally:
+            self._update_thread.quit()
 
-        self._update_thread.quit()
-
-    def _render_update_result(self, result: UpdateCheckResult) -> None:
-        """Render only the public state of the service result."""
+    def _clear_release(self) -> None:
         self._release_url = None
         self.release_page_button.setEnabled(False)
         self.release_page_button.hide()
 
-        if result.status is UpdateCheckStatus.UP_TO_DATE:
-            set_button_role(self.check_update_button, ButtonRole.SECONDARY)
-            set_button_role(self.release_page_button, ButtonRole.SECONDARY)
+    def _render_update_result(self, result: UpdateCheckResult | None) -> None:
+        """Render only the public state of the service result."""
+        self._clear_release()
+        if result and result.status is UpdateCheckStatus.UP_TO_DATE:
             self._set_update_status("已是最新版本", "success")
         elif (
-            result.status is UpdateCheckStatus.UPDATE_AVAILABLE
+            result
+            and result.status is UpdateCheckStatus.UPDATE_AVAILABLE
             and result.latest_version
             and result.release_url
             and result.release_url.strip()
         ):
             self._release_url = result.release_url
-            set_button_role(self.check_update_button, ButtonRole.SECONDARY)
-            set_button_role(self.release_page_button, ButtonRole.PRIMARY)
             self._set_update_status(f"发现新版本 {result.latest_version}", "success")
             self.release_page_button.setEnabled(True)
             self.release_page_button.show()
         else:
-            set_button_role(self.check_update_button, ButtonRole.SECONDARY)
-            set_button_role(self.release_page_button, ButtonRole.SECONDARY)
             self._set_update_status("检查失败，请稍后重试", "error")
 
     @Slot()
@@ -552,6 +503,7 @@ class AboutPage(QWidget):
     def _set_update_status(self, text: str, state: str) -> None:
         self.update_status_label.setProperty("state", state)
         self.update_status_label.setText(text)
+        self.update_status_label.setVisible(bool(text))
         self.update_status_label.style().unpolish(self.update_status_label)
         self.update_status_label.style().polish(self.update_status_label)
 

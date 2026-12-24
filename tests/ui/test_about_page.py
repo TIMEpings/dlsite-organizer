@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import threading
+from itertools import combinations, pairwise
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter
 from PySide6.QtWidgets import (
     QApplication,
+    QLabel,
     QPushButton,
+    QScrollArea,
     QStyle,
     QStyleOptionButton,
-    QWidget,
 )
 from tests.ui.qt_wait import wait_until
 
@@ -20,6 +23,7 @@ from dlsite_organizer.services.update_checker import (
     UpdateCheckStatus,
 )
 from dlsite_organizer.ui.pages.about_page import AboutPage
+from dlsite_organizer.ui.theme import apply_light_theme, light_stylesheet
 
 
 class FakeUpdateService:
@@ -74,27 +78,26 @@ def _render_button_state(button: QPushButton, state: QStyle.StateFlag) -> QImage
     return image
 
 
-def test_about_page_exposes_public_identity_and_resource_actions(qapp: QApplication) -> None:
-    page = AboutPage()
+def _themed_page(qapp: QApplication) -> AboutPage:
+    apply_light_theme(qapp)
+    page = AboutPage(update_check_service=FakeUpdateService())
+    page.setStyleSheet(light_stylesheet())
+    return page
 
-    assert page.branding_image.objectName() == "aboutBrandingImage"
+
+def test_about_shows_one_version_and_discloses_network_and_licensing(qapp: QApplication) -> None:
+    page = AboutPage()
     pixmap = page.branding_image.pixmap()
     assert pixmap is not None and not pixmap.isNull()
-    assert page.version_value.text() == f"v{__version__}"
-    assert page.description_value.text() == "DLsite 作品元数据查询与文件夹整理工具"
-    assert page.developer_value.text() == "TIMEpings"
-    assert "contributors" not in page.developer_value.text()
+    labels = [label.text() for label in page.findChildren(QLabel)]
+    assert labels.count(f"v{__version__}") == 1
     assert page.copyright_value.text() == "Copyright © 2026 TIMEpings"
-    assert "contributors" not in page.copyright_value.text()
-    assert page.license_value.text() == "MIT"
-    assert "非官方工具" in page.disclaimer_value.text()
-    assert "GitHub" in page.privacy_value.text()
-    assert "检查更新" in page.privacy_value.text()
-    assert {
-        "LICENSE",
-        "第三方声明",
-        "第三方许可证目录",
-    } <= {button.text() for button in page.findChildren(QPushButton)}
+    assert "MIT" in page.license_button.text()
+    for term in ("DLsite", "株式会社エイシス", "无官方关联"):
+        assert term in page.disclaimer_value.text()
+    for term in ("本机", "无遥测", "远程错误上报", "DLsite", "封面", "检查更新",
+                 "匿名 HTTPS", "GitHub Releases"):
+        assert term in page.privacy_value.text()
     page.close()
 
 
@@ -105,20 +108,13 @@ def test_about_update_check_initial_state_does_not_access_network(qapp: QApplica
     page.show()
     qapp.processEvents()
 
-    assert page.update_current_version_value.text() == f"v{__version__}"
+    assert page.version_value.isVisible()
     assert page.check_update_button.isEnabled()
     assert page.check_update_button.text() == "检查更新"
     assert page.check_update_button.property("visualRole") == "secondary"
-    assert page.update_status_label.text() == "尚未检查更新"
+    assert page.update_status_label.isHidden()
     assert page.release_page_button.isHidden()
     assert not page.release_page_button.isEnabled()
-    assert (
-        abs(
-            page.check_update_button.mapTo(page, page.check_update_button.rect().center()).y()
-            - page.update_status_label.mapTo(page, page.update_status_label.rect().center()).y()
-        )
-        <= 8
-    )
     assert service.calls == 0
     page.close()
 
@@ -128,7 +124,7 @@ def test_about_secondary_update_buttons_render_hover_pressed_and_disabled_states
 ) -> None:
     from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
 
-    page = AboutPage()
+    page = _themed_page(qapp)
     page.resize(960, 640)
     page.show()
     qapp.processEvents()
@@ -152,7 +148,7 @@ def test_about_secondary_update_buttons_render_hover_pressed_and_disabled_states
         hover_pixel = hover.pixelColor(*sample)
         pressed_pixel = pressed.pixelColor(*sample)
         disabled_pixel = disabled.pixelColor(*sample)
-        assert hover_pixel == QColor(LIGHT_COLORS.sidebar_hover)
+        assert hover_pixel == QColor(LIGHT_COLORS.surface_secondary)
         assert normal_pixel != hover_pixel
         assert pressed_pixel == QColor(LIGHT_COLORS.selection)
         assert pressed_pixel != hover_pixel
@@ -312,29 +308,6 @@ def test_about_update_check_can_retry_failure_to_success(qapp: QApplication) -> 
         page.close()
 
 
-@pytest.mark.parametrize(
-    ("button_name", "relative_path", "display_name"),
-    [
-        ("license_button", "LICENSE", "LICENSE"),
-        ("third_party_notices_button", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES"),
-        ("third_party_licenses_button", "licenses", "第三方许可证目录"),
-    ],
-)
-def test_about_resource_actions_keep_exact_targets(
-    qapp: QApplication,
-    monkeypatch: pytest.MonkeyPatch,
-    button_name: str,
-    relative_path: str,
-    display_name: str,
-) -> None:
-    page = AboutPage()
-    opened: list[tuple[str, str]] = []
-    monkeypatch.setattr(page, "_open_resource", lambda path, name: opened.append((path, name)))
-    getattr(page, button_name).click()
-    assert opened == [(relative_path, display_name)]
-    page.close()
-
-
 @pytest.mark.parametrize("failure", ["missing", "invalid", "open_failed"])
 def test_about_resource_failure_keeps_warning(
     qapp: QApplication,
@@ -364,36 +337,33 @@ def test_about_resource_failure_keeps_warning(
     )
     page = AboutPage()
     page.license_button.click()
-    assert warnings == [("无法打开资源", "未找到或无法打开 LICENSE。")]
-    page.close()
-
-
-def test_about_legal_disclosures_are_complete(qapp: QApplication) -> None:
-    page = AboutPage()
-    assert page.disclaimer_value.text() == (
-        "本项目为非官方工具，与 DLsite / 株式会社エイシス无官方关联。"
-    )
-    assert page.privacy_value.text() == (
-        "应用数据保存在本机。没有遥测、分析或远程错误上报。作品查询和可选封面下载会访问 "
-        "DLsite；只有用户点击“检查更新”时才会以匿名 HTTPS 访问 GitHub 公开 Releases。"
-    )
+    assert len(warnings) == 1 and page.license_button.text() in warnings[0][1]
     page.close()
 
 
 def test_about_resource_keyboard_order_and_activation(
-    qapp: QApplication,
-    monkeypatch: pytest.MonkeyPatch,
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    page = AboutPage()
+    from dlsite_organizer.ui.pages import about_page
+
+    (tmp_path / "LICENSE").touch()
+    (tmp_path / "THIRD_PARTY_NOTICES.md").touch()
+    (tmp_path / "licenses").mkdir()
+    opened: list[QUrl] = []
+
+    def open_resource(url: QUrl) -> bool:
+        opened.append(url)
+        return True
+
+    monkeypatch.setattr(about_page, "application_resource_path", tmp_path.joinpath)
+    monkeypatch.setattr(QDesktopServices, "openUrl", staticmethod(open_resource))
+    page = _themed_page(qapp)
     page.resize(720, 540)
     page.show()
     page.activateWindow()
     qapp.processEvents()
-    opened: list[str] = []
-    monkeypatch.setattr(page, "_open_resource", lambda path, name: opened.append(path))
     page.check_update_button.setFocus(Qt.FocusReason.TabFocusReason)
     for button, target in [
         (page.license_button, "LICENSE"),
@@ -405,44 +375,36 @@ def test_about_resource_keyboard_order_and_activation(
         QTest.keyClick(focused, Qt.Key.Key_Tab)
         assert qapp.focusWidget() is button
         QTest.keyClick(button, Qt.Key.Key_Space)
-        assert opened[-1] == target
+        assert opened == [QUrl.fromLocalFile(str(tmp_path / target))]
+        opened.clear()
     page.close()
 
 
-@pytest.mark.parametrize("width", [420, 720])
-def test_about_links_wrap_and_keep_keyboard_targets(qapp: QApplication, width: int) -> None:
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QScrollArea
-
-    page = AboutPage()
-    page.resize(width, 720)
-    page.show()
-    qapp.processEvents()
+@pytest.mark.usefixtures("geometry_font_environment")
+def test_about_links_reflow_without_clipping_keyboard_targets(qapp: QApplication) -> None:
+    page = _themed_page(qapp)
     links = [page.license_button, page.third_party_notices_button, page.third_party_licenses_button]
-    assert all(link.isVisible() and link.height() == 28 for link in links), [
-        (link.isVisible(), link.height(), link.minimumHeight(), link.maximumHeight())
-        for link in links
-    ]
-    assert all(link.focusPolicy() == Qt.FocusPolicy.StrongFocus for link in links)
-    assert all(link.cursor().shape() == Qt.CursorShape.PointingHandCursor for link in links)
-    scroll = page.findChild(QScrollArea)
-    assert scroll is not None
-    assert scroll.horizontalScrollBar().maximum() == 0
-    if width == 420:
-        from PySide6.QtCore import QRect
-
-        layout = page.notices_box.layout()
-        assert layout is not None
-        item = layout.itemAt(2)
-        assert item is not None
-        flow = item.layout()
-        assert flow is not None
-        flow.setGeometry(QRect(0, 0, 180, 100))
-        assert links[-1].y() > links[0].y()
-    else:
-        assert len({link.y() for link in links}) == 1
-    assert page.check_update_button.height() == 32
-    page.close()
+    page.show()
+    try:
+        for width in (720, 360, 720):
+            page.resize(width, 720)
+            qapp.processEvents()
+            scroll = page.findChild(QScrollArea)
+            assert scroll is not None and scroll.horizontalScrollBar().maximum() == 0
+            for link in links:
+                assert link.isVisible() and link.height() >= link.fontMetrics().height()
+                assert link.width() >= link.fontMetrics().horizontalAdvance(link.text())
+                assert link.focusPolicy() == Qt.FocusPolicy.StrongFocus
+                assert link.cursor().shape() == Qt.CursorShape.PointingHandCursor
+                parent = link.parentWidget()
+                assert parent is not None and parent.rect().contains(link.geometry())
+            assert all(not a.geometry().intersects(b.geometry()) for a, b in combinations(links, 2))
+            if width == 360:
+                assert links[-1].y() > links[0].y()
+            else:
+                assert len({link.y() for link in links}) == 1
+    finally:
+        page.close()
 
 
 def test_about_info_icon_uses_shared_vector_size_and_color_states(qapp: QApplication) -> None:
@@ -480,77 +442,63 @@ def test_about_update_keyboard_retry_is_secondary(qapp: QApplication) -> None:
     page.close()
 
 
-@pytest.mark.parametrize("width", [960, 1160, 1540])
-@pytest.mark.parametrize("state", ["initial", "checking", "latest", "available", "failed"])
-def test_about_update_row_aligns_visible_controls(
-    qapp: QApplication,
-    width: int,
-    state: str,
-) -> None:
-    from PySide6.QtWidgets import QScrollArea
-
-    page = AboutPage(update_check_service=FakeUpdateService())
-    page.resize(width, 800)
+@pytest.mark.usefixtures("geometry_font_environment")
+def test_update_actions_stay_aligned_as_results_and_window_size_change(qapp) -> None:
+    page = _themed_page(qapp)
     page.show()
-    if state == "checking":
+    scroll = page.findChild(QScrollArea)
+    assert scroll is not None
+
+    def verify_row() -> None:
+        for width in (728, 960, 1160, 1540):
+            page.resize(width, 800)
+            qapp.processEvents()
+            visible = [
+                item for item in (
+                    page.version_value,
+                    page.check_update_button,
+                    page.release_page_button,
+                    page.update_status_label,
+                )
+                if item.isVisible()
+            ]
+            for a, b in pairwise(visible):
+                assert a.geometry().right() < b.x()
+                assert abs(a.geometry().center().y() - b.geometry().center().y()) <= 2
+            for item in visible:
+                assert page.update_section.rect().contains(item.geometry())
+                assert item.width() >= item.fontMetrics().horizontalAdvance(item.text())
+            assert scroll.horizontalScrollBar().maximum() == 0
+
+    try:
+        verify_row()
         page.check_update_button.setEnabled(False)
-        page.update_status_label.setText("正在检查…")
-    elif state == "latest":
-        page._render_update_result(_result(UpdateCheckStatus.UP_TO_DATE))
-    elif state == "available":
-        page._render_update_result(
+        page._set_update_status("正在检查…", "loading")
+        verify_row()
+        page.check_update_button.setEnabled(True)
+        for result in (
+            _result(UpdateCheckStatus.UP_TO_DATE),
             _result(
                 UpdateCheckStatus.UPDATE_AVAILABLE,
                 latest_version="9.9.9",
                 release_url="https://github.com/TIMEpings/dlsite-organizer/releases/tag/v9.9.9",
-            )
-        )
-    elif state == "failed":
-        page._render_update_result(_result(UpdateCheckStatus.CHECK_FAILED))
-    qapp.processEvents()
-
-    visible: list[QWidget] = [page.update_current_version_value, page.update_status_label]
-    if page.release_page_button.isVisible():
-        visible.append(page.release_page_button)
-    visible.append(page.check_update_button)
-    assert page.check_update_button.height() == 32
-    if page.release_page_button.isVisible():
-        assert page.release_page_button.height() == 32
-    centers = [widget.mapTo(page.update_section, widget.rect().center()).y() for widget in visible]
-    x_positions = [
-        widget.mapTo(page.update_section, widget.rect().topLeft()).x() for widget in visible
-    ]
-    assert x_positions == sorted(x_positions)
-    assert max(centers) - min(centers) <= 2, [
-        (widget.objectName(), widget.geometry().getRect(), center)
-        for widget, center in zip(visible, centers, strict=True)
-    ]
-    if state == "failed":
-        from PySide6.QtGui import QFontMetrics
-
-        failure_text = "检查失败，请稍后重试"
-        metrics = QFontMetrics(page.update_status_label.font())
-        assert page.update_status_label.text() == failure_text
-        assert page.update_status_label.width() >= metrics.horizontalAdvance(failure_text)
-        assert page.update_status_label.height() <= page.update_status_label.minimumHeight()
-    assert all(
-        widget.mapTo(page.update_section, widget.rect().bottomRight()).x()
-        < page.update_section.width()
-        for widget in visible
-    )
-    scroll = page.findChild(QScrollArea)
-    assert scroll is not None
-    assert scroll.horizontalScrollBar().maximum() == 0
-    page.close()
+            ),
+            _result(UpdateCheckStatus.CHECK_FAILED),
+        ):
+            page._render_update_result(result)
+            verify_row()
+    finally:
+        page.close()
 
 
+@pytest.mark.usefixtures("geometry_font_environment")
 def test_about_identity_reflows_when_resized_without_losing_content(qapp: QApplication) -> None:
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QScrollArea
 
-    page = AboutPage(update_check_service=FakeUpdateService())
+    page = _themed_page(qapp)
     page.show()
-    for width in (1160, 420, 720, 1160):
+    for width in (1160, 420, 360, 720, 1160):
         page.resize(width, 420)
         qapp.processEvents()
         scroll = page.findChild(QScrollArea)
@@ -567,15 +515,13 @@ def test_about_identity_reflows_when_resized_without_losing_content(qapp: QAppli
             assert label.height() >= label.heightForWidth(label.width())
             bounds = label.rect().translated(label.mapTo(content, QPoint(0, 0)))
             assert content.rect().contains(bounds)
-        if width == 420:
-            assert page.about_header.title_label.height() > (
-                page.about_header.title_label.fontMetrics().height()
-            )
-            assert scroll.verticalScrollBar().maximum() > 0
+        title = page.about_header.title_label
+        if title.width() < title.fontMetrics().horizontalAdvance(title.text()):
+            assert title.height() > title.fontMetrics().height()
         else:
-            assert page.about_header.title_label.height() < (
-                2 * page.about_header.title_label.fontMetrics().height()
-            )
+            assert title.height() < 2 * title.fontMetrics().height()
+        if width <= 420:
+            assert scroll.verticalScrollBar().maximum() > 0
         scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
         qapp.processEvents()
         link = page.third_party_licenses_button
@@ -585,8 +531,9 @@ def test_about_identity_reflows_when_resized_without_losing_content(qapp: QAppli
     page.close()
 
 
+@pytest.mark.usefixtures("geometry_font_environment")
 def test_about_update_actions_allow_larger_fonts_after_repolish(qapp: QApplication) -> None:
-    page = AboutPage(update_check_service=FakeUpdateService())
+    page = _themed_page(qapp)
     page.resize(720, 720)
     for button in (page.check_update_button, page.release_page_button):
         font = button.font()
@@ -610,10 +557,11 @@ def test_about_update_actions_allow_larger_fonts_after_repolish(qapp: QApplicati
     page.close()
 
 
+@pytest.mark.usefixtures("geometry_font_environment")
 def test_about_long_failure_status_wraps_inside_narrow_update_flow(qapp: QApplication) -> None:
     from PySide6.QtWidgets import QScrollArea
 
-    page = AboutPage(update_check_service=FakeUpdateService())
+    page = _themed_page(qapp)
     page.resize(420, 720)
     page.show()
     long_status = "检查失败，" + "网络连接异常" * 30
@@ -623,20 +571,17 @@ def test_about_long_failure_status_wraps_inside_narrow_update_flow(qapp: QApplic
     assert page.update_status_label.text() == long_status
     assert page.update_status_label.width() <= page.update_section.width()
     assert page.update_status_label.height() > 2 * page.update_status_label.fontMetrics().height()
-    assert page.check_update_button.y() >= (
-        page.update_status_label.y() + page.update_status_label.height()
-    )
+    assert page.update_status_label.y() > page.check_update_button.geometry().bottom()
+    assert page.update_section.rect().contains(page.update_status_label.geometry())
     scroll = page.findChild(QScrollArea)
     assert scroll is not None
     assert scroll.horizontalScrollBar().maximum() == 0
     page.close()
 
 
+@pytest.mark.usefixtures("geometry_font_environment")
 def test_about_update_row_wraps_at_narrow_width_without_clipping(qapp: QApplication) -> None:
-    from PySide6.QtCore import QPoint, QRect
-    from PySide6.QtWidgets import QScrollArea
-
-    page = AboutPage(update_check_service=FakeUpdateService())
+    page = _themed_page(qapp)
     page.resize(420, 720)
     page.show()
     page._render_update_result(
@@ -647,27 +592,16 @@ def test_about_update_row_wraps_at_narrow_width_without_clipping(qapp: QApplicat
         )
     )
     qapp.processEvents()
-
-    update_layout = page.update_section.layout()
-    assert update_layout is not None
-    flow_item = update_layout.itemAt(1)
-    assert flow_item is not None
-    flow = flow_item.layout()
-    assert flow is not None
-    flow.setGeometry(QRect(0, 0, 180, 200))
-
-    actions = [page.release_page_button, page.check_update_button]
-    assert page.release_page_button.isVisible()
-    assert page.release_page_button.y() < page.check_update_button.y()
-    action_rects = [
-        button.rect().translated(button.mapTo(page.update_section, QPoint(0, 0)))
-        for button in actions
+    actions = [
+        page.version_value, page.check_update_button, page.release_page_button,
+        page.update_status_label,
     ]
-    assert not action_rects[0].intersects(action_rects[1])
+    assert all(control.isVisible() for control in actions)
+    assert page.release_page_button.y() > page.check_update_button.y()
+    assert all(not a.geometry().intersects(b.geometry()) for a, b in combinations(actions, 2))
+    assert all(page.update_section.rect().contains(item.geometry()) for item in actions)
     scroll = page.findChild(QScrollArea)
-    assert scroll is not None
-    assert scroll.horizontalScrollBar().maximum() == 0
-    assert all(button.geometry().right() < page.update_section.width() for button in actions)
+    assert scroll is not None and scroll.horizontalScrollBar().maximum() == 0
     page.close()
 
 

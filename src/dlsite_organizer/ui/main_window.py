@@ -214,13 +214,13 @@ class MainWindow(QMainWindow):
         self.settings_button.setToolTip("设置  Ctrl+,")
         self.settings_button.clicked.connect(self._navigate_from_sidebar_to_settings)
 
-        self.about_button = QPushButton(f"关于 · v{__version__}")
+        self.about_button = QPushButton("关于与帮助")
         self.about_button.setObjectName("aboutButton")
         self.about_button.setCheckable(True)
         self.about_button.setIcon(navigation_icon("about"))
         self.about_button.setIconSize(QSize(18, 18))
-        self.about_button.setAccessibleName(f"关于，版本 {__version__}")
-        self.about_button.setToolTip("打开关于页面")
+        self.about_button.setAccessibleName(f"关于与帮助，版本 {__version__}")
+        self.about_button.setToolTip(f"快捷键与版本信息  F1\nDLsite Organizer v{__version__}")
         self.about_button.clicked.connect(self.show_about_page)
         footer_group = QVBoxLayout()
         footer_group.setContentsMargins(0, 0, 0, 0)
@@ -286,6 +286,7 @@ class MainWindow(QMainWindow):
             shortcut.activated.connect(lambda page=page_identity: self.navigate_to(page))
             self.navigation_list.addItem(item)
 
+        QShortcut(QKeySequence(Qt.Key.Key_F1), self, self.show_about_page)
         settings_key = QShortcut(QKeySequence("Ctrl+,"), self)
         settings_key.activated.connect(self._navigate_from_sidebar_to_settings)
         self.organizer_page.lookup_requested.connect(self._lookup_work)
@@ -510,6 +511,8 @@ class MainWindow(QMainWindow):
     def navigate_to(self, page: MainPage) -> None:
         """Select a public destination by stable identity, preserving its instance."""
         if self._current_page is page:
+            # Clicking a checked QPushButton toggles it before emitting clicked.
+            self._sync_footer_buttons(page)
             return
         self._select_page(page)
         if page is MainPage.HISTORY:
@@ -543,6 +546,9 @@ class MainWindow(QMainWindow):
         finally:
             self.navigation_list.blockSignals(previous_block_state)
 
+        self._sync_footer_buttons(page)
+
+    def _sync_footer_buttons(self, page: MainPage) -> None:
         self.settings_button.setChecked(page is MainPage.SETTINGS)
         self.about_button.setChecked(page is MainPage.ABOUT)
 

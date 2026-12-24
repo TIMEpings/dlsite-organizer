@@ -114,7 +114,28 @@ QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{
   font-size: {section_title.point_size}pt;
   font-weight: {section_title.weight};
 }}
-#resultCard, #relationCard, #bonusCard, #renameHistoryMaster {{
+#aboutHero {{
+  background: qlineargradient(x1:0, y1:0, x2:1, y2:0.8,
+    stop:0 {colors.selection}, stop:0.65 #F3F4FF, stop:1 {colors.surface});
+  border: 1px solid #D8DDFC;
+  border-radius: {Shape.PANEL_RADIUS}px;
+}}
+#aboutVersion {{
+  color: {colors.accent}; background: {colors.surface}; font-weight: 600;
+  padding: 4px 9px; border-radius: 6px;
+}}
+#shortcutKey {{
+  font-size: 9.5pt; font-weight: 600; background: {colors.background};
+  border: 1px solid {colors.border}; border-radius: 5px; padding: 2px 7px;
+}}
+#aboutInfo, #shortcutLabel {{ color: {colors.text_secondary}; }}
+#aboutHero QPushButton {{
+  min-height: {Geometry.CONTROL_HEIGHT - 10}px; padding: 4px {Spacing.MD}px;
+}}
+#aboutLicenses QPushButton[visualRole="quiet"] {{
+  color: {colors.accent}; padding: 0 8px;
+}}
+#resultCard, #relationCard, #bonusCard, #renameHistoryMaster, #aboutSection, #aboutLicenses {{
   background: {colors.surface};
   border: 1px solid {colors.border};
   border-radius: {Shape.PANEL_RADIUS}px;
