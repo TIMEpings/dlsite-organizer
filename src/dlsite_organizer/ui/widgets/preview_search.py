@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QToolButton, QWidget
@@ -9,6 +12,13 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QToolButton, QWidg
 from dlsite_organizer.domain.organizer import RenamePlan
 from dlsite_organizer.ui.theme.icons import navigation_icon
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
+
+
+def adjacent_row(rows: Sequence[int], current: int, step: int) -> int:
+    """Move in table order, wrapping at either end of the sorted matches."""
+    if step > 0:
+        return rows[bisect_right(rows, current) % len(rows)]
+    return rows[bisect_left(rows, current) - 1]
 
 
 class PreviewSearch(QWidget):
@@ -20,7 +30,7 @@ class PreviewSearch(QWidget):
         super().__init__(parent)
         self._plans: tuple[RenamePlan, ...] = ()
         self._matches: list[int] = []
-        self._position = 0
+        self._current_row = -1
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
@@ -90,20 +100,27 @@ class PreviewSearch(QWidget):
                 plan.work.title if plan.work else "",
             ))
         ] if query else []
-        self._position = -1
         self.counter.setVisible(bool(query))
         self.previous.setVisible(len(self._matches) > 1)
         self.next.setVisible(len(self._matches) > 1)
-        self.counter.setText(f"{len(self._matches)} 项" if self._matches else "无匹配")
-        if select:
+        if select and self._matches:
+            self._current_row = -1
             self._step(1)
+        else:
+            self.set_current_row(self._current_row)
+
+    def set_current_row(self, row: int) -> None:
+        self._current_row = row
+        total = len(self._matches)
+        position = bisect_left(self._matches, row)
+        if position < total and self._matches[position] == row:
+            self.counter.setText(f"{position + 1} / {total}")
+        else:
+            self.counter.setText(f"{total} 项" if total else "无匹配")
 
     def _step(self, offset: int) -> None:
         if not self._matches or not self.isVisible() or not self.isEnabled():
             return
-        if self._position < 0:
-            self._position = 0 if offset > 0 else len(self._matches) - 1
-        else:
-            self._position = (self._position + offset) % len(self._matches)
-        self.counter.setText(f"{self._position + 1} / {len(self._matches)}")
-        self.row_requested.emit(self._matches[self._position])
+        row = adjacent_row(self._matches, self._current_row, offset)
+        self.set_current_row(row)
+        self.row_requested.emit(row)

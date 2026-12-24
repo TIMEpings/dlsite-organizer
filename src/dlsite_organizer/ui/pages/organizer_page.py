@@ -95,7 +95,7 @@ from dlsite_organizer.ui.widgets.organizer_review import (
     OrganizerSummary,
 )
 from dlsite_organizer.ui.widgets.page_header import PageHeader
-from dlsite_organizer.ui.widgets.preview_search import PreviewSearch
+from dlsite_organizer.ui.widgets.preview_search import PreviewSearch, adjacent_row
 from dlsite_organizer.ui.widgets.status_banner import BannerState, StatusBanner
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorker, OrganizerWorkerResult
 from dlsite_organizer.ui.workers.rename_worker import RenameActionWorker
@@ -130,6 +130,7 @@ class OrganizerPage(QWidget):
         self.preview_model = OrganizerPreviewModel(self.state, self)
         self._next_scan_mode = ScanMode.REPLACE
         self._ready_count = 0
+        self._issue_rows: list[int] = []
         self._build_ui()
         self._install_workspace_drop_routing()
 
@@ -139,7 +140,13 @@ class OrganizerPage(QWidget):
         self.root_input.returnPressed.connect(self._start_scan_from_button)
         self.search.row_requested.connect(self._locate_row)
         self.lookup_action.triggered.connect(self._lookup_current_work)
-        for key, callback in (("Ctrl+O", self.open_folder), ("Ctrl+L", self.focus_root_input)):
+        self.issue_button.clicked.connect(self._locate_issue)
+        for key, callback in (
+            ("Ctrl+O", self.open_folder),
+            ("Ctrl+L", self.focus_root_input),
+            ("F8", self._locate_issue),
+            ("Shift+F8", lambda: self._locate_issue(previous=True)),
+        ):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(callback)
         # QPushButton.clicked carries a checked: bool argument.  Keep that
@@ -242,6 +249,14 @@ class OrganizerPage(QWidget):
         summary_row = QHBoxLayout()
         summary_row.setContentsMargins(0, 0, 0, 0)
         summary_row.addWidget(self.summary_label, 1)
+        self.issue_button = QPushButton("定位问题")
+        self.issue_button.setAccessibleName("定位下一个问题")
+        self.issue_button.setToolTip("下一个问题  F8\n上一个问题  Shift+F8")
+        set_button_role(self.issue_button, ButtonRole.QUIET)
+        self.issue_button.setStyleSheet("QPushButton { min-height: 30px; padding: 0 8px; }")
+        self.issue_button.setFixedHeight(32)
+        self.issue_button.hide()
+        summary_row.addWidget(self.issue_button)
         self.bulk_toolbar = QWidget(self.preview_context)
         bulk_layout = QHBoxLayout(self.bulk_toolbar)
         bulk_layout.setContentsMargins(0, 0, 0, 0)
@@ -512,7 +527,9 @@ class OrganizerPage(QWidget):
         self.detail_diagnostics.setObjectName("organizerDetailDiagnostics")
         self.detail_diagnostics.setReadOnly(True)
         self.detail_diagnostics.document().setDocumentMargin(0)
-        self.detail_diagnostics.setFixedHeight(56)
+        self.detail_diagnostics.setFixedHeight(
+            self.detail_diagnostics.fontMetrics().height() * 2 + 6
+        )
         self.detail_diagnostics.setStyleSheet(
             f"""
             QPlainTextEdit#organizerDetailDiagnostics {{
@@ -527,8 +544,8 @@ class OrganizerPage(QWidget):
         self.detail_diagnostics.hide()
         self.detail_diagnostics.setAccessibleName("当前行警告与错误")
         self.detail_diagnostics.setTabChangesFocus(True)
-        detail_content_layout.addWidget(self.detail_diagnostics)
         detail_layout.addWidget(self.detail_content)
+        detail_layout.addWidget(self.detail_diagnostics)
         self.detail_panel.hide()
         layout.addWidget(self.detail_panel)
 
@@ -916,6 +933,7 @@ class OrganizerPage(QWidget):
     def _table_selection_changed(self) -> None:
         selection = self.table.selectionModel()
         current = self.table.currentIndex()
+        self.search.set_current_row(current.row())
         self.state.project_highlight(
             [index.row() for index in selection.selectedRows()],
             current.row() if current.isValid() else None,
@@ -1351,6 +1369,14 @@ class OrganizerPage(QWidget):
             self.table.selectRow(row)
             self.table.scrollTo(self.preview_model.index(row, 2))
 
+    @Slot()
+    def _locate_issue(self, *, previous: bool = False) -> None:
+        if not self._issue_rows or self.is_busy():
+            return
+        current = self.table.currentIndex().row()
+        row = adjacent_row(self._issue_rows, current, -1 if previous else 1)
+        self._locate_row(row)
+
     def _lookup_current_work(self) -> None:
         row = self.table.currentIndex().row()
         if 0 <= row < len(self.state.plans):
@@ -1412,27 +1438,39 @@ class OrganizerPage(QWidget):
     def _update_bulk_controls(self) -> None:
         editable = (self.state.checks_editable and not self._journal_unavailable
                     and self._ready_count > 0)
+        self.issue_button.setEnabled(not self.is_busy())
         self.bulk_menu_button.setEnabled(editable)
         for action in self.bulk_actions.values():
             action.setEnabled(editable)
 
     def _update_summary(self, preview: OrganizerPreview | None) -> None:
-        self.search.set_plans(preview.plans if preview else ())
+        plans = preview.plans if preview else ()
+        self.search.set_plans(plans)
+        ready = blocked = warning = unchanged = completed = 0
+        self._issue_rows.clear()
+        for row, plan in enumerate(plans):
+            if plan.status is RenamePlanStatus.READY:
+                ready += 1
+                warning += bool(plan.warnings)
+                if plan.warnings or self.state.previous_failure(row):
+                    self._issue_rows.append(row)
+            elif plan.status is RenamePlanStatus.UNCHANGED:
+                if self.state.completed(row):
+                    completed += 1
+                else:
+                    unchanged += 1
+            else:
+                blocked += 1
+                self._issue_rows.append(row)
+        self._ready_count = ready
+        self.issue_button.setVisible(bool(self._issue_rows))
         if preview is None:
-            self._ready_count = 0
             self.summary_label.clear_counts()
             return
-        self._ready_count = ready = preview.count(RenamePlanStatus.READY)
-        unchanged = preview.count(RenamePlanStatus.UNCHANGED)
-        total = len(preview.plans)
-        non_executable = total - ready - unchanged
-        completed = sum(self.state.completed(row) for row in range(len(preview.plans)))
-        unchanged -= completed
-        warning = sum(bool(plan.warnings) and plan.status is RenamePlanStatus.READY
-                      for plan in preview.plans)
-        skipped = preview.skipped_count
-        self.summary_label.set_counts(total, ready, non_executable, warning, unchanged, skipped,
-                                      completed=completed)
+        self.summary_label.set_counts(
+            len(plans), ready, blocked, warning, unchanged, preview.skipped_count,
+            completed=completed,
+        )
 
     def _refresh_status_style(self) -> None:
         self.status_label.style().unpolish(self.status_label)

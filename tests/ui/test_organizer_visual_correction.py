@@ -196,6 +196,63 @@ def test_check_click_space_enter_and_highlight_are_independent(qapp, tmp_path):
         page.close()
 
 
+def test_issue_navigation_keeps_names_and_checks_and_shows_the_reason(qapp, tmp_path):
+    page = OrganizerPage(OrganizerService(FakeLookupService()))
+    preview = synthetic_preview(tmp_path, 1000)
+    plans = list(preview.plans)
+    plans[61] = replace(plans[61], warnings=("保留了原有括号",))
+    plans[986] = replace(plans[986], status=RenamePlanStatus.CONFLICT, error="目标已存在")
+    page.resize(760, 600)
+    page.set_preview(replace(preview, plans=tuple(plans)))
+    page.show()
+    page.activateWindow()
+    try:
+        settle(qapp)
+        assert page.issue_button.isVisible() and not page.detail_toggle.isChecked()
+        page.search.input.setText("old-")
+        checked = page.selected_ready_plans()
+        QTest.mouseClick(page.issue_button, Qt.MouseButton.LeftButton)
+        settle(qapp)
+        assert page.table.currentIndex().row() == 61
+        assert page.table.viewport().rect().contains(page.table.visualRect(
+            page.preview_model.index(61, 1)
+        ))
+        assert page.detail_diagnostics.isVisible()
+        assert page.detail_diagnostics.toPlainText() == "保留了原有括号"
+        assert page.search.counter.text() == "62 / 1000"
+        QTest.keyClick(page.issue_button, Qt.Key.Key_F8)
+        settle(qapp)
+        assert page.table.currentIndex().row() == 986
+        assert page.detail_diagnostics.toPlainText() == "目标已存在"
+        assert page.table.viewport().rect().contains(page.table.visualRect(
+            page.preview_model.index(986, 1)
+        ))
+        QTest.keyClick(page.issue_button, Qt.Key.Key_F8)
+        assert page.table.currentIndex().row() == 61
+        QTest.keyClick(page.issue_button, Qt.Key.Key_F8, Qt.KeyboardModifier.ShiftModifier)
+        assert page.table.currentIndex().row() == 986
+        QTest.keyClick(page.issue_button, Qt.Key.Key_F3)
+        assert page.table.currentIndex().row() == 987
+        assert not page.detail_diagnostics.isVisible()
+        assert page.selected_ready_plans() == checked
+        assert page.state.plans == tuple(plans)
+
+        page.set_preview(preview)
+        assert not page.issue_button.isVisible()
+        page.table.selectRow(415)
+        QTest.keyClick(page.table, Qt.Key.Key_F8)
+        assert page.table.currentIndex().row() == 415
+
+        page.set_preview(replace(preview, plans=(plans[986],)))
+        assert not page.bulk_menu_button.isEnabled()
+        assert page.issue_button.isEnabled()
+        QTest.mouseClick(page.issue_button, Qt.MouseButton.LeftButton)
+        assert page.table.currentIndex().row() == 0
+        assert page.detail_diagnostics.toPlainText() == "目标已存在"
+    finally:
+        page.close()
+
+
 def test_status_tooltips_and_details_follow_selection_across_warnings(qapp, tmp_path):
     page = OrganizerPage(OrganizerService(FakeLookupService()))
     preview = synthetic_preview(tmp_path, 2 * len(RenamePlanStatus))

@@ -228,7 +228,8 @@ def test_deterministic_partial_success_replans_failed_and_unattempted(qapp, revi
     )
     assert page.preview_model.status_label(failed_row) == "可重试"
     assert not page.state.checked(failed_row)
-    page.table.selectRow(failed_row)
+    page.issue_button.click()
+    assert page.table.currentIndex().row() == failed_row
     assert "controlled second operation failure" in page.detail_diagnostics.toPlainText()
     assert not page.detail_lookup_button.isHidden()
     ambiguous = next(row for row, plan in enumerate(page.state.plans) if not plan.work_code)
