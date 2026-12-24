@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from enum import StrEnum
-from itertools import batched, chain, pairwise
-from threading import Lock
+from functools import partial
+from itertools import batched, chain
 from time import monotonic, sleep
 from typing import Protocol
 
@@ -56,6 +54,20 @@ from dlsite_organizer.providers.dlsite.exceptions import (
     WorkNotFoundError,
 )
 from dlsite_organizer.providers.dlsite.sources import TranslationInfoSource
+from dlsite_organizer.services.bonus_scan import (
+    BonusRange,
+    BonusScanProgress,
+    BonusScanSession,
+    ObservedListing,
+    RangeScan,
+    Unverified,
+)
+from dlsite_organizer.services.bonus_scan import (
+    bonus_range_count as bonus_range_count,
+)
+from dlsite_organizer.services.bonus_scan import (
+    bonus_range_worknos as bonus_range_worknos,
+)
 from dlsite_organizer.services.manual_reviews import ManualReviewService
 
 MAX_CANDIDATE_REQUESTS = 5
@@ -86,46 +98,6 @@ class BonusSearchRequest:
     main_evidence: BonusEvidenceSnapshot | None = None
     main_ajax_at: datetime | None = None
     main_evidence_at: datetime | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class BonusScanProgress:
-    first_workno: str
-    last_workno: str
-    requested: int
-    submitted: int
-    verified: int
-    missing: int
-    malformed: int
-    cache_hits: int
-    requests: int
-    offsets: tuple[int, int]
-    failed: int = 0
-    verified_offsets: frozenset[int] = frozenset()
-
-    @property
-    def complete(self) -> bool:
-        return self.verified == self.requested
-
-    @property
-    def unchecked(self) -> int:
-        return self.requested - self.verified - self.missing - self.malformed - self.failed
-
-    def describe(self) -> str:
-        remaining = self.requested - self.verified
-        return (
-            f"已核验 {self.verified:,} / {self.requested:,} 个编号"
-            f" · 待核验 {remaining:,} 个"
-        )
-
-    def describe_details(self) -> str:
-        return (
-            f"{self.first_workno} ～ {self.last_workno}\n"
-            f"本次新核验 {self.verified - self.cache_hits:,} · 复用 {self.cache_hits:,}"
-            f" · 提交 {self.submitted:,} 个范围编号 · 在线请求 {self.requests} 次\n"
-            f"未返回 {self.missing:,} · 响应无效 {self.malformed:,}"
-            f" · 请求失败 {self.failed:,} · 尚未检查 {self.unchecked:,}"
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,121 +181,8 @@ def _review_direction(review: ManualReviewEvent) -> tuple[str, str] | None:
     return None
 
 
-@dataclass(frozen=True, slots=True)
-class _Listing:
-    snapshot: BonusListingSnapshot
-    translation: TranslationInfoSource | None
-    observed_at: datetime
-    source: str
-    core_conflict: bool
-
-
-class _Unverified(StrEnum):
-    MISSING = "missing"
-    MALFORMED = "malformed"
-    FAILED = "failed"
-
-
-class BonusScanSession:
-    """Share unresolved attempts and request spacing across lookup snapshots."""
-
-    def __init__(self) -> None:
-        self.lock = Lock()
-        self.request_lock = Lock()
-        self.next_request = 0.0
-        self.unverified: dict[str, dict[str, tuple[_Unverified, datetime]]] = {}
-        self.listings: dict[str, dict[str, _Listing]] = {}
-
-    def discard_expired(self, now: datetime, ttl: timedelta) -> None:
-        # Called under lock. Persistent listings keep their existing SQLite TTL.
-        for main, attempts in tuple(self.unverified.items()):
-            for code, (_, observed) in tuple(attempts.items()):
-                if now - observed >= ttl:
-                    del attempts[code]
-            if not attempts:
-                del self.unverified[main]
-        for main, listings in tuple(self.listings.items()):
-            for code, listing in tuple(listings.items()):
-                if now - listing.observed_at >= ttl:
-                    del listings[code]
-            if not listings:
-                del self.listings[main]
-
-
 def _rj(value: str) -> str:
     return str(WorkCode.parse(value, allowed_prefixes=("RJ",)))
-
-
-@dataclass(frozen=True, slots=True)
-class BonusRange:
-    """A lazy, validated interval of RJ numbers excluding the main work."""
-
-    base: int
-    first: int
-    last: int
-    width: int
-    legacy_widths: bool
-
-    @classmethod
-    def from_offsets(cls, main: str, offsets: tuple[int, int]) -> BonusRange:
-        first, last = offsets
-        if type(first) is not int or type(last) is not int or first > last:
-            raise ValueError("RJ 偏移须为整数，且起点须小于或等于终点。")
-        if first == last == 0:
-            raise ValueError("RJ 范围须包含至少 1 个候选编号（跳过偏移 0）。")
-        code = WorkCode.parse(main, allowed_prefixes=("RJ",))
-        base, width = int(code.digits), len(code.digits)
-        if base + first < 1 or base + last >= 10 ** WorkCode.MAX_DIGITS:
-            raise ValueError("搜索范围超出支持的 RJ 编号。")
-        return cls(base, first, last, width, width == 6 or (width == 8 and base >= 1_000_000))
-
-    def workno(self, number: int) -> str:
-        width = (6 if number < 1_000_000 else 8) if self.legacy_widths else self.width
-        return f"RJ{number:0{width}d}"
-
-    def __len__(self) -> int:
-        return self.last - self.first + 1 - (self.first <= 0 <= self.last)
-
-    def __contains__(self, code: str) -> bool:
-        digits = code[2:]
-        if not digits.isascii() or not digits.isdigit():
-            return False
-        number = int(digits)
-        offset = number - self.base
-        return offset != 0 and self.first <= offset <= self.last and code == self.workno(number)
-
-    def __iter__(self) -> Iterator[str]:
-        for offset in range(self.first, self.last + 1):
-            if offset != 0:
-                yield self.workno(self.base + offset)
-
-    @property
-    def endpoints(self) -> tuple[str, str]:
-        first, last = self.first or 1, self.last or -1
-        return self.workno(self.base + first), self.workno(self.base + last)
-
-    def listing_bounds(self) -> tuple[tuple[str, str], ...]:
-        # SQLite orders work numbers lexically. Split where their formatted width changes.
-        first, last = self.base + self.first, self.base + self.last
-        boundaries = (
-            10 ** digits for digits in range(WorkCode.MIN_DIGITS, WorkCode.MAX_DIGITS)
-            if first < 10 ** digits <= last
-        )
-        starts = (first, *boundaries, last + 1)
-        return tuple(
-            (self.workno(lower), self.workno(upper - 1))
-            for lower, upper in pairwise(starts)
-        )
-
-
-def bonus_range_count(main: str, offsets: tuple[int, int]) -> int:
-    return len(BonusRange.from_offsets(main, offsets))
-
-
-def bonus_range_worknos(main: str, offsets: tuple[int, int] | None) -> Iterable[str]:
-    if offsets is None:
-        return ()
-    return BonusRange.from_offsets(main, offsets)
 
 
 def _translated(info: TranslationInfoSource | None, code: str) -> bool:
@@ -334,7 +193,7 @@ def _translated(info: TranslationInfoSource | None, code: str) -> bool:
     ))
 
 
-def _local_listing(row: MetadataObservation) -> _Listing | None:
+def _local_listing(row: MetadataObservation) -> ObservedListing | None:
     snapshot = row.bonus_listing
     if snapshot is None:
         return None
@@ -344,7 +203,7 @@ def _local_listing(row: MetadataObservation) -> _Listing | None:
         ) else None
     except ValueError:
         return None
-    return _Listing(
+    return ObservedListing(
         snapshot, info, row.observed_at.replace(tzinfo=UTC), row.source,
         _identity_conflict(snapshot, row.title, row.maker_id, row.release_date),
     )
@@ -359,6 +218,109 @@ def _identity_conflict(
             (snapshot.title, title), (snapshot.maker_id, maker), (snapshot.regist_date, day),
         )
     )
+
+
+@dataclass(slots=True)
+class _OnlineSearch:
+    """Share one deadline and one request gate across exact and batch lookups."""
+
+    provider: BonusLookupProvider | None
+    scan: RangeScan
+    cancelled: Callable[[], bool]
+    progress: Callable[[str], None]
+    notices: list[str]
+    deadline: float
+    requests: int = 0
+
+    @property
+    def available(self) -> bool:
+        return self.provider is not None
+
+    def report(self, message: str) -> None:
+        status = self.scan.progress(self.requests)
+        self.progress(f"{status.describe()}\n{message}" if status else message)
+
+    def _stop(self, code: str, exc: Exception) -> None:
+        detail = (
+            "无法读取 DLsite 返回的作品信息。" if isinstance(exc, DlsiteParseError) else str(exc)
+        )
+        self.notices.append(f"{code} · {detail} 已停止在线查询。")
+        self.provider = None
+
+    def _request[T](
+        self, codes: tuple[str, ...], send: Callable[[], T], *, exact: bool = False,
+    ) -> T | None:
+        session = self.scan.session
+        acquired = False
+        try:
+            while not self.cancelled() and monotonic() < self.deadline:
+                acquired = session.request_lock.acquire(timeout=0.1)
+                if acquired:
+                    wait_until = min(session.next_request, self.deadline)
+                    while (remaining := wait_until - monotonic()) > 0 and not self.cancelled():
+                        sleep(min(0.1, remaining))
+                    break
+            if self.cancelled():
+                return None
+            if not acquired or monotonic() >= self.deadline:
+                self.notices.append("已达在线搜索时间上限。")
+                self.provider = None
+                return None
+            self.requests += 1
+            span = self.scan.span
+            if span is not None:
+                self.scan.submitted.update(code for code in codes if code in span)
+            session.next_request = monotonic() + BONUS_REQUEST_INTERVAL
+            return send()
+        except WorkNotFoundError:
+            self.scan.mark_unverified(codes, Unverified.MISSING)
+            if exact:
+                self.notices.append(f"DLsite 未返回 {codes[0]} 的记录。")
+        except (DlsiteConnectionError, DlsiteHttpError, DlsiteParseError) as exc:
+            state = Unverified.MALFORMED if isinstance(exc, DlsiteParseError) else Unverified.FAILED
+            self.scan.mark_unverified(codes, state)
+            self._stop(codes[0], exc)
+        finally:
+            if acquired:
+                session.request_lock.release()
+        return None
+
+    def fetch(self, code: str) -> DlsiteWorkLookup | None:
+        provider = self.provider
+        if provider is None:
+            return None
+        return self._request((code,), partial(provider.fetch_bonus_lookup, code), exact=True)
+
+    def batches(self) -> Iterator[BonusBatchLookup]:
+        provider = self.provider
+        if provider is None or self.cancelled():
+            return
+        for index, batch in enumerate(batched(self.scan.pending(), BONUS_BATCH_SIZE)):
+            if self.cancelled() or not self.available:
+                break
+            if not provider.supports_bonus_range:
+                self.notices.append("该分类暂不支持批量查询，范围搜索只用本地记录。")
+                break
+            if index >= MAX_BATCH_REQUESTS:
+                self.notices.append(f"已达 {MAX_BATCH_REQUESTS} 次范围请求上限，部分编号尚未查询。")
+                break
+            self.report("正在查找期限特典…")
+            response = self._request(batch, partial(provider.fetch_bonus_batch, batch))
+            if response is None:
+                if not self.available or self.cancelled():
+                    break
+                continue
+            self.scan.mark_unverified(
+                (code for code in batch if code in response.missing), Unverified.MISSING,
+            )
+            self.scan.mark_unverified(
+                (code for code in batch if code in response.malformed), Unverified.MALFORMED,
+            )
+            # Store usable rows even if a sibling in this response was malformed.
+            yield response
+            if response.malformed:
+                self._stop(batch[0], DlsiteParseError())
+                break
 
 
 class BonusSearchService:
@@ -510,59 +472,17 @@ class BonusSearchService:
         }
         notices: list[str] = []
         conflicting_reviews: set[str] = set()
-        network_available = self._provider is not None and not request.local_only
-
-        submitted: set[str] = set()
-        verified: set[str] = set()
-        hits: set[str] = set()
-        requests = 0
         deadline = monotonic() + BONUS_SEARCH_SECONDS
         fresh_campaign_at: datetime | None = None
-        now = self._clock()
-        campaigns = _CampaignIndex((), now)
-        session = self._scan_session
-
-        def fresh(observed: datetime | None) -> bool:
-            return observed is not None and timedelta(0) <= now - observed < self._cache_ttl
-
-        with session.lock:
-            if range_codes:
-                session.discard_expired(now, self._cache_ttl)
-            unresolved = {
-                code: state for code, (state, observed) in session.unverified.get(main, {}).items()
-                if range_codes is not None and code in range_codes and fresh(observed)
-            }
-            session_listings = {
-                code: listing for code, listing in session.listings.get(main, {}).items()
-                if range_codes is not None and code in range_codes and fresh(listing.observed_at)
-            }
-        retry_order = tuple(unresolved)
-        retry_codes = set(retry_order)
-
-        def mark_unverified(codes: Iterable[str], state: _Unverified) -> None:
-            observed = self._clock()
-            with session.lock:
-                for code in codes:
-                    if range_codes is None or code not in range_codes:
-                        continue
-                    unresolved[code] = state
-                    history = session.unverified.setdefault(main, {})
-                    history.pop(code, None)
-                    history[code] = (state, observed)
-
-        def scan_progress(*, final: bool = False) -> BonusScanProgress | None:
-            if not range_codes or request.offsets is None:
-                return None
-            states = tuple(unresolved.values())
-            base = int(main[2:])
-            first_code, last_code = range_codes.endpoints
-            return BonusScanProgress(
-                first_code, last_code, len(range_codes), len(submitted),
-                len(verified), states.count(_Unverified.MISSING),
-                states.count(_Unverified.MALFORMED),
-                len(hits), requests, request.offsets, states.count(_Unverified.FAILED),
-                frozenset(int(code[2:]) - base for code in verified) if final else frozenset(),
-            )
+        scan = RangeScan(
+            main, range_codes, self._scan_session, clock=self._clock, ttl=self._cache_ttl,
+            keep_in_memory=not store or not self._save_scan_metadata,
+        )
+        online = _OnlineSearch(
+            None if request.local_only else self._provider, scan, cancelled,
+            progress, notices, deadline,
+        )
+        campaigns = _CampaignIndex((), scan.now)
 
         def result(
             *, used_local_results: bool = False, review_deferred: bool = False,
@@ -584,73 +504,17 @@ class BonusSearchService:
                     campaign.entry for key, campaign in campaigns.latest.items()
                     if key not in matched_entries
                 ),
-                scan=scan_progress(final=True),
+                scan=scan.progress(online.requests, final=True),
                 campaigns=tuple(campaigns.latest.values()),
                 fresh_campaign_at=(
                     fresh_campaign_at if fresh_campaign_at is not None
                     and timedelta(0) <= evaluated_at - fresh_campaign_at < self._cache_ttl else None
                 ),
                 used_local_results=used_local_results,
-                requests=requests,
+                requests=online.requests,
                 evaluated_at=evaluated_at,
                 review_deferred=review_deferred,
             )
-
-        @contextmanager
-        def begin_request(codes: tuple[str, ...]) -> Iterator[bool]:
-            nonlocal network_available, requests
-            acquired = False
-            try:
-                while network_available and not cancelled() and monotonic() < deadline:
-                    acquired = session.request_lock.acquire(timeout=0.1)
-                    if acquired:
-                        wait_until = min(session.next_request, deadline)
-                        while (remaining := wait_until - monotonic()) > 0 and not cancelled():
-                            sleep(min(0.1, remaining))
-                        break
-                if network_available and not cancelled() and monotonic() >= deadline:
-                    notices.append("已达在线搜索时间上限。")
-                    network_available = False
-                if not acquired or not network_available or cancelled():
-                    yield False
-                    return
-                requests += 1
-                if range_codes is not None:
-                    submitted.update(code for code in codes if code in range_codes)
-                session.next_request = monotonic() + BONUS_REQUEST_INTERVAL
-                yield True
-            finally:
-                if acquired:
-                    session.request_lock.release()
-
-        def stop_online(code: str, exc: Exception) -> None:
-            nonlocal network_available
-            detail = (
-                "无法读取 DLsite 返回的作品信息。"
-                if isinstance(exc, DlsiteParseError) else str(exc)
-            )
-            notices.append(f"{code} · {detail} 已停止在线查询。")
-            network_available = False
-
-        def fetch(code: str) -> DlsiteWorkLookup | None:
-            if self._provider is None:
-                return None
-            with begin_request((code,)) as started:
-                if not started:
-                    return None
-                try:
-                    return self._provider.fetch_bonus_lookup(code)
-                except WorkNotFoundError:
-                    mark_unverified((code,), _Unverified.MISSING)
-                    notices.append(f"DLsite 未返回 {code} 的记录。")
-                except (DlsiteConnectionError, DlsiteHttpError, DlsiteParseError) as exc:
-                    state = (
-                        _Unverified.MALFORMED if isinstance(exc, DlsiteParseError)
-                        else _Unverified.FAILED
-                    )
-                    mark_unverified((code,), state)
-                    stop_online(code, exc)
-            return None
 
         if cancelled():
             return result()
@@ -679,8 +543,8 @@ class BonusSearchService:
                 filter(None, (latest_evidence_at, request.main_evidence_at))
             )
 
-        campaigns = _CampaignIndex(observations_by_entry, now)
-        if latest_evidence_at == main_ajax_at and fresh(latest_evidence_at):
+        campaigns = _CampaignIndex(observations_by_entry, scan.now)
+        if latest_evidence_at == main_ajax_at and scan.fresh(latest_evidence_at):
             fresh_campaign_at = latest_evidence_at
 
         cached_main = store.get(main) if store and main_listing is None else None
@@ -712,23 +576,12 @@ class BonusSearchService:
         ) or request.regist_date
         days = self._date_tolerance_days
         discovered: dict[str, BonusMatch] = {}
-        listings: dict[str, _Listing] = {}
-        local_listings: dict[str, _Listing] = {}
+        listings: dict[str, ObservedListing] = {}
+        local_listings: dict[str, ObservedListing] = {}
 
-        def evaluate(code: str, listing: _Listing, *, cached: bool) -> bool:
+        def evaluate(code: str, listing: ObservedListing, *, cached: bool) -> bool:
             listings[code] = listing
-            if range_codes is not None and code in range_codes and _can_screen(listing) and (
-                not cached or fresh(listing.observed_at)
-            ):
-                verified.add(code)
-                if cached:
-                    hits.add(code)
-                unresolved.pop(code, None)
-                with session.lock:
-                    if history := session.unverified.get(main):
-                        history.pop(code, None)
-                    if not cached and (not store or not self._save_scan_metadata):
-                        session.listings.setdefault(main, {})[code] = listing
+            scan.observe(code, listing, cached=cached)
             if maker is not None and day is not None:
                 match = _match(main, code, maker, day, days, listing, campaigns)
                 if match is not None:
@@ -744,11 +597,9 @@ class BonusSearchService:
 
         def evaluate_response(items: Iterable[tuple[str, DlsiteWorkLookup]]) -> set[str]:
             found: set[str] = set()
-            retained: list[tuple[DlsiteWorkLookup, _Listing]] = []
+            retained: list[tuple[DlsiteWorkLookup, ObservedListing]] = []
             for code, lookup in items:
                 listing = self._listing(lookup)
-                if range_codes is not None and code in range_codes and not _can_screen(listing):
-                    mark_unverified((code,), _Unverified.MALFORMED)
                 if evaluate(code, listing, cached=False):
                     found.add(code)
                 if self._save_scan_metadata or code in found:
@@ -793,12 +644,12 @@ class BonusSearchService:
                     if row.workno in range_codes:
                         rows[row.workno] = row
             local_listings.clear()
-            extra = (rows.keys() | session_listings.keys()).difference(ordered)
+            extra = (rows.keys() | scan.session_listings.keys()).difference(ordered)
             for code in chain(ordered, sorted(extra, key=lambda code: int(code[2:]))):
                 if cancelled():
                     break
                 listing = _local_listing(rows[code]) if code in rows else None
-                previous = session_listings.get(code)
+                previous = scan.session_listings.get(code)
                 if previous is not None and (
                     listing is None or previous.observed_at > listing.observed_at
                 ):
@@ -808,7 +659,7 @@ class BonusSearchService:
                     evaluate(code, listing, cached=True)
             # The date tolerance expands local evaluation only. Keep the original
             # same-day metadata seeds for individual network requests.
-            if not network_available or cancelled():
+            if not online.available or cancelled():
                 return []
             same_day = set(summaries)
             if days and store and maker and day and same_day:
@@ -918,8 +769,8 @@ class BonusSearchService:
         manual_match = matches.get(manual) if manual else None
         manual_listing = local_listings.get(manual) if manual else None
         manual_needs_check = manual is not None and manual_match is None and not (
-            manual_listing is not None and _can_screen(manual_listing)
-            and fresh(manual_listing.observed_at)
+            manual_listing is not None and manual_listing.can_screen
+            and scan.fresh(manual_listing.observed_at)
         )
         if cancelled() or request.local_only or (
             reliable and not request.continue_online and not manual_needs_check
@@ -927,15 +778,14 @@ class BonusSearchService:
             retain_discoveries(persist=not cancelled())
             return result(used_local_results=not cancelled() and not request.local_only)
 
-        if not network_available:
+        if not online.available:
             notices.append("当前数据源不支持在线查询特典。")
         if store is None:
             notices.append("元数据缓存已关闭或不可用。")
 
-        if not fresh(main_ajax_at):
-            status = scan_progress()
-            progress(f"{status.describe()}\n正在查询本体…" if status else "正在查询本体…")
-            live_main = fetch(main)
+        if not scan.fresh(main_ajax_at):
+            online.report("正在查询本体…")
+            live_main = online.fetch(main)
             if live_main is not None and live_main.product_info is not None and not cancelled():
                 main_listing = self._listing(live_main)
                 if self._save_scan_metadata or live_main.bonus_evidence is not None:
@@ -954,7 +804,7 @@ class BonusSearchService:
                         BonusCampaign(entry, fresh_campaign_at, live_main.source)
                         for entry in live_main.bonus_evidence.entries
                     )
-                    campaigns = _CampaignIndex(observations_by_entry, now)
+                    campaigns = _CampaignIndex(observations_by_entry, scan.now)
                 discovered.clear()
                 listings.clear()
                 ordered = evaluate_local()
@@ -967,15 +817,16 @@ class BonusSearchService:
 
         attempts = 0
         for code in ordered:
-            if cancelled() or not network_available:
+            if cancelled() or not online.available:
                 break
             listing = local_listings.get(code)
-            screenable = listing is not None and _can_screen(listing)
-            if code in rejected or (code != manual and (code in retry_codes or code in verified)):
+            screenable = listing is not None and listing.can_screen
+            if code in rejected or (code != manual and (
+                code in scan.retry_codes or code in scan.verified or code in matches or screenable
+            )):
                 continue
-            if code != manual and (code in matches or screenable):
-                continue
-            if code == manual and listing is not None and screenable and fresh(listing.observed_at):
+            if (code == manual and listing is not None
+                    and screenable and scan.fresh(listing.observed_at)):
                 if code not in discovered and code not in matches:
                     notices.append(f"{code} 未通过社团、日期、特典状态或翻译关系检查。")
                 continue
@@ -985,10 +836,8 @@ class BonusSearchService:
                 )
                 break
             attempts += 1
-            status = scan_progress()
-            message = f"正在查询候选 · {code}"
-            progress(f"{status.describe()}\n{message}" if status else message)
-            lookup = fetch(code)
+            online.report(f"正在查询候选 · {code}")
+            lookup = online.fetch(code)
             if cancelled() and (range_codes is None or code not in range_codes):
                 break
             if lookup is not None and lookup.product_info is not None:
@@ -996,65 +845,21 @@ class BonusSearchService:
                 if code not in found and code == manual and code not in matches:
                     notices.append(f"{code} 未通过社团、日期、特典状态或翻译关系检查。")
 
-        provider = self._provider
-        if (
-            range_codes is not None and provider is not None and network_available
-            and not cancelled()
-        ):
-            untried = (code for code in range_codes if code not in retry_codes)
-            pending = (
-                code for code in chain(untried, retry_order)
-                if code not in verified and code not in submitted
-            )
-            for index, batch in enumerate(batched(pending, BONUS_BATCH_SIZE)):
-                if cancelled() or not network_available:
-                    break
-                if not provider.supports_bonus_range:
-                    notices.append("该分类暂不支持批量查询，范围搜索只用本地记录。")
-                    break
-                if index >= MAX_BATCH_REQUESTS:
-                    notices.append(f"已达 {MAX_BATCH_REQUESTS} 次范围请求上限，部分编号尚未查询。")
-                    break
-                status = scan_progress()
-                assert status is not None
-                progress(f"{status.describe()}\n正在查找期限特典…")
-                with begin_request(batch) as started:
-                    if not started:
-                        break
-                    try:
-                        response = provider.fetch_bonus_batch(batch)
-                    except WorkNotFoundError:
-                        mark_unverified(batch, _Unverified.MISSING)
-                        continue
-                    except (DlsiteConnectionError, DlsiteHttpError, DlsiteParseError) as exc:
-                        state = (
-                            _Unverified.MALFORMED if isinstance(exc, DlsiteParseError)
-                            else _Unverified.FAILED
-                        )
-                        mark_unverified(batch, state)
-                        stop_online(batch[0], exc)
-                        break
-                mark_unverified((code for code in batch if code in response.missing),
-                                _Unverified.MISSING)
-                mark_unverified((code for code in batch if code in response.malformed),
-                                _Unverified.MALFORMED)
-                evaluate_response(response.listings.items())
-                if response.malformed:
-                    stop_online(batch[0], DlsiteParseError())
-                    break
+        for response in online.batches():
+            evaluate_response(response.listings.items())
         retain_discoveries(persist=True)
         return result()
 
-    def _listing(self, lookup: DlsiteWorkLookup) -> _Listing:
+    def _listing(self, lookup: DlsiteWorkLookup) -> ObservedListing:
         product = lookup.product_info
         assert product is not None
-        return _Listing(
+        return ObservedListing(
             product.bonus_listing, lookup.translation_info, self._clock(), lookup.source,
             _identity_conflict(product.bonus_listing, lookup.work.title, lookup.work.maker_id,
                                lookup.work.release_date),
         )
 
-    def _record_listings(self, listings: list[tuple[DlsiteWorkLookup, _Listing]]) -> None:
+    def _record_listings(self, listings: list[tuple[DlsiteWorkLookup, ObservedListing]]) -> None:
         if not self._store or not listings:
             return
         samples = []
@@ -1083,14 +888,6 @@ def _date_distance(day: date | None, item: KnownWorkSnapshot | None) -> int:
     return abs((day - item.regist_date).days) if day and item and item.regist_date else 999999
 
 
-def _can_screen(listing: _Listing) -> bool:
-    snapshot = listing.snapshot
-    return snapshot.status.is_complete and (
-        not snapshot.status.matches_bonus_profile
-        or (snapshot.maker_id is not None and snapshot.regist_date is not None)
-    )
-
-
 class _CampaignIndex:
     """Resolve each captured entry once, before screening any candidate listings."""
 
@@ -1116,7 +913,7 @@ class _CampaignIndex:
 
 
 def _can_auto_link(
-    match: BonusMatch, main: _Listing, candidate: _Listing,
+    match: BonusMatch, main: ObservedListing, candidate: ObservedListing,
     entries: tuple[BonusEvidence, ...], now: datetime, ttl: timedelta,
 ) -> bool:
     entry = match.entry
@@ -1193,7 +990,7 @@ def _within_date_tolerance(match: BonusMatch, days: int) -> bool:
 
 def _match(
     main: str, code: str, maker: str, day: date, days: int,
-    listing: _Listing, campaigns: _CampaignIndex,
+    listing: ObservedListing, campaigns: _CampaignIndex,
 ) -> BonusMatch | None:
     snapshot = listing.snapshot
     if (
