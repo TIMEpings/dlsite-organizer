@@ -7,7 +7,7 @@ import os
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QCoreApplication, QTimer
 
 import dlsite_organizer.__main__ as application_main
 from dlsite_organizer.persistence.database import Database
@@ -128,7 +128,7 @@ def tracked_listen(coordinator):
 application_main.InstanceCoordinator.listen = tracked_listen  # type: ignore[method-assign]
 
 
-def schedule_test_shutdown(_application, _window, _lightweight, lifecycle):
+def _schedule_test_shutdown(lifecycle):
     barrier = os.environ.get("DLSITE_ORGANIZER_TEST_SHUTDOWN_GAP_BARRIER")
     if not barrier:
         return
@@ -142,7 +142,7 @@ def schedule_test_shutdown(_application, _window, _lightweight, lifecycle):
         if not Path(barrier).is_file():
             if time.monotonic() >= deadline:
                 _mark("shutdown-gate-timeout")
-                _application.exit(4)
+                QCoreApplication.exit(4)
             return False
         if not gate_opened:
             gate_opened = True
@@ -157,12 +157,11 @@ def schedule_test_shutdown(_application, _window, _lightweight, lifecycle):
 
     def enter_gap() -> None:
         durable = lifecycle.durable_handoff
-        assert durable is not None
-        if not durable._timer.isActive():
+        if durable is None or not durable._timer.isActive():
             if time.monotonic() >= deadline:
                 startup_timer.stop()
                 _mark("shutdown-gate-timeout")
-                _application.exit(4)
+                QCoreApplication.exit(4)
             return
         startup_timer.stop()
         _event("shutdown-requested")
@@ -180,13 +179,12 @@ def schedule_test_shutdown(_application, _window, _lightweight, lifecycle):
     startup_timer.start()
 
 
-application_main._schedule_startup_smoke = schedule_test_shutdown
-
 original_lifecycle_init = application_main.ApplicationLifecycle.__init__
 
 
 def tracked_lifecycle_init(self, *args, **kwargs):
     original_lifecycle_init(self, *args, **kwargs)
+    _schedule_test_shutdown(self)
     self.shutdown_completed.connect(lambda: _mark("shutdown-completed"))
     shutdown_file = os.environ.get("DLSITE_ORGANIZER_TEST_SHUTDOWN_FILE")
     if shutdown_file:
