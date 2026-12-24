@@ -6,14 +6,29 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtCore import QBuffer, QIODevice, Qt
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication, QPushButton, QStyle, QStyleOptionButton
 
 if TYPE_CHECKING:
     from dlsite_organizer.ui.main_window import MainWindow
     from dlsite_organizer.ui.pages.organizer_page import OrganizerPage
     from dlsite_organizer.ui.pages.rename_history_page import RenameHistoryPage
+
+
+def sample_cover(width: int, height: int) -> bytes:
+    image = QImage(width, height, QImage.Format.Format_RGB32)
+    image.fill(QColor("#dce7f8"))
+    painter = QPainter(image)
+    painter.setPen(QColor("#365ea8"))
+    painter.drawText(image.rect(), Qt.AlignmentFlag.AlignCenter, "TEST COVER")
+    painter.end()
+    buffer = QBuffer()
+    assert buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, "PNG")  # pyright: ignore[reportCallIssue, reportArgumentType]
+    content = bytes(buffer.data())  # pyright: ignore[reportArgumentType]
+    buffer.close()
+    return content
 
 
 def wait_until(

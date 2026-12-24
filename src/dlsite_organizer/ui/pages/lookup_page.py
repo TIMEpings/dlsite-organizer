@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, replace
-from html import escape
 from re import fullmatch
 from typing import cast
 
@@ -40,8 +39,8 @@ from dlsite_organizer.domain.bonus_coverage import (
     estimate_bonus_coverage,
 )
 from dlsite_organizer.domain.manual_review import CandidateReviewOutcome, ManualReviewProvenance
-from dlsite_organizer.domain.relation import RelationType, TranslationRole
-from dlsite_organizer.domain.work import AgeCategory, TranslationAttribution, Work, WorkLanguage
+from dlsite_organizer.domain.relation import TranslationRole
+from dlsite_organizer.domain.work import AgeCategory, Work
 from dlsite_organizer.domain.work_code import (
     MultipleWorkCodes,
     WorkCode,
@@ -58,12 +57,8 @@ from dlsite_organizer.services.bonus_search import (
 )
 from dlsite_organizer.services.cover import CoverService
 from dlsite_organizer.services.lookup import LookupFreshness, LookupResult, LookupService
-from dlsite_organizer.services.translation_discovery import (
-    TranslationDetailStatus,
-    TranslationListings,
-    TranslatorListing,
-)
-from dlsite_organizer.services.translation_relations import TranslationAnalysisStatus
+from dlsite_organizer.services.naming import language_name
+from dlsite_organizer.services.translation_discovery import TranslationListings
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 from dlsite_organizer.ui.theme.icons import navigation_icon
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Spacing
@@ -78,6 +73,7 @@ from dlsite_organizer.ui.widgets.copyable_name import CopyableName
 from dlsite_organizer.ui.widgets.disclosure import DisclosureButton
 from dlsite_organizer.ui.widgets.illustration import Illustration
 from dlsite_organizer.ui.widgets.page_header import PageHeader
+from dlsite_organizer.ui.widgets.translation_card import TranslationCard
 from dlsite_organizer.ui.widgets.work_cover import WorkCover
 from dlsite_organizer.ui.widgets.wrapped_text import WrappedText
 from dlsite_organizer.ui.workers.lookup_worker import BonusSearchWorker, LookupWorker
@@ -95,6 +91,10 @@ class _LookupVisit:
     bonus_preview: bool = True
     range_inputs: tuple[str, str] | None = None
     scroll: int = 0
+    show_evidence: bool = False
+    show_scan_details: bool = False
+    show_candidate: bool = False
+    candidate: str = ""
 
     def finish_search(self, result: BonusSearchResult) -> BonusSearchResult:
         previous = self.bonus
@@ -349,36 +349,10 @@ class LookupPage(QWidget):
         card.addWidget(self.name_section)
         layout.addWidget(result_card)
 
-        self.related_card = QFrame()
-        self.related_card.setObjectName("relationCard")
-        self.relation_frame = self.related_card
-        relations = QVBoxLayout(self.related_card)
-        relations.setContentsMargins(Spacing.LG, Spacing.MD, Spacing.LG, Spacing.MD)
-        relations.setSpacing(Spacing.SM)
-        heading = QLabel("翻译与语言版本")
-        heading.setObjectName("sectionLabel")
-        relations.addWidget(heading)
-        self.relation_attribution_value = _value_label()
-        relations.addWidget(self.relation_attribution_value)
-        self.relation_details_value = self._linked_label()
-        relations.addWidget(self.relation_details_value)
-        self.translation_status = _value_label()
-        self.translation_status.setObjectName("lookupSecondaryText")
-        self.translation_loading = QWidget()
-        loading_row = QHBoxLayout(self.translation_loading)
-        loading_row.setContentsMargins(0, 0, 0, 0)
-        loading_row.addWidget(self.translation_status)
-        self.translation_cancel = QPushButton("停止补查")
-        set_button_role(self.translation_cancel, ButtonRole.QUIET)
-        self.translation_cancel.clicked.connect(self._cancel_translation_lookup)
-        loading_row.addWidget(self.translation_cancel)
-        relations.addWidget(self.translation_loading)
-        self.historical_relations_value = _value_label()
-        self.relation_evidence = DisclosureButton("查看依据与历史", self.historical_relations_value)
-        relations.addWidget(self.relation_evidence, 0, Qt.AlignmentFlag.AlignLeft)
-        relations.addWidget(self.historical_relations_value)
-        layout.addWidget(self.related_card)
-        self._clear_relations()
+        self.translations = TranslationCard(scroll_area)
+        self.translations.work_requested.connect(self.open_work)
+        self.translations.stop_requested.connect(self._cancel_translation_lookup)
+        layout.addWidget(self.translations)
         self._build_bonus_search(layout)
         self.identity_frame.setVisible(False)
         self.name_section.setVisible(False)
@@ -436,6 +410,10 @@ class LookupPage(QWidget):
         visit = self._history[self._history_index]
         visit.result = self._current_result
         visit.listings = self._translation_listings
+        visit.show_evidence = self.translations.disclosure.isChecked()
+        visit.show_scan_details = self.bonus_details_button.isChecked()
+        visit.show_candidate = self.bonus_advanced.isChecked()
+        visit.candidate = self.bonus_candidate_input.text()
         visit.bonus = self._bonus_result
         visit.bonus_preview = self._bonus_is_preview
         visit.range_inputs = self.bonus_start.text(), self.bonus_end.text()
@@ -475,6 +453,7 @@ class LookupPage(QWidget):
             self.bonus_start.setText(visit.range_inputs[0])
             self.bonus_end.setText(visit.range_inputs[1])
         self._show_result(visit.result, bonus=visit.bonus, bonus_preview=visit.bonus_preview)
+        self._restore_visit_controls(visit)
         work = visit.result.work
         cover = self._cover_service.cached_cover_for(work.workno, url=work.cover_url)
         if cover is not None:
@@ -484,6 +463,15 @@ class LookupPage(QWidget):
         self._update_history_buttons()
         self._restoring_scroll = True
         self._restore_history_scroll()
+
+    def _restore_visit_controls(self, visit: _LookupVisit) -> None:
+        if not self.translations.disclosure.isHidden():
+            self.translations.disclosure.setChecked(visit.show_evidence)
+        if not self.bonus_details_button.isHidden():
+            self.bonus_details_button.setChecked(visit.show_scan_details)
+        if not self.bonus_advanced.isHidden():
+            self.bonus_advanced.setChecked(visit.show_candidate)
+            self.bonus_candidate_input.setText(visit.candidate)
 
     def _stop_scroll_restore(self) -> None:
         self._restoring_scroll = False
@@ -1115,14 +1103,18 @@ class LookupPage(QWidget):
         if self._request_generation != self._lookup_service.settings_generation:
             result = self._renamed(result)
         index = self._history_index
+        previous = None
         if index >= 0 and self._history[index].result.work.workno == result.work.workno:
-            self._history[index] = _LookupVisit(result, scroll=self._history[index].scroll)
+            previous = self._history[index]
+            self._history[index] = _LookupVisit(result, scroll=previous.scroll)
         else:
             del self._history[index + 1:]
             self._history.append(_LookupVisit(result))
             del self._history[:-_HISTORY_LIMIT]
             self._history_index = len(self._history) - 1
         self._show_result(result)
+        if previous is not None:
+            self._restore_visit_controls(previous)
         self._update_history_buttons()
 
     def _renamed(self, result: LookupResult) -> LookupResult:
@@ -1163,7 +1155,9 @@ class LookupPage(QWidget):
         self.series_value.setPlainText(work.series_name or "—")
         self.cvs_value.setPlainText("、".join(work.cvs) if work.cvs else "—")
         self.tags_value.setPlainText("、".join(work.tags) if work.tags else "—")
-        self.language_value.setPlainText(_language_label(work.language))
+        language = str(work.language or "")
+        self.language_value.setPlainText(language_name(language) or "—")
+        self.language_value.setToolTip(language)
         self.age_value.setPlainText(_age_label(work.age_category))
         for value in (
             self.maker_value, self.maker_id_value, self.release_value, self.series_value,
@@ -1374,7 +1368,7 @@ class LookupPage(QWidget):
         self.bonus_campaign.hide()
         self.bonus_search_button.setText("查找特典 RJ")
         self.bonus_panel.hide()
-        self.related_card.hide()
+        self.bonus_advanced.setChecked(False)
         self.bonus_candidate_input.clear()
         self._copy_feedback_timer.stop()
         self.name_output.set_name("")
@@ -1397,30 +1391,15 @@ class LookupPage(QWidget):
         self._cover_pixmap = QPixmap()
         self._cover_loading = False
         self._set_cover_placeholder()
-        self._clear_relations()
-
-    def _linked_label(self) -> QLabel:
-        label = _value_label()
-        label.setTextFormat(Qt.TextFormat.RichText)
-        label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.LinksAccessibleByMouse
-            | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
-        )
-        label.linkActivated.connect(self.open_work)
-        return label
-
-    def _work_link(self, code: str) -> str:
-        if self._current_result and code == self._current_result.work.workno:
-            return f"{escape(code)}（当前）"
-        return f'<a href="{escape(code)}" style="color:{LIGHT_COLORS.accent}">{escape(code)}</a>'
+        self._translation_listings = None
+        self.translations.clear()
 
     @Slot(str)
     def open_work(self, code: str) -> None:
         if self.is_busy():
             self._pending_lookup = (code, False)
             self._stop_worker_updates()
-            self.translation_loading.hide()
+            self.translations.finish_loading()
             self._cover_loading = False
             if self._cover_pixmap.isNull():
                 self._set_cover_placeholder()
@@ -1432,13 +1411,12 @@ class LookupPage(QWidget):
     def _cancel_translation_lookup(self) -> None:
         if isinstance(self._worker, LookupWorker):
             self._worker.cancel_translations()
-            self.translation_cancel.setEnabled(False)
-            self.translation_status.setText("正在停止补查…")
+            self.translations.stopping()
 
     @Slot()
     def _translation_lookup_finished(self) -> None:
         if self._accept_worker_updates:
-            self.translation_loading.hide()
+            self.translations.finish_loading()
 
     @Slot(object)
     def _show_translation_listings(self, value: object) -> None:
@@ -1450,108 +1428,13 @@ class LookupPage(QWidget):
         result = self._current_result
         if result is None:
             return
-        analysis = result.translation
-        listings = self._translation_listings
-        attribution = result.translation_attribution
-        history = result.historical_relations
-        lines = []
-        if listings:
-            if listings.original:
-                lines.append(f"原作 · {self._work_link(listings.original)}")
-            else:
-                lines.append("原作编号暂未获得")
-            for version in listings.versions:
-                language = _language_label(version.language) if version.language else "语言暂未获得"
-                lines.append(f"<br><b>{escape(language)}</b> · {self._work_link(version.workno)}")
-                for translator in version.translators:
-                    name = _translator_label(translator)
-                    link = self._work_link(translator.workno)
-                    lines.append(f"&nbsp;&nbsp;译者作品 · {link} · {name}")
-                if not version.children_loaded:
-                    lines.append("&nbsp;&nbsp;译者列表暂未获得")
-                elif not version.translators:
-                    lines.append("&nbsp;&nbsp;DLsite 当前未列出译者作品")
-            for translator in listings.ungrouped:
-                lines.append(
-                    f"译者作品 · {self._work_link(translator.workno)} · "
-                    f"{_translator_label(translator)}"
-                )
-            if listings.original == result.work.workno and not listings.versions:
-                lines.append(
-                    "DLsite 当前未列出语言版本" if listings.original_checked else "语言版本暂未获得"
-                )
-        else:
-            if analysis.role is TranslationRole.ORIGINAL:
-                lines.append(f"原作 · {self._work_link(result.work.workno)}")
-            if analysis.language:
-                lines.append(escape(_language_label(analysis.language)))
-            editions = {edition.workno: edition.language for edition in analysis.editions or ()}
-            for edge in analysis.relations:
-                language = editions.get(edge.target_workno)
-                label = (_language_label(language) if language
-                         else _relation_label(edge.relation_type))
-                lines.append(f"{escape(label)} · {self._work_link(edge.target_workno)}")
-        if analysis.status in {
-            TranslationAnalysisStatus.INVALID, TranslationAnalysisStatus.INCOMPLETE
-        }:
-            lines.append("DLsite 提供的部分关联资料暂不可用。")
-        self.relation_details_value.setText("<br>".join(lines))
-        self.relation_details_value.setVisible(bool(lines))
-        self.relation_attribution_value.setText(_attribution_label(attribution))
-        self.relation_attribution_value.setVisible(attribution is not None)
-        self.relation_attribution_value.setAccessibleName("当前作品译者")
-
-        evidence = list(listings.evidence) if listings else [
-            f"{edge.source_workno} → {edge.target_workno} · "
-            f"{item.attributes.get('field', edge.detection_source)} · {result.source}"
-            for edge in analysis.relations for item in edge.evidence
-        ]
-        for edge in (*history.outgoing, *history.incoming):
-            sources = "、".join(dict.fromkeys(
-                f"{item.provider_source} / {item.field}" for item in edge.evidence
-            ))
-            evidence.append(
-                f"{edge.subject_workno} → {edge.target_workno}"
-                f" · {_relation_label(edge.relation_type)}"
-                f" · 本地采集 {edge.first_seen.date()} 至 {edge.last_seen.date()}"
-                f" · {edge.observation_count} 次" + (f" · {sources}" if sources else "")
-            )
-        for review in result.manual_reviews:
-            pair = (
-                f"{review.subject_workno} → {review.target_workno}" if review.subject_workno
-                else f"{review.workno_a} / {review.workno_b}"
-            )
-            outcome = {
-                "related": "相关", "not_related": "无关", "unsure": "待定"
-            }[review.outcome.value]
-            evidence.append(
-                f"{pair} · 人工标记为{outcome} · {review.reviewed_at:%Y-%m-%d %H:%M}"
-                + (f" · {review.relation_type.value}" if review.relation_type else "")
-                + (f" · {review.notes}" if review.notes else "")
-            )
-        evidence = list(dict.fromkeys(evidence))
-        self.historical_relations_value.setText("\n".join(evidence))
-        self.relation_evidence.setVisible(bool(evidence))
-        self.historical_relations_value.setVisible(
-            bool(evidence) and self.relation_evidence.isChecked()
+        self.translations.show_result(
+            result, self._translation_listings,
+            loading=(
+                self._accept_worker_updates and isinstance(self._worker, LookupWorker)
+                and result.translation.role is not None
+            ),
         )
-        if listings is None:
-            self.translation_status.setText("正在加载语言版本与译者…")
-            self.translation_loading.setVisible(
-                self._accept_worker_updates
-                and isinstance(self._worker, LookupWorker) and analysis.role is not None
-            )
-        self.relation_frame.setVisible(bool(lines or attribution or evidence))
-
-    def _clear_relations(self) -> None:
-        self._translation_listings = None
-        self.relation_frame.hide()
-        self.relation_evidence.setChecked(False)
-        self.translation_loading.hide()
-        self.translation_cancel.setEnabled(True)
-        self.relation_attribution_value.clear()
-        self.relation_details_value.clear()
-        self.historical_relations_value.clear()
 
     def _refresh_status_style(self) -> None:
         self.status_label.setVisible(bool(self.status_label.text()))
@@ -1575,31 +1458,6 @@ def _value_label() -> QLabel:
     return label
 
 
-def _language_label(value: WorkLanguage | str | None) -> str:
-    if value is None:
-        return "—"
-    code = value.value if isinstance(value, WorkLanguage) else str(value)
-    if not code:
-        return "—"
-    return {
-        "JPN": "日语（JPN）",
-        "CHI_HANS": "简体中文（CHI_HANS）",
-        "CHI_HANT": "繁体中文（CHI_HANT）",
-        "ENG": "英语（ENG）",
-        "KO_KR": "韩语（KO_KR）",
-        "KOR": "韩语（KOR）",
-        "SPA": "西班牙语（SPA）",
-        "GER": "德语（GER）",
-        "FRE": "法语（FRE）",
-        "IND": "印度尼西亚语（IND）",
-        "ITA": "意大利语（ITA）",
-        "POR": "葡萄牙语（POR）",
-        "SWE": "瑞典语（SWE）",
-        "THA": "泰语（THA）",
-        "VIE": "越南语（VIE）",
-    }.get(code, f"未知（{code}）")
-
-
 def _age_label(value: AgeCategory | str | None) -> str:
     if value is None:
         return "—"
@@ -1610,31 +1468,3 @@ def _age_label(value: AgeCategory | str | None) -> str:
         AgeCategory.R18.value: "R18",
         AgeCategory.UNKNOWN.value: "未知",
     }.get(code, f"未知（{code}）")
-
-
-def _translator_label(translator: TranslatorListing) -> str:
-    status = {
-        TranslationDetailStatus.UNAVAILABLE: "作品详情暂不可获取",
-        TranslationDetailStatus.NOT_RELEASED: "尚未发售",
-        TranslationDetailStatus.FAILED: "查询失败，可稍后重试",
-    }.get(translator.detail_status)
-    if translator.name:
-        return escape(f"{translator.name} · {status}" if status else translator.name)
-    return status or "译者名称未公开"
-
-
-def _attribution_label(value: TranslationAttribution | None) -> str:
-    if value is None:
-        return "—"
-    if value.maker_name and value.maker_id:
-        return f"{value.maker_name} ({value.maker_id})"
-    return value.maker_name or value.maker_id or "—"
-
-
-def _relation_label(relation_type: RelationType) -> str:
-    return {
-        RelationType.TRANSLATION_OF: "原作",
-        RelationType.HAS_LANGUAGE_EDITION: "语言版本",
-        RelationType.HAS_TRANSLATION_CHILD: "翻译子条目",
-        RelationType.CHILD_OF_TRANSLATION: "翻译父条目",
-    }.get(relation_type, relation_type.value)

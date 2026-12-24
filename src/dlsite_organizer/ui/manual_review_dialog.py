@@ -14,12 +14,13 @@ from PySide6.QtWidgets import (
 
 from dlsite_organizer.domain.candidate import CandidateRelation
 from dlsite_organizer.domain.manual_review import CandidateReviewOutcome, ManualRelationType
+from dlsite_organizer.ui.relation_labels import REVIEW_LABELS
 
 
 def open_manual_review_dialog(parent, service, candidate: CandidateRelation) -> bool:
     """Show the canonical review form and append through the existing service."""
     if service is None:
-        QMessageBox.warning(parent, "无法保存", "人工 review 存储不可用。")
+        QMessageBox.warning(parent, "无法保存", "暂时无法保存关联判断。")
         return False
     dialog = QDialog(parent)
     dialog.setWindowTitle("人工标记候选关系")
@@ -32,19 +33,7 @@ def open_manual_review_dialog(parent, service, candidate: CandidateRelation) -> 
     ):
         outcome.addItem(label, value)
     relation = QComboBox()
-    for value, label in (
-        ("unknown", "类型未知"),
-        ("translation_of", "翻译"),
-        ("bonus_of", "特典"),
-        ("limited_bonus_of", "限时/限定特典"),
-        ("child_of", "子作品"),
-        ("bundled_with", "捆绑/套装"),
-        ("other", "其他"),
-        ("same_series", "同系列作品"),
-        ("same_work_variant", "同一作品的不同版本"),
-        ("same_work_language_variant", "同一作品的不同语言版本"),
-        ("included_in", "收录于合集/套装"),
-    ):
+    for value, label in REVIEW_LABELS.items():
         relation.addItem(label, value)
     notes = QPlainTextEdit()
     subject = QComboBox()

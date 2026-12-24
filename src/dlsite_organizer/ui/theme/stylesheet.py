@@ -175,6 +175,8 @@ QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{
 #lookupIdentity QLabel, #lookupIdentity QTextBrowser, QTextBrowser#lookupFormattedName {{
   font-size: 10.5pt;
 }}
+#translationEditions, #translationAttribution {{ font-size: 10.5pt; }}
+#translationAttribution, #translationEvidence {{ color: {colors.text_secondary}; }}
 #lookupIdentity QTextBrowser#lookupTitle {{ font-size: 14.5pt; font-weight: 600; }}
 QSlider#lookupBonusRange {{ min-height: 22px; border: 1px solid transparent; }}
 QSlider#lookupBonusRange:focus {{ border: 1px solid {colors.focus}; border-radius: 5px; }}

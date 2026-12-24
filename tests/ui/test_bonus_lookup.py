@@ -232,7 +232,7 @@ def test_campaign_details_and_expiration_keep_the_focused_link(view: BonusView, 
     assert page._lookup_content_layout is not None
     assert (
         page._lookup_content_layout.indexOf(page.bonus_panel)
-        > page._lookup_content_layout.indexOf(page.related_card)
+        > page._lookup_content_layout.indexOf(page.translations)
     )
     assert not page.bonus_campaign.findChildren(QToolButton)
     assert not page.bonus_campaign.findChildren(QPushButton)
@@ -430,6 +430,7 @@ def test_expired_results_preserve_decisions_and_navigation_both_ways(matched: Bo
     scroll = page.findChild(QScrollArea, "lookupScrollArea")
     assert scroll is not None
     calls.clear()
+    page.bonus_candidate_input.setText("RJ01002233")
     # Refresh expired metadata and keep using the saved association.
     view.now = datetime(2026, 11, 15, tzinfo=UTC)
     page.start_lookup()
@@ -441,6 +442,7 @@ def test_expired_results_preserve_decisions_and_navigation_both_ways(matched: Bo
     scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum() // 2)
     saved_scroll = scroll.verticalScrollBar().value()
     view.open_related(BONUS)
+    assert not page.bonus_advanced.isChecked() and not page.bonus_candidate_input.text()
     assert "自动关联 · 高置信" in view.row(MAIN).status.text()
     assert calls == [[BONUS], ["/maniax/api/=/product.json"]]
     calls.clear()
@@ -448,6 +450,8 @@ def test_expired_results_preserve_decisions_and_navigation_both_ways(matched: Bo
     qapp.processEvents()
     assert page.code_input.text() == MAIN
     assert "自动关联 · 高置信" in view.row(BONUS).status.text()
+    assert page.bonus_advanced.isChecked()
+    assert page.bonus_candidate_input.text() == "RJ01002233"
     assert saved_scroll > 0
     wait_until(qapp, lambda: scroll.verticalScrollBar().value() == saved_scroll)
     page.forward_button.click()

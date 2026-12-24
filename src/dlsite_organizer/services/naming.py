@@ -197,7 +197,7 @@ class NamingService:
             fields["age"] = self._age_unknown if age is None else age
         if "language" in names or "language_code" in names or "language_name" in names:
             code = _language_code(work.language)
-            name = _LANGUAGE_NAMES.get(code, code)
+            name = language_name(code)
             fields["language"] = code if self._uses_legacy_fields else name
             fields["language_name"] = name
             fields["language_code"] = code
@@ -253,6 +253,11 @@ def _age_text(value: Any, *, hide_general: bool) -> str | None:
     if normalized == "r18":
         return "R18"
     return None
+
+
+def language_name(code: str) -> str:
+    """Use the same language names for the desktop and folder templates."""
+    return _LANGUAGE_NAMES.get(code, code)
 
 
 def _language_code(value: Any) -> str:
