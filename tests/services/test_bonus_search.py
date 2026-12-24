@@ -384,20 +384,24 @@ def test_request_spacing_survives_resume_and_deadline_stops_new_requests(monkeyp
     assert clock == 30.0 and calls == [MAIN, ",".join(codes[:5]), ",".join(codes[5:10]), MAIN]
 
 
-@pytest.mark.parametrize(("end", "expected"), [
-    (10, 10.93), (20, 20.04), (50, 28.54), (100, 30.77), (500, 33.20),
-    (1000, 34.41), (5000, 49.19), (10_000, 57.29), (20_000, 72.47), (40_000, 91.30),
-    (50_000, 95.55), (60_000, 97.37), (80_000, 98.18), (100_000, 98.79),
-    (120_000, 98.99), (140_000, 99.39), (165_701, 99.60), (172_074, 99.80),
-])
-def test_historical_coverage_uses_monotone_positive_sample(end, expected):
-    assert estimate_bonus_coverage((1, end)) == expected
-    before = estimate_bonus_coverage((1, end - 1))
-    last_only = estimate_bonus_coverage((end, end))
-    assert before is not None and before < expected
-    assert last_only is not None and 0 < last_only < expected
+def test_historical_coverage_matches_the_sample_at_each_checkpoint():
+    checkpoints = (
+        (10, 10.93), (20, 20.04), (50, 28.54), (100, 30.77), (500, 33.20),
+        (1000, 34.41), (5000, 49.19), (10_000, 57.29), (20_000, 72.47), (40_000, 91.30),
+        (50_000, 95.55), (60_000, 97.37), (80_000, 98.18), (100_000, 98.79),
+        (120_000, 98.99), (140_000, 99.39), (165_701, 99.60), (172_074, 99.80),
+    )
+    for end, expected in checkpoints:
+        assert estimate_bonus_coverage((1, end)) == expected, end
+        assert estimate_bonus_coverage((-2, end)) == expected, end
+        before = estimate_bonus_coverage((1, end - 1))
+        last_only = estimate_bonus_coverage((end, end))
+        assert before is not None and before < expected, end
+        assert last_only is not None and 0 < last_only < expected, end
+
+
+def test_historical_coverage_is_monotone_and_stops_at_the_sample_bounds():
     assert estimate_bonus_coverage((-20, -1)) is None
-    assert estimate_bonus_coverage((-2, end)) == expected
     old_coverage = estimate_bonus_coverage((1, 40_000))
     next_coverage = estimate_bonus_coverage((1, 40_001))
     assert old_coverage is not None and next_coverage is not None
