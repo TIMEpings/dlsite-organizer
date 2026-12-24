@@ -12,7 +12,11 @@ from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 if TYPE_CHECKING:
     from dlsite_organizer.app.settings import AppSettings
 
-from dlsite_organizer.domain.bonus import DEFAULT_BONUS_DATE_TOLERANCE_DAYS, BonusEvidenceSnapshot
+from dlsite_organizer.domain.bonus import (
+    DEFAULT_BONUS_DATE_TOLERANCE_DAYS,
+    BonusCampaign,
+    BonusEvidenceSnapshot,
+)
 from dlsite_organizer.domain.candidate import CandidateSearchResult
 from dlsite_organizer.domain.manual_review import ManualReviewEvent
 from dlsite_organizer.domain.relation import TranslationRole, WorkRelation
@@ -347,10 +351,15 @@ class LookupService:
             publish=publish, cancelled=cancelled,
         )
 
-    def is_recent_bonus_observation(self, observed_at: datetime | None) -> bool:
-        return observed_at is not None and (
-            timedelta(0) <= self._now() - observed_at < self._configuration.cache_ttl
+    def bonus_campaign_status(
+        self, campaign: BonusCampaign, fresh_at: datetime | None,
+    ) -> str:
+        now = self._now()
+        recent = (
+            fresh_at is not None and campaign.observed_at == fresh_at
+            and timedelta(0) <= now - fresh_at < self._configuration.cache_ttl
         )
+        return campaign.entry.activity_status(now, recently_reported=recent)
 
     def _lookup(
         self, raw_workno: str, *, force_refresh: bool = False, prefer_bonus_review: bool = False,

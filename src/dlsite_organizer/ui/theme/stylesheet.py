@@ -220,9 +220,12 @@ QSlider#lookupBonusRange::handle:horizontal:disabled {{ border-color: {colors.te
 }}
 #bonusDecision[tone="matched"] {{ color: {colors.success}; }}
 #bonusDecision[tone="pending"] {{ color: {colors.warning}; }}
-#lookupCampaignStatus {{ border: 1px solid transparent; border-radius: {Shape.SOFT_RADIUS}px; }}
-#lookupCampaignStatus:hover {{ background: {colors.surface_secondary}; }}
-#lookupCampaignStatus:focus {{ border-color: {colors.focus}; }}
+QTextBrowser#lookupCampaignTitle, QTextBrowser#bonusReviewTitle {{
+  border: 1px solid transparent;
+  border-radius: {Shape.SOFT_RADIUS}px;
+}}
+#lookupCampaignTitle:hover {{ background: {colors.surface_secondary}; }}
+#lookupCampaignTitle:focus, #bonusReviewTitle:focus {{ border-color: {colors.focus}; }}
 #lookupDisclosure {{
   background: transparent;
   color: {colors.text_secondary};

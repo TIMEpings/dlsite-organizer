@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from html import escape
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
@@ -12,7 +10,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -21,8 +18,9 @@ from dlsite_organizer.domain.manual_review import CandidateReviewOutcome, Manual
 from dlsite_organizer.domain.relation import Confidence
 from dlsite_organizer.services.bonus_search import BonusPair
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Spacing
+from dlsite_organizer.ui.theme.tokens import Spacing
 from dlsite_organizer.ui.widgets.disclosure import DisclosureButton
+from dlsite_organizer.ui.widgets.wrapped_text import WrappedLink
 
 
 def _status(pair: BonusPair) -> tuple[str, str]:
@@ -68,21 +66,10 @@ class BonusReviewRow(QFrame):
         relation = match.relation
         code = relation.source_workno if incoming else relation.target_workno
         name = "本体" if incoming else "特典"
-        title = "" if incoming or match.title == code else f"　{escape(match.title)}"
-        self.heading = QLabel()
-        self.heading.setWordWrap(True)
-        self.heading.setTextFormat(Qt.TextFormat.RichText)
-        self.heading.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.heading.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.LinksAccessibleByMouse
-            | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
-        )
-        self.heading.setText(
-            f'{name}　<a href="{escape(code)}" style="color:{LIGHT_COLORS.accent}">'
-            f'<b>{escape(code)}</b></a>{title}'
-        )
-        self.heading.linkActivated.connect(self.open_work)
+        title = "" if incoming or match.title == code else f"　{match.title}"
+        self.heading = WrappedLink("bonusReviewTitle", code, code, before=f"{name}　", after=title)
+        self.heading.setAccessibleName(f"查询{name} {code}{title}")
+        self.heading.activated.connect(self.open_work)
 
         state, tone = _status(pair)
         self.status = QLabel(state)

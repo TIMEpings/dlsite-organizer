@@ -55,7 +55,9 @@ from dlsite_organizer.services.translation_relations import (
 )
 from dlsite_organizer.ui.pages.lookup_page import LookupPage
 from dlsite_organizer.ui.theme import light_stylesheet
+from dlsite_organizer.ui.widgets.bonus_campaign import CampaignRow
 from dlsite_organizer.ui.widgets.bonus_review import BonusReviewRow
+from dlsite_organizer.ui.widgets.wrapped_text import WrappedLink
 
 
 def test_local_bonus_lookup_uses_the_normal_cover_pipeline(qapp, monkeypatch, tmp_path):
@@ -142,9 +144,9 @@ def test_local_bonus_lookup_uses_the_normal_cover_pipeline(qapp, monkeypatch, tm
             session.execute(delete(WorkMetadataCache).where(WorkMetadataCache.workno == bonus))
             session.commit()
         requests.clear()
-        link = next(label for label in page.bonus_review_widget.findChildren(QLabel)
-                    if f'href="{bonus}"' in label.text())
-        link.linkActivated.emit(bonus)
+        link = next(label for label in page.bonus_review_widget.findChildren(WrappedLink)
+                    if bonus in label.toPlainText())
+        QTest.keyClick(link, Qt.Key.Key_Return)
         wait_until(qapp, lambda: not page.is_busy())
         assert page._cover_content == images[bonus]
         assert freshness() is LookupFreshness.LIVE
@@ -479,7 +481,7 @@ def test_lookup_page_verifies_known_bonus_after_regular_lookup(qapp: QApplicatio
     assert page.bonus_search_button.isEnabled()
     assert calls == [main, bonus]
     (row,) = page.bonus_review_widget.findChildren(BonusReviewRow)
-    assert bonus in rendered_text(row.heading)
+    assert bonus in row.heading.toPlainText()
     assert row.status.text() == "待确认 · 标题一致"
     assert not row.decision_buttons
     assert row.details.isHidden()
@@ -519,7 +521,7 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
         main: {
             "work_name": "Main", "maker_id": "RG42470", "regist_date": "2026-11-06",
             "bonuses": [
-                {"title": title, "end_date": "2099-11-19", "description": long_description},
+                {"title": title, "end_date": "2026-11-19", "description": long_description},
                 {"title": "過去の特典", "end_date": "2026-11-12", "description": "<b>短い説明</b>"},
                 {"title": "期限未定", "description": "説明あり"},
                 {"title": "説明なし"},
@@ -570,35 +572,46 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     page.start_lookup()
     wait_for_page()
     assert calls == [[main], ["/maniax/api/=/product.json"]]
-    campaign_text = "\n".join(label.text() for label in page.bonus_campaign.findChildren(QLabel))
-    assert f"活动进行中 · {title} · 截止 2099-11-19" in campaign_text
-    assert "已结束 · 過去の特典" in campaign_text
-    assert "状态未知 · 期限未定" in campaign_text
+    rows = page.bonus_campaign.findChildren(CampaignRow)
+    assert [(row.status.text(), row.title.toPlainText()) for row in rows] == [
+        ("活动进行中", title), ("已结束", "過去の特典"), ("状态未知", "期限未定"),
+        ("状态未知", "説明なし"),
+    ]
+    assert "截止 2026-11-19" in [label.text() for label in rows[0].findChildren(QLabel)]
+    assert not any("截止" in label.text() for label in rows[2].findChildren(QLabel))
     assert page._lookup_content_layout is not None
     assert (
         page._lookup_content_layout.indexOf(page.bonus_panel)
         > page._lookup_content_layout.indexOf(page.related_card)
     )
-    assert "尚未发现独立编号" in campaign_text
     assert not page.bonus_campaign.findChildren(QToolButton)
     assert not page.bonus_campaign.findChildren(QPushButton)
     assert all(not label.toolTip() for label in page.bonus_campaign.findChildren(QLabel))
-    links = page.bonus_campaign.findChildren(QLabel, "lookupCampaignStatus")
+    links = page.bonus_campaign.findChildren(WrappedLink, "lookupCampaignTitle")
     assert len(links) == 3
+    links[0].setFocus()
+    now += timedelta(days=7)
+    page._bonus_activity_timer.timeout.emit()
+    assert rows[0].status.text() == "已结束"
+    assert links[0].hasFocus() and links[0].isVisible()
+    now -= timedelta(days=7)
+    page._bonus_activity_timer.timeout.emit()
+    assert rows[0].status.text() == "活动进行中" and links[0].hasFocus()
     for link, key, description in zip(
         links,
         (Qt.Key.Key_Space, Qt.Key.Key_Return, None),
         (long_description.strip(), "<b>短い説明</b>", "説明あり"),
         strict=True,
     ):
-        assert link.cursor().shape() == Qt.CursorShape.PointingHandCursor
+        assert link.anchorAt(QPoint(10, link.fontMetrics().height() // 2)) == "action"
         assert link.focusPolicy() == Qt.FocusPolicy.StrongFocus
         if key is not None:
             link.setFocus()
             assert link.hasFocus()
             QTest.keyClick(link, key)
         else:
-            QTest.mouseClick(link, Qt.MouseButton.LeftButton, pos=QPoint(10, link.height() // 2))
+            QTest.mouseClick(link.viewport(), Qt.MouseButton.LeftButton,
+                             pos=QPoint(10, link.viewport().height() // 2))
         dialog = page.findChild(QDialog)
         assert dialog is not None and dialog.isVisible()
         details = dialog.findChild(QPlainTextEdit)
@@ -642,7 +655,7 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
 
     def review_row(code: str) -> BonusReviewRow:
         return next(row for row in page.bonus_review_widget.findChildren(BonusReviewRow)
-                    if row.isVisible() and f'href="{code}"' in row.heading.text())
+                    if row.isVisible() and code in row.heading.toPlainText())
 
     def review_button(text: str) -> QPushButton:
         return next(button for button in page.bonus_review_widget.findChildren(QPushButton)
@@ -650,7 +663,7 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
 
     active_row = review_row(bonus)
     assert active_row.details.isHidden()
-    assert "标题完全一致" not in rendered_text(active_row.heading)
+    assert "标题完全一致" not in active_row.heading.toPlainText()
     active_row.disclosure.setFocus()
     QTest.keyClick(active_row.disclosure, Qt.Key.Key_Space)
     assert active_row.details.isVisible() and "标题完全一致" in active_row.details.text()
@@ -741,7 +754,7 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     assert not any(button.text() == "查看待确认候选" for button in page.findChildren(QPushButton))
     scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum() // 2)
     saved_scroll = scroll.verticalScrollBar().value()
-    review_row(bonus).heading.linkActivated.emit(bonus)
+    QTest.keyClick(review_row(bonus).heading, Qt.Key.Key_Return)
     wait_for_page()
     assert "自动关联 · 高置信" in review_row(main).status.text()
     assert calls == [[bonus], ["/maniax/api/=/product.json"]]
@@ -750,15 +763,16 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     qapp.processEvents()
     assert page.code_input.text() == main
     assert "自动关联 · 高置信" in review_row(bonus).status.text()
-    assert scroll.verticalScrollBar().value() == saved_scroll > 0
+    assert saved_scroll > 0
+    wait_until(qapp, lambda: scroll.verticalScrollBar().value() == saved_scroll)
     page.forward_button.click()
     qapp.processEvents()
     assert page.code_input.text() == bonus
     assert calls == []
-    review_row(main).heading.linkActivated.emit(main)
+    QTest.keyClick(review_row(main).heading, Qt.Key.Key_Return)
     wait_for_page()
     assert "自动关联 · 高置信" in review_row(bonus).status.text()
-    review_row(bonus).heading.linkActivated.emit(bonus)
+    QTest.keyClick(review_row(bonus).heading, Qt.Key.Key_Return)
     wait_for_page()
     review_button("更改判断").click()
     qapp.processEvents()
@@ -772,7 +786,7 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     review_button("确认匹配").click()
     qapp.processEvents()
     assert "人工确认" in review_row(main).status.text()
-    review_row(main).heading.linkActivated.emit(main)
+    QTest.keyClick(review_row(main).heading, Qt.Key.Key_Return)
     wait_for_page()
     assert calls == []
     assert "人工确认" in review_row(bonus).status.text()
@@ -781,11 +795,11 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     qapp.processEvents()
     assert "待确认" in review_row(bonus).status.text()
     assert page.bonus_search_button.text() == "继续查找更多特典"
-    review_row(bonus).heading.linkActivated.emit(bonus)
+    QTest.keyClick(review_row(bonus).heading, Qt.Key.Key_Return)
     wait_for_page()
     assert "待确认" in review_row(main).status.text()
     assert calls == []
-    review_row(main).heading.linkActivated.emit(main)
+    QTest.keyClick(review_row(main).heading, Qt.Key.Key_Return)
     wait_for_page()
     assert calls == []
     page.bonus_search_button.click()
@@ -859,7 +873,7 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     review_button("排除").click()
     qapp.processEvents()
     assert "已排除 · DLsite 标注" in review_row(bonus).status.text()
-    review_row(bonus).heading.linkActivated.emit(bonus)
+    QTest.keyClick(review_row(bonus).heading, Qt.Key.Key_Return)
     wait_for_page()
     assert "已排除 · DLsite 标注" in review_row(main).status.text()
     assert calls == []

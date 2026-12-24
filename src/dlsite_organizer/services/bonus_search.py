@@ -630,7 +630,7 @@ class BonusSearchService:
         def stop_online(code: str, exc: Exception) -> None:
             nonlocal network_available
             detail = (
-                "DLsite 返回了无法验证的 AJAX 响应。"
+                "无法读取 DLsite 返回的作品信息。"
                 if isinstance(exc, DlsiteParseError) else str(exc)
             )
             notices.append(f"{code} · {detail} 已停止在线查询。")
@@ -646,7 +646,7 @@ class BonusSearchService:
                     return self._provider.fetch_bonus_lookup(code)
                 except WorkNotFoundError:
                     mark_unverified((code,), _Unverified.MISSING)
-                    notices.append(f"DLsite AJAX 未返回 {code} 的记录。")
+                    notices.append(f"DLsite 未返回 {code} 的记录。")
                 except (DlsiteConnectionError, DlsiteHttpError, DlsiteParseError) as exc:
                     state = (
                         _Unverified.MALFORMED if isinstance(exc, DlsiteParseError)
@@ -910,7 +910,7 @@ class BonusSearchService:
 
         ordered = evaluate_local()
         if manual in rejected:
-            notices.append(f"{manual} 已被拒绝；可在审阅记录中重新审阅。")
+            notices.append(f"{manual} 已排除。点击“更改判断”可重新确认。")
             return result(used_local_results=True)
         if manual in matches and not request.continue_online:
             retain_discoveries(persist=not cancelled())
@@ -938,13 +938,13 @@ class BonusSearchService:
             return result(used_local_results=not cancelled() and not request.local_only)
 
         if not network_available:
-            notices.append("当前提供方不支持 DLsite 特典 AJAX 查询。")
+            notices.append("当前数据源不支持在线查询特典。")
         if store is None:
             notices.append("元数据缓存已关闭或不可用。")
 
         if not fresh(main_ajax_at):
             status = scan_progress()
-            progress(f"{status.describe()}\n正在查询本体 AJAX…" if status else "正在查询本体 AJAX…")
+            progress(f"{status.describe()}\n正在查询本体…" if status else "正在查询本体…")
             live_main = fetch(main)
             if live_main is not None and live_main.product_info is not None and not cancelled():
                 main_listing = self._listing(live_main)
@@ -1019,7 +1019,7 @@ class BonusSearchService:
                 if cancelled() or not network_available:
                     break
                 if not provider.supports_bonus_range:
-                    notices.append("当前 DLsite 分类未验证批量查询，本次编号范围仅使用本机记录。")
+                    notices.append("该分类暂不支持批量查询，范围搜索只用本地记录。")
                     break
                 if index >= MAX_BATCH_REQUESTS:
                     notices.append(f"已达 {MAX_BATCH_REQUESTS} 次范围请求上限，部分编号尚未查询。")
@@ -1196,7 +1196,7 @@ def _match(
     evidence = [
         RelationEvidence(
             evidence_type=EvidenceType.DLSITE_PARAMETER,
-            description="AJAX 特典状态符合",
+            description="符合独立特典的商品状态",
             attributes={"source": listing.source, "observed_at": listing.observed_at.isoformat(),
                         **snapshot.status.model_dump(mode="json")},
         ),
@@ -1210,7 +1210,7 @@ def _match(
                 if day == snapshot.regist_date else EvidenceType.OTHER
             ),
             description=(
-                f"同登记日 {day}" if day == snapshot.regist_date
+                f"同日登记 {day}" if day == snapshot.regist_date
                 else f"登记日相差 {abs((day - snapshot.regist_date).days)} 天"
             ),
             attributes={
@@ -1229,7 +1229,7 @@ def _match(
             confidence = Confidence.CONFIRMED if direct else Confidence.HIGH
         evidence.insert(0, RelationEvidence(
             evidence_type=EvidenceType.DLSITE_PARAMETER,
-            description="本体 AJAX 明示特典编号" if direct else "与本体 AJAX 特典标题完全一致",
+            description="本体页列出了该特典编号" if direct else "与活动标题完全一致",
             attributes={"source": campaign.source, "observed_at": campaign.observed_at.isoformat()},
         ))
     return BonusMatch(

@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
 from html import escape
 from re import fullmatch
 from typing import cast
 
 from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QThread, QTimer, Slot
 from PySide6.QtGui import (
-    QKeyEvent,
     QKeySequence,
     QPixmap,
     QResizeEvent,
@@ -21,14 +19,11 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
-    QDialog,
-    QDialogButtonBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -44,7 +39,7 @@ from dlsite_organizer.domain.bonus_coverage import (
     estimate_bonus_coverage,
 )
 from dlsite_organizer.domain.manual_review import CandidateReviewOutcome, ManualReviewProvenance
-from dlsite_organizer.domain.relation import Confidence, RelationType, TranslationRole
+from dlsite_organizer.domain.relation import RelationType, TranslationRole
 from dlsite_organizer.domain.work import AgeCategory, TranslationAttribution, Work, WorkLanguage
 from dlsite_organizer.domain.work_code import (
     MultipleWorkCodes,
@@ -71,6 +66,7 @@ from dlsite_organizer.services.translation_relations import TranslationAnalysisS
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 from dlsite_organizer.ui.theme.icons import navigation_icon
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Shape, Spacing
+from dlsite_organizer.ui.widgets.bonus_campaign import CampaignRow
 from dlsite_organizer.ui.widgets.bonus_range_slider import SLIDER_MAX_END, BonusRangeSlider
 from dlsite_organizer.ui.widgets.bonus_review import BonusReviewRow
 from dlsite_organizer.ui.widgets.constrained_content import (
@@ -140,9 +136,7 @@ class LookupPage(QWidget):
         self._accept_worker_updates = True
         self._history: list[_LookupVisit] = []
         self._history_index = -1
-        self._scroll_restore_timer = QTimer(self)
-        self._scroll_restore_timer.setSingleShot(True)
-        self._scroll_restore_timer.timeout.connect(self._restore_history_scroll)
+        self._restoring_scroll = False
         self._translation_listings: TranslationListings | None = None
         self._formatted_name = ""
         self._cover_content: bytes | None = None
@@ -201,6 +195,8 @@ class LookupPage(QWidget):
         scroll_area.setObjectName("lookupScrollArea")
         scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         scroll_area.setWidgetResizable(True)
+        scroll_area.verticalScrollBar().rangeChanged.connect(self._restore_history_scroll)
+        scroll_area.verticalScrollBar().actionTriggered.connect(self._stop_scroll_restore)
         content = ConstrainedContent(
             1120,
             alignment=ContentAlignment.LEFT_BOUNDED_WORKSPACE,
@@ -475,7 +471,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         visit.bonus = self._bonus_result
         visit.bonus_preview = self._bonus_is_preview
         visit.range_inputs = self.bonus_start.text(), self.bonus_end.text()
-        if not self._scroll_restore_timer.isActive():
+        if not self._restoring_scroll:
             visit.scroll = self._scroll_area.verticalScrollBar().value()
 
     def _update_history_buttons(self) -> None:
@@ -518,11 +514,19 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self._set_loading(self._accept_worker_updates and self.is_busy())
         self._update_bonus_search_action()
         self._update_history_buttons()
+        self._restoring_scroll = True
         self._restore_history_scroll()
-        self._scroll_restore_timer.start(0)
+
+    def _stop_scroll_restore(self) -> None:
+        self._restoring_scroll = False
 
     def _restore_history_scroll(self) -> None:
-        self._scroll_area.verticalScrollBar().setValue(self._history[self._history_index].scroll)
+        # Wrapped titles can change the scroll range over several layout passes.
+        if self._restoring_scroll:
+            bar = self._scroll_area.verticalScrollBar()
+            target = self._history[self._history_index].scroll
+            bar.setValue(target)
+            self._restoring_scroll = bar.value() != target
 
     def _build_bonus_search(self, layout: QVBoxLayout) -> None:
         self.bonus_panel = QFrame()
@@ -536,6 +540,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         header = QHBoxLayout()
         header.addWidget(heading, 1)
         controls.addLayout(header)
+        self._campaign_rows: list[CampaignRow] = []
         self.bonus_campaign = QWidget()
         self.bonus_campaigns = QVBoxLayout(self.bonus_campaign)
         self.bonus_campaigns.setContentsMargins(0, 0, 0, 0)
@@ -1005,77 +1010,26 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             return
 
     def _refresh_campaign_status(self) -> None:
-        if self._bonus_result is not None:
-            self._render_campaigns(self._bonus_result)
+        if self._bonus_result is None:
+            return
+        for row in self._campaign_rows:
+            row.set_status(self._lookup_service.bonus_campaign_status(
+                row.campaign, self._bonus_result.fresh_campaign_at,
+            ))
 
     def _render_campaigns(self, result: BonusSearchResult) -> None:
-        now = datetime.now(UTC)
-        recent = self._lookup_service.is_recent_bonus_observation(result.fresh_campaign_at)
-        while item := self.bonus_campaigns.takeAt(0):
-            if widget := item.widget():
-                widget.hide()
-                widget.deleteLater()
+        for row in self._campaign_rows:
+            self.bonus_campaigns.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        self._campaign_rows.clear()
         for campaign in result.campaigns:
-            entry = campaign.entry
-            status = entry.activity_status(
-                now, recently_reported=recent and campaign.observed_at == result.fresh_campaign_at
-            )
-            title = entry.title or entry.label or "未提供标题"
-            codes = tuple(dict.fromkeys(
-                match.relation.target_workno for match in result.matches
-                if (match.entry == entry or match.relation.target_workno == campaign.workno)
-                and match.relation.confidence in {
-                    Confidence.CONFIRMED, Confidence.HIGH,
-                }
-            ))
-            if codes:
-                identifier = "、".join(self._work_link(code) for code in codes)
-            elif campaign.workno and campaign.workno != result.main_workno:
-                identifier = f"{self._work_link(campaign.workno)}（待验证）"
-            else:
-                identifier = "尚未发现独立编号"
-            deadline = str(entry.end_at) if entry.end_at else "未知"
-            headline = f"{status} · {title} · 截止 {deadline}"
-            active = status == "活动进行中"
-            row = QWidget(self.bonus_campaign)
-            layout = QVBoxLayout(row)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(0)
-            description = entry.description
-            if description and description.strip():
-                status_label = _CampaignStatusLink(headline, active=active)
-                status_label.linkActivated.connect(
-                    lambda _link, t=title, d=description: self._show_campaign_details(t, d)
-                )
-            else:
-                status_label = _value_label()
-                status_label.setTextFormat(Qt.TextFormat.RichText)
-                status_label.setText(
-                    f'<b style="color:{LIGHT_COLORS.success}">{escape(headline)}</b>'
-                    if active else escape(headline)
-                )
-            layout.addWidget(status_label)
-            label = self._linked_label()
-            label.setText(f"{identifier} · 采集于 {campaign.observed_at.date()}")
-            layout.addWidget(label)
+            row = CampaignRow(campaign, result.main_workno)
+            row.open_work.connect(self.open_work)
             self.bonus_campaigns.addWidget(row)
+            self._campaign_rows.append(row)
+        self._refresh_campaign_status()
         self.bonus_campaign.setVisible(bool(result.campaigns))
-
-    def _show_campaign_details(self, title: str, description: str) -> None:
-        dialog = QDialog(self)
-        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.setWindowTitle(title)
-        layout = QVBoxLayout(dialog)
-        details = QPlainTextEdit(dialog)
-        details.setAccessibleName("活动完整说明")
-        details.setReadOnly(True)
-        details.setPlainText(description)
-        layout.addWidget(details)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, dialog)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        dialog.resize(480, 300)
-        dialog.open()
 
     def _render_bonus_search_output(self, result: BonusSearchResult, *, preview: bool) -> None:
         lines = []
@@ -1450,7 +1404,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             button.setEnabled(idle)
 
     def _clear_result(self) -> None:
-        self._scroll_restore_timer.stop()
+        self._stop_scroll_restore()
         self._current_result = None
         self._bonus_result = None
         self._bonus_is_preview = True
@@ -1650,29 +1604,6 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.status_label.setVisible(bool(self.status_label.text()))
         self.status_label.style().unpolish(self.status_label)
         self.status_label.style().polish(self.status_label)
-
-
-class _CampaignStatusLink(QLabel):
-    def __init__(self, headline: str, *, active: bool) -> None:
-        super().__init__()
-        self.setObjectName("lookupCampaignStatus")
-        self.setAccessibleName(headline)
-        self.setTextFormat(Qt.TextFormat.RichText)
-        self.setWordWrap(True)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        style = f"color:{LIGHT_COLORS.success};font-weight:bold" if active else ""
-        self.setText(f'<a href="details" style="{style}">{escape(headline)}</a>')
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return, Qt.Key.Key_Space):
-            if not event.isAutoRepeat():
-                self.linkActivated.emit("details")
-            event.accept()
-            return
-        super().keyPressEvent(event)
 
 
 def _value_label() -> QLabel:
