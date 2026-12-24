@@ -16,7 +16,7 @@ from dlsite_organizer.ui.delegates.organizer_delegates import OrganizerCheckDele
 from dlsite_organizer.ui.models.organizer_preview_model import OrganizerPreviewModel
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage
 from dlsite_organizer.ui.state.organizer_state import OrganizerState
-from dlsite_organizer.ui.widgets.organizer_review import OrganizerElidedLabel
+from dlsite_organizer.ui.widgets.elided_label import ElidedLabel
 
 pytest_plugins = ["tests.ui.test_organizer_reconciliation"]
 
@@ -233,7 +233,7 @@ def test_cell_tooltip_only_for_actual_elision(qapp, review, column):
 
 def test_labels_and_paths_tooltip_only_when_truncated(qapp, review):
     page, *_ = review
-    label = OrganizerElidedLabel("完整文本")
+    label = ElidedLabel("完整文本")
     label.setParent(page)
     page.show()
     label.resize(500, 30)

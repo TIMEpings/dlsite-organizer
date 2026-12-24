@@ -412,6 +412,7 @@ QScrollBar::add-line, QScrollBar::sub-line {{
   background: transparent;
 }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+#quickFailureBar {{ background: {colors.surface}; border-top: 1px solid {colors.border}; }}
 #statusLabel {{ color: {colors.text_secondary}; min-height: 22px; }}
 #statusLabel[state="loading"] {{ color: {colors.accent}; }}
 #statusLabel[state="success"] {{ color: {colors.success}; }}

@@ -44,7 +44,7 @@ QuickProgressCallback = Callable[[str], None]
 
 @dataclass(frozen=True, slots=True)
 class QuickRenameResult:
-    """Typed, UI-independent outcome of one all-or-nothing quick batch."""
+    """A quick batch validates as a unit. Execution can still stop partway."""
 
     status: QuickRenameStatus
     root_path: Path | None = None
@@ -148,21 +148,21 @@ class QuickRenameService:
                 status=QuickRenameStatus.RECOVERY_REQUIRED,
                 root_path=selection.root_path,
                 input_paths=input_paths,
-                error="最近一次重命名需要恢复，请先处理该事务。",
+                error="请在重命名历史中核对上次操作。",
             )
         if unresolved is not None:
             return QuickRenameResult(
                 status=QuickRenameStatus.RECOVERY_REQUIRED,
                 root_path=selection.root_path,
                 input_paths=input_paths,
-                error="最近一次重命名需要恢复，请先处理该事务。",
+                error="请在重命名历史中核对上次操作。",
             )
         if not self._rename_executor.available:
             return QuickRenameResult(
                 status=QuickRenameStatus.EXECUTION_FAILED,
                 root_path=selection.root_path,
                 input_paths=input_paths,
-                error="事务日志不可用，已禁止文件系统重命名。",
+                error="重命名记录暂不可用，已暂停重命名。",
             )
 
         if progress_callback is not None:
@@ -186,15 +186,22 @@ class QuickRenameService:
                 root_path=selection.root_path,
                 input_paths=input_paths,
                 preview=preview,
-                error="输入目录在处理期间发生变化，未执行任何文件修改。",
+                error="所选文件夹已变动，请重新选择。",
             )
-        if any(lookup.status is not WorkLookupStatus.SUCCESS for lookup in preview.lookups):
+        failed = [
+            lookup.work_code for lookup in preview.lookups
+            if lookup.status is not WorkLookupStatus.SUCCESS
+        ]
+        if failed:
             result = QuickRenameResult(
                 status=QuickRenameStatus.LOOKUP_FAILED,
                 root_path=selection.root_path,
                 input_paths=input_paths,
                 preview=preview,
-                error="至少一个作品的 metadata 查询失败，未执行任何文件修改。",
+                error=(
+                    f"未能查询 {failed[0]} 的作品信息"
+                    if len(failed) == 1 else f"有 {len(failed)} 部作品查询失败"
+                ),
             )
             logger.info("Quick Rename result=%s", result.status)
             return result
@@ -210,7 +217,11 @@ class QuickRenameService:
                 root_path=selection.root_path,
                 input_paths=input_paths,
                 preview=preview,
-                error="至少一个重命名计划未通过验证，未执行任何文件修改。",
+                error=(
+                    invalid_plans[0].error or "无法生成目标名称"
+                    if len(invalid_plans) == 1
+                    else f"有 {len(invalid_plans)} 个文件夹无法重命名"
+                ),
             )
             logger.info("Quick Rename result=%s", result.status)
             return result

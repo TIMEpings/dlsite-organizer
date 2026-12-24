@@ -88,10 +88,10 @@ from dlsite_organizer.ui.theme.stylesheet import set_button_role
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, ButtonRole
 from dlsite_organizer.ui.widgets.compact_drop_area import CompactDirectoryDropArea
 from dlsite_organizer.ui.widgets.drop_zone import local_directory_paths
+from dlsite_organizer.ui.widgets.elided_label import ElidedLabel
 from dlsite_organizer.ui.widgets.illustration import Illustration
 from dlsite_organizer.ui.widgets.organizer_review import (
     OrganizerBulkMenuButton,
-    OrganizerElidedLabel,
     OrganizerPathDisplay,
     OrganizerSummary,
 )
@@ -277,7 +277,7 @@ class OrganizerPage(QWidget):
         bulk_layout.addWidget(self.bulk_menu_button)
         summary_row.addWidget(self.bulk_toolbar)
         context_layout.addLayout(summary_row)
-        self.input_root_difference_label = OrganizerElidedLabel()
+        self.input_root_difference_label = ElidedLabel()
         self.input_root_difference_label.setObjectName("organizerRootDifference")
         self.input_root_difference_label.hide()
         root_context_row.addWidget(self.input_root_difference_label)
@@ -457,7 +457,7 @@ class OrganizerPage(QWidget):
             }}
             """
         )
-        self.detail_summary_label = OrganizerElidedLabel()
+        self.detail_summary_label = ElidedLabel()
         self.detail_summary_label.setObjectName("pageDescription")
         self.detail_summary_label.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
@@ -470,9 +470,9 @@ class OrganizerPage(QWidget):
         detail_content_layout = QVBoxLayout(self.detail_content)
         detail_content_layout.setContentsMargins(2, 0, 2, 0)
         detail_content_layout.setSpacing(1)
-        self.detail_title_label = OrganizerElidedLabel()
+        self.detail_title_label = ElidedLabel()
         self.detail_title_label.setObjectName("sectionLabel")
-        self.detail_metadata_label = OrganizerElidedLabel()
+        self.detail_metadata_label = ElidedLabel()
         self.detail_metadata_label.setObjectName("pageDescription")
         detail_content_layout.addWidget(self.detail_title_label)
         detail_content_layout.addWidget(self.detail_metadata_label)
@@ -552,7 +552,7 @@ class OrganizerPage(QWidget):
         self.execute_button.setAutoDefault(False)
         set_button_role(self.execute_button, ButtonRole.PRIMARY)
         self.execute_button.setEnabled(False)
-        self.action_hint_label = OrganizerElidedLabel()
+        self.action_hint_label = ElidedLabel()
         self.action_hint_label.setObjectName("pageDescription")
         action_row.addWidget(self.remove_button)
         action_row.addWidget(self.clear_button)
@@ -585,7 +585,7 @@ class OrganizerPage(QWidget):
         separator.setFixedHeight(1)
         separator.setStyleSheet(f"background: {LIGHT_COLORS.border}; border: 0;")
         undo_layout.addWidget(separator)
-        self.recent_transaction_label = OrganizerElidedLabel("最近可撤销：无")
+        self.recent_transaction_label = ElidedLabel("最近可撤销：无")
         self.recent_transaction_label.setObjectName("pageDescription")
         self.recent_transaction_label.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred

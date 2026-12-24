@@ -58,7 +58,7 @@ class DropInputService:
             if not codes:
                 return DroppedDirectorySelection(root_path=path, selected_paths=None)
             if len(codes) > 1:
-                raise DropInputError("检测到多个不同作品编号，无法确定作品。")
+                raise DropInputError(f"“{path.name}”含多个不同作品编号，请保留一个。")
             _validate_parent(path)
             return DroppedDirectorySelection(
                 root_path=path.parent,
@@ -85,17 +85,17 @@ class DropInputService:
         parent = normalized[0].parent
         parent_key = _path_key(parent)
         if any(_path_key(path.parent) != parent_key for path in normalized[1:]):
-            raise DropInputError("轻量模式一次只能处理同一父目录下的作品文件夹。")
+            raise DropInputError("请选择同一父目录下的文件夹。")
 
         codes: list[str] = []
         for path in normalized:
             found = _codes_or_empty(path)
             if not found:
                 raise DropInputError(
-                    f"目录“{path.name}”不包含作品编号，无法执行轻量重命名。"
+                    f"“{path.name}”不包含作品编号。"
                 )
             if len(found) > 1:
-                raise DropInputError("检测到多个不同作品编号，无法确定作品。")
+                raise DropInputError(f"“{path.name}”含多个不同作品编号，请保留一个。")
             codes.append(found[0])
         return DroppedDirectorySelection(
             root_path=parent,
@@ -110,7 +110,7 @@ def _normalize_unique_paths(paths: Sequence[Path | str]) -> tuple[Path, ...]:
     for path in normalized:
         key = _path_key(path)
         if key in seen:
-            raise DropInputError("拖入的目录包含重复项目，已拒绝本次操作。")
+            raise DropInputError("重复选择了同一文件夹。")
         seen.add(key)
     return normalized
 

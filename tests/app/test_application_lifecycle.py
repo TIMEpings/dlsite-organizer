@@ -214,18 +214,18 @@ def test_production_quick_completion_routing_uses_terminal_surface_once(
     if mode == "full":
         assert presented == [1, 2]
         assert full.isVisible() and not light.isVisible()
-        assert full.quick_failure_selector.count() == 2
-        assert "#2" in full.quick_failure_summary.text()
-        assert "second runner reason" in full.quick_failure_details.toPlainText()
-        full.quick_failure_selector.setCurrentIndex(0)
-        assert "#1" in full.quick_failure_dialog_summary.text()
-        assert "first lookup reason" in full.quick_failure_details.toPlainText()
+        assert full.quick_failures.selector.count() == 2
+        assert "#2" in full.quick_failures.summary.text()
+        assert "second runner reason" in full.quick_failures.details.toPlainText()
+        full.quick_failures.selector.setCurrentIndex(0)
+        assert full.quick_failures.selector.currentText().endswith("#1")
+        assert "first lookup reason" in full.quick_failures.details.toPlainText()
     else:
         assert presented == []
         assert light.isVisible() and not full.isVisible()
-        assert full.quick_failure_selector.count() == 0
+        assert full.quick_failures.selector.count() == 0
         assert lifecycle.show_full_mode()
-        assert full.quick_failure_selector.count() == 0  # No replay on mode change.
+        assert full.quick_failures.selector.count() == 0  # No replay on mode change.
     assert not list(tmp_path.rglob("*.sqlite3")) and not settings.config_path.exists()
     full.set_close_handler(lambda window, event: cast(QCloseEvent, event).accept())
     light.set_close_handler(lambda window, event: cast(QCloseEvent, event).accept())

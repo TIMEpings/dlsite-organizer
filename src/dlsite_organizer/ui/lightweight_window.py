@@ -273,14 +273,14 @@ class LightweightWindow(QMainWindow):
 
     def _show_admission_result(self, result: QuickActionAdmissionResult) -> None:
         messages = {
-            QuickActionAdmissionStatus.DUPLICATE: "该目录已在 Quick Rename 队列中。",
-            QuickActionAdmissionStatus.QUEUE_FULL: "Quick Rename 队列已满，请稍后重试。",
+            QuickActionAdmissionStatus.DUPLICATE: "这个文件夹已在队列中。",
+            QuickActionAdmissionStatus.QUEUE_FULL: "队列已满，请稍后重试。",
             QuickActionAdmissionStatus.SHUTTING_DOWN: (
-                "应用正在退出，未接受新的 Quick Rename 操作。"
+                "应用正在退出。"
             ),
-            QuickActionAdmissionStatus.REJECTED: "本次 Quick Rename 输入无效，未执行任何文件修改。",
+            QuickActionAdmissionStatus.REJECTED: "请拖入带作品编号的文件夹。",
         }
-        self._show_error(result.detail or messages.get(result.status, "Quick Rename 未被接受。"))
+        self._show_error(result.detail or messages.get(result.status, "未能加入队列。"))
 
     @Slot(object)
     def _show_result(self, value: object) -> None:
@@ -375,7 +375,7 @@ class LightweightWindow(QMainWindow):
     @Slot(int, int, str, str)
     def _show_action_progress(self, completed: int, total: int, source: str, target: str) -> None:
         self.status_label.setProperty("state", "loading")
-        self.status_label.setText(f"正在处理 {completed} / {total}: {source} → {target}")
+        self.status_label.setText(f"正在恢复 {completed} / {total} · {target}")
         self._refresh_status_style()
 
     @Slot(object)

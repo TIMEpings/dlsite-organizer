@@ -38,6 +38,7 @@ from dlsite_organizer.services.undo_service import UndoService
 from dlsite_organizer.services.update_checker import UpdateCheckResult, UpdateCheckStatus
 from dlsite_organizer.ui.main_window import MainPage, MainWindow
 from dlsite_organizer.ui.widgets.navigation import NavigationItemDelegate
+from dlsite_organizer.ui.widgets.quick_failures import QuickFailureBar
 
 
 class BlockingUpdateService:
@@ -92,15 +93,15 @@ def test_quick_failure_is_accessible_across_full_pages_without_focus_change(
     qapp.processEvents()
 
     assert window.current_page is page
-    assert window.quick_failure_panel.isVisible()
-    assert "controlled lookup failure" in window.quick_failure_summary.text()
-    assert "未修改任何文件" in window.quick_failure_summary.text()
-    assert reason in window.quick_failure_details.toPlainText()
-    assert "specific lookup reason" in window.quick_failure_details.toPlainText()
+    assert window.quick_failures.isVisible()
+    assert "controlled lookup failure" in window.quick_failures.summary.text()
+    assert "未修改任何文件" in window.quick_failures.summary.text()
+    assert reason in window.quick_failures.details.toPlainText()
+    assert "specific lookup reason" in window.quick_failures.details.toPlainText()
     assert qapp.focusWidget() is focus
-    assert window.quick_failure_summary.accessibleDescription()
-    assert not window.quick_failure_dialog.isVisible()
-    button = window.quick_failure_details_button
+    assert window.quick_failures.summary.accessibleDescription()
+    assert not window.quick_failures.dialog.isVisible()
+    button = window.quick_failures.details_button
     assert button.focusPolicy() is Qt.FocusPolicy.StrongFocus
     # Tab traversal reaches the action using the existing shell focus chain.
     for _ in range(100):
@@ -110,46 +111,52 @@ def test_quick_failure_is_accessible_across_full_pages_without_focus_change(
     assert qapp.focusWidget() is button
     QTest.keyClick(button, Qt.Key.Key_Space)
     qapp.processEvents()
-    assert window.quick_failure_dialog.isVisible()
-    assert not window.quick_failure_dialog.isModal()
-    assert window.quick_failure_details.isReadOnly()
-    assert window.quick_failure_details.height() > 120
-    assert reason in window.quick_failure_dialog_summary.text()
+    assert window.quick_failures.dialog.isVisible()
+    assert not window.quick_failures.dialog.isModal()
+    assert window.quick_failures.details.isReadOnly()
+    assert window.quick_failures.details.height() > 120
+    assert "未修改任何文件" in window.quick_failures.dialog_summary.text()
+    assert window.quick_failures.details.toPlainText().count(reason) == 1
     window.resize(960, 749)
     qapp.processEvents()
     pages_geometry = window.pages.geometry()
-    assert window.quick_failure_panel.height() <= 70
+    assert window.quick_failures.height() <= 70
     central = window.centralWidget()
     assert central is not None
-    assert window.quick_failure_panel.geometry().bottom() <= central.height()
-    assert window.quick_failure_details.viewport().height() > 0
+    assert window.quick_failures.geometry().bottom() <= central.height()
+    assert window.quick_failures.details.viewport().height() > 0
     if page is MainPage.ORGANIZER:
         organizer = window.organizer_page
         assert not organizer.table.geometry().intersects(organizer.footer.geometry())
-    old_dialog_detail = window.quick_failure_details.toPlainText()
+    details = window.quick_failures.details
+    details.selectAll()
+    old_selection = details.textCursor().selectedText()
+    assert old_selection
+    old_dialog_detail = details.toPlainText()
     viewer_focus = qapp.focusWidget()
     window.present_quick_action_failure(
         _quick_completion(error="newest background failure", request_id=2),
     )
     qapp.processEvents()
     assert qapp.focusWidget() is viewer_focus
-    assert window.quick_failure_details.toPlainText() == old_dialog_detail
-    assert "#2" in window.quick_failure_summary.text()
-    assert window.quick_failure_dialog_summary.text().startswith("Quick Rename #1")
+    assert details.toPlainText() == old_dialog_detail
+    assert details.textCursor().selectedText() == old_selection
+    assert "#2" in window.quick_failures.summary.text()
+    assert window.quick_failures.selector.currentText().endswith("#1")
     assert window.pages.geometry() == pages_geometry
-    window.quick_failure_dialog.close()
-    assert not window.quick_failure_dialog.isVisible()
-    window.quick_failure_details_button.click()
+    window.quick_failures.dialog.close()
+    assert not window.quick_failures.dialog.isVisible()
+    window.quick_failures.details_button.click()
     qapp.processEvents()
-    assert window.quick_failure_dialog.isVisible()
-    assert "controlled lookup failure" in window.quick_failure_details.toPlainText()
-    assert "newest background failure" not in window.quick_failure_details.toPlainText()
-    assert window.quick_failure_selector.count() == 2
+    assert window.quick_failures.dialog.isVisible()
+    assert "controlled lookup failure" in window.quick_failures.details.toPlainText()
+    assert "newest background failure" not in window.quick_failures.details.toPlainText()
+    assert window.quick_failures.selector.count() == 2
     window.navigate_to(MainPage.LOOKUP)
-    assert window.quick_failure_panel.isVisible()
+    assert window.quick_failures.isVisible()
     window.hide()
     qapp.processEvents()
-    assert not window.quick_failure_dialog.isVisible()
+    assert not window.quick_failures.dialog.isVisible()
     window.close()
 
 
@@ -161,14 +168,14 @@ def test_quick_failure_classifies_typed_status_with_no_worker_exception(
     result = QuickRenameResult(status, error="reason")
     window.present_quick_action_failure(_quick_completion(result))
     if status in {QuickRenameStatus.SUCCESS, QuickRenameStatus.NO_CHANGE}:
-        assert window.quick_failure_selector.count() == 0
-        assert window.quick_failure_panel.isHidden()
+        assert window.quick_failures.selector.count() == 0
+        assert window.quick_failures.isHidden()
     else:
-        assert window.quick_failure_selector.count() == 1
-        assert "reason" in window.quick_failure_details.toPlainText()
+        assert window.quick_failures.selector.count() == 1
+        assert "reason" in window.quick_failures.details.toPlainText()
         if status is QuickRenameStatus.RECOVERY_REQUIRED:
-            assert "需要恢复" in window.quick_failure_summary.text()
-            assert "未修改任何文件" not in window.quick_failure_summary.text()
+            assert "需要恢复" in window.quick_failures.summary.text()
+            assert "未修改任何文件" not in window.quick_failures.summary.text()
     window.close()
 
 
@@ -186,9 +193,9 @@ def test_quick_failure_preserves_partial_and_recovery_facts(
         else QuickRenameStatus.EXECUTION_FAILED, execution=execution,
     )
     window.present_quick_action_failure(_quick_completion(result))
-    text = window.quick_failure_details.toPlainText()
+    text = window.quick_failures.details.toPlainText()
     outcome = "需要恢复" if status is TransactionStatus.RECOVERY_REQUIRED else "部分操作已完成"
-    assert outcome in text
+    assert outcome in window.quick_failures.dialog_summary.text()
     assert "已完成 1 项" in text and "denied" in text and "stopped" in text
     assert "未修改任何文件" not in text
     window.close()
@@ -200,26 +207,25 @@ def test_quick_failure_retains_bounded_matching_request_details(qapp: QApplicati
         window.present_quick_action_failure(_quick_completion(
             error=f"runner diagnostic {request_id}", request_id=request_id,
         ))
-    selector = window.quick_failure_selector
+    selector = window.quick_failures.selector
     assert selector.count() == 10
-    assert selector.currentText() == "Quick Rename #12"
-    assert "runner diagnostic 12" in window.quick_failure_details.toPlainText()
+    assert "X12" in selector.currentText() and selector.currentText().endswith("#12")
+    assert "runner diagnostic 12" in window.quick_failures.details.toPlainText()
     selector.setCurrentIndex(0)
-    assert "#3" in window.quick_failure_dialog_summary.text()
-    assert "runner diagnostic 3" in window.quick_failure_details.toPlainText()
-    assert "runner diagnostic 12" not in window.quick_failure_details.toPlainText()
-    assert "未修改任何文件" not in window.quick_failure_details.toPlainText()
-    window.quick_failure_details_button.click()
+    assert selector.currentText().endswith("#3")
+    assert "runner diagnostic 3" in window.quick_failures.details.toPlainText()
+    assert "runner diagnostic 12" not in window.quick_failures.details.toPlainText()
+    assert "未修改任何文件" not in window.quick_failures.details.toPlainText()
+    window.quick_failures.details_button.click()
     qapp.processEvents()
-    assert window.quick_failure_dialog.isVisible()
+    assert window.quick_failures.dialog.isVisible()
     window.present_quick_action_failure(
         _quick_completion(error="runner diagnostic 13", request_id=13),
     )
     assert selector.count() == 10
-    assert selector.currentText() == "Quick Rename #4"
-    assert "#4" in window.quick_failure_dialog_summary.text()
-    assert "runner diagnostic 4" in window.quick_failure_details.toPlainText()
-    assert "runner diagnostic 3" not in window.quick_failure_details.toPlainText()
+    assert "X4" in selector.currentText() and selector.currentText().endswith("#4")
+    assert "runner diagnostic 4" in window.quick_failures.details.toPlainText()
+    assert "runner diagnostic 3" not in window.quick_failures.details.toPlainText()
     window.present_quick_action_failure(_quick_completion(QuickRenameResult(QuickRenameStatus.SUCCESS)))
     assert selector.count() == 10 and selector.currentIndex() == 0
     window.close()
@@ -247,20 +253,25 @@ def test_quick_failure_viewer_keeps_organizer_geometry_and_scrolls_long_details(
     organizer = window.organizer_page
     assert not organizer.table.geometry().intersects(organizer.footer.geometry())
 
-    window.quick_failure_details_button.click()
+    window.quick_failures.details_button.click()
     qapp.processEvents()
-    viewer = window.quick_failure_dialog
+    viewer = window.quick_failures.dialog
     assert viewer.isVisible() and not viewer.isModal()
     assert window.pages.geometry() == baseline_pages
     assert not organizer.table.geometry().intersects(organizer.footer.geometry())
-    assert window.quick_failure_details.verticalScrollBar().maximum() > 0
+    assert window.quick_failures.details.verticalScrollBar().maximum() > 0
     window.resize(1160, 800)
     qapp.processEvents()
     medium_pages = window.pages.geometry()
-    assert medium_pages.bottom() + 1 == window.quick_failure_panel.geometry().top()
+    assert medium_pages.bottom() + 1 == window.quick_failures.geometry().top()
     assert medium_pages.height() > baseline_pages.height()
     assert not organizer.table.geometry().intersects(organizer.footer.geometry())
-    assert window.quick_failure_details.verticalScrollBar().maximum() > 0
+    scrollbar = window.quick_failures.details.verticalScrollBar()
+    assert scrollbar.maximum() > 0
+    scrollbar.setValue(scrollbar.maximum())
+    position = scrollbar.value()
+    window.present_quick_action_failure(_quick_completion(error="second", request_id=2))
+    assert scrollbar.value() == position
     screen = QApplication.screenAt(window.frameGeometry().center()) or QApplication.primaryScreen()
     if screen is not None:
         available = screen.availableGeometry()
@@ -274,6 +285,19 @@ def test_quick_failure_viewer_keeps_organizer_geometry_and_scrolls_long_details(
     qapp.processEvents()
     assert window.pages.geometry() == baseline_pages
     assert not organizer.table.geometry().intersects(organizer.footer.geometry())
+    window.quick_failures.dismiss_button.click()
+    qapp.processEvents()
+    assert not window.quick_failures.isVisible()
+    assert window.pages.geometry() == no_feedback_pages
+    window.navigate_to(MainPage.HISTORY)
+    assert window.rename_history_page.quick_failures_button.isVisible()
+    window.rename_history_page.quick_failures_button.click()
+    assert viewer.isVisible() and window.quick_failures.selector.count() == 2
+    assert "diagnostic detail" in window.quick_failures.details.toPlainText()
+    viewer.close()
+    window.present_quick_action_failure(_quick_completion(error="third", request_id=3))
+    assert window.quick_failures.isVisible()
+    assert "third" in window.quick_failures.details.toPlainText()
     window.close()
 
 
@@ -281,12 +305,12 @@ def test_quick_failure_viewer_placement_fits_constrained_available_geometry(
     qapp: QApplication,
 ) -> None:
     available = QRect(40, 70, 640, 420)
-    geometry = MainWindow._quick_failure_viewer_geometry(available)
+    geometry = QuickFailureBar.viewer_geometry(available)
     assert available.contains(geometry)
     assert geometry.size() == available.size()
 
     short_screen = QRect(-300, 20, 640, 360)
-    geometry = MainWindow._quick_failure_viewer_geometry(short_screen)
+    geometry = QuickFailureBar.viewer_geometry(short_screen)
     assert short_screen.contains(geometry)
     assert geometry.height() <= 360
     assert geometry.width() <= 640
@@ -295,14 +319,14 @@ def test_quick_failure_viewer_placement_fits_constrained_available_geometry(
     window.present_quick_action_failure(
         _quick_completion(error="constrained screen detail " * 200),
     )
-    window.quick_failure_details_button.click()
-    window.quick_failure_dialog.setMaximumSize(640, 360)
-    window.quick_failure_dialog.resize(640, 360)
+    window.quick_failures.details_button.click()
+    window.quick_failures.dialog.setMaximumSize(640, 360)
+    window.quick_failures.dialog.resize(640, 360)
     qapp.processEvents()
-    assert window.quick_failure_dialog.width() <= 640
-    assert window.quick_failure_dialog.height() <= 360
-    assert window.quick_failure_details.viewport().height() > 0
-    assert window.quick_failure_details.verticalScrollBar().maximum() > 0
+    assert window.quick_failures.dialog.width() <= 640
+    assert window.quick_failures.dialog.height() <= 360
+    assert window.quick_failures.details.viewport().height() > 0
+    assert window.quick_failures.details.verticalScrollBar().maximum() > 0
     window.close()
 
 
