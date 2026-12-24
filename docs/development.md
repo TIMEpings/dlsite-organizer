@@ -66,4 +66,4 @@ $py = ".\.venv\Scripts\python.exe"
 & $py tools/benchmark_organizer_preview.py
 ```
 
-第一个脚本还会输出 SQL 语句数量。最后一个脚本加上 `--interactive 5000` 可打开含 5,000 行的窗口，手动体验查找、滚动和勾选。
+第一个脚本还会输出 SQL 语句数量。最后一个脚本分别计时预览呈现、单行勾选、全选和多选时切换当前行。加上 `--interactive 5000` 可打开含 5,000 行的窗口，手动体验查找、滚动和勾选。

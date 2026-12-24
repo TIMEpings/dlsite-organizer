@@ -88,7 +88,7 @@ def benchmark_page(app: QApplication, count: int) -> dict[str, object]:
     apply_light_theme(app)
     preview = make_preview(count)
     samples: dict[str, list[float]] = {
-        "accepted_preview_ms": [], "first_presentation_ms": [],
+        "accepted_preview_ms": [], "first_presentation_ms": [], "preview_to_visible_ms": [],
         "single_check_ms": [], "detail_update_ms": [],
         "select_all_ms": [], "move_in_selection_ms": [],
     }
@@ -101,12 +101,14 @@ def benchmark_page(app: QApplication, count: int) -> dict[str, object]:
         baseline_widgets = len(page.table.findChildren(QWidget))
         started = perf_counter()
         page.set_preview(preview)
-        samples["accepted_preview_ms"].append((perf_counter() - started) * 1000)
-        started = perf_counter()
+        accepted = perf_counter()
+        samples["accepted_preview_ms"].append((accepted - started) * 1000)
         for _ in range(6):
             app.processEvents()
         page.table.viewport().grab()
-        samples["first_presentation_ms"].append((perf_counter() - started) * 1000)
+        visible = perf_counter()
+        samples["first_presentation_ms"].append((visible - accepted) * 1000)
+        samples["preview_to_visible_ms"].append((visible - started) * 1000)
         assert len(page.table.findChildren(QWidget)) == baseline_widgets
         assert abs(sum(page.table.columnWidth(i) for i in range(5))
                    - page.table.viewport().width()) <= 2
