@@ -30,7 +30,6 @@ from dlsite_organizer.services.update_checker import (
     UpdateCheckStatus,
 )
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
-from dlsite_organizer.ui.theme.palette import use_custom_focus_border
 from dlsite_organizer.ui.widgets.constrained_content import (
     ConstrainedContent,
     ContentAlignment,
@@ -267,7 +266,6 @@ class AboutPage(QWidget):
             (self.release_page_button, ButtonRole.PRIMARY),
         ):
             set_button_role(action, role)
-            use_custom_focus_border(action)
             action.setCursor(Qt.CursorShape.PointingHandCursor)
             updates.addWidget(action)
 
@@ -365,7 +363,6 @@ class AboutPage(QWidget):
             button = QPushButton(title)
             button.setObjectName(name)
             set_button_role(button, ButtonRole.QUIET)
-            use_custom_focus_border(button)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda: self._open_resource(path, title))
             buttons.addWidget(button)

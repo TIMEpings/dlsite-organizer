@@ -1,4 +1,4 @@
-"""Limited shared QSS for the shell and named legacy page roles."""
+"""Shared desktop colors, typography and interaction states."""
 
 from __future__ import annotations
 
@@ -15,8 +15,11 @@ from dlsite_organizer.ui.theme.tokens import (
 )
 
 
-def set_button_role(button: QPushButton, role: ButtonRole) -> None:
-    """Set a presentation role without affecting enabled state or eligibility."""
+def set_button_role(
+    button: QPushButton, role: ButtonRole, *, native_focus: bool = False
+) -> None:
+    """Apply the role and its keyboard focus border as a single style change."""
+    button.setProperty("customFocusBorder", None if native_focus else True)
     button.setProperty("visualRole", role.value)
     style = button.style()
     style.unpolish(button)
@@ -207,6 +210,16 @@ QSlider#lookupBonusRange::handle:horizontal:disabled {{ border-color: {colors.te
   background: #FFF4DB;
   border-color: #F6DFA7;
 }}
+#bonusReviewRow {{
+  background: {colors.background};
+  border-radius: {Shape.SOFT_RADIUS}px;
+}}
+#bonusDecision {{
+  font-size: 9.5pt;
+  color: {colors.text_secondary};
+}}
+#bonusDecision[tone="matched"] {{ color: {colors.success}; }}
+#bonusDecision[tone="pending"] {{ color: {colors.warning}; }}
 #lookupCampaignStatus {{ border: 1px solid transparent; border-radius: {Shape.SOFT_RADIUS}px; }}
 #lookupCampaignStatus:hover {{ background: {colors.surface_secondary}; }}
 #lookupCampaignStatus:focus {{ border-color: {colors.focus}; }}
@@ -353,6 +366,7 @@ QPushButton[visualRole="quiet"]:hover {{
   background: {colors.sidebar_hover};
   color: {colors.text_primary};
 }}
+QPushButton[visualRole="quiet"]:pressed {{ background: {colors.selection}; }}
 QPushButton[visualRole="quiet"]:disabled {{
   color: {colors.text_muted};
   background: transparent;

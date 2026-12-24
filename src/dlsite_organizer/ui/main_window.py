@@ -242,41 +242,8 @@ class MainWindow(QMainWindow):
         self.setTabOrder(self.lightweight_button, self.quick_failures.details_button)
         self.setTabOrder(self.quick_failures.details_button, self.quick_failures.dismiss_button)
         self.setStyleSheet(light_stylesheet())
-        # These controls retain the shell's focus border (or an explicit local
-        # equivalent). Keep this opt-in list explicit: notably, Organizer's
-        # path-copy actions override that border and need native focus painting.
-        for button in (
-            self.settings_button,
-            self.about_button,
-            self.lightweight_button,
-            self.quick_failures.details_button,
-            self.quick_failures.dismiss_button,
-            self.rename_history_page.quick_failures_button,
-            self.settings_page.save_button,
-            self.settings_page.remove_explorer_button,
-            self.settings_page.discard_button,
-            self.settings_page.register_explorer_button,
-            self.settings_page.reset_button,
-            self.lookup_page.query_button,
-            self.lookup_page.refresh_button,
-            self.rename_history_page.organize_button,
-            self.rename_history_page.newer_button,
-            self.rename_history_page.older_button,
-            self.rename_history_page.refresh_button,
-            self.rename_history_page.observe_button,
-            self.rename_history_page.copy_root_path_button,
-            self.rename_history_page.copy_source_path_button,
-            self.rename_history_page.copy_target_path_button,
-            self.rename_history_page.copy_transaction_id_button,
-            self.organizer_page.browse_button,
-            self.organizer_page.scan_button,
-            self.organizer_page.cancel_button,
-            self.organizer_page.bulk_menu_button,
-            self.organizer_page.retry_refresh_button,
-            self.organizer_page.execute_button,
-        ):
+        for button in (self.settings_button, self.about_button, self.lightweight_button):
             use_custom_focus_border(button)
-        # Polish child controls before measuring the legacy page's minimum.
         # Create/recalculate the HWND before setting the requested client size,
         # so Qt does not add the old native title/frame margins on first show.
         self.ensurePolished()

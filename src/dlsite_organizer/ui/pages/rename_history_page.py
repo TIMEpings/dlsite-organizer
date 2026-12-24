@@ -50,6 +50,7 @@ from dlsite_organizer.services.rename_history import (
     RenameHistoryService,
 )
 from dlsite_organizer.ui.formatting import local_datetime, local_wall_time
+from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
 from dlsite_organizer.ui.widgets.history_batches import HistoryBatchList, transaction_status_text
 from dlsite_organizer.ui.widgets.history_operations import (
@@ -98,10 +99,12 @@ class RenameHistoryPage(QWidget):
         layout.setSpacing(12)
 
         self.refresh_button = QPushButton("刷新")
+        set_button_role(self.refresh_button, ButtonRole.SECONDARY)
         self.refresh_button.setToolTip("刷新历史记录 (F5)")
         self.refresh_button.setAccessibleName("刷新历史记录")
         QShortcut(QKeySequence("F5"), self, self.refresh_history)
         self.quick_failures_button = QPushButton("快速重命名问题")
+        set_button_role(self.quick_failures_button, ButtonRole.SECONDARY)
         self.quick_failures_button.setToolTip("本次启动后最近 10 次失败的快速重命名")
         self.quick_failures_button.hide()
         actions = QWidget()
@@ -169,7 +172,9 @@ class RenameHistoryPage(QWidget):
         layout.addWidget(self.transaction_list, 1)
         controls = QHBoxLayout()
         self.newer_button = QPushButton("上一页")
+        set_button_role(self.newer_button, ButtonRole.SECONDARY)
         self.older_button = QPushButton("下一页")
+        set_button_role(self.older_button, ButtonRole.SECONDARY)
         for button in (self.newer_button, self.older_button):
             button.hide()
             controls.addWidget(button)
@@ -188,7 +193,7 @@ class RenameHistoryPage(QWidget):
         self.empty_description.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_description.setWordWrap(True)
         self.organize_button = QPushButton("整理文件夹")
-        self.organize_button.setProperty("visualRole", "primary")
+        set_button_role(self.organize_button, ButtonRole.PRIMARY)
         layout.addStretch(1)
         layout.addWidget(Illustration("history"), 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self.empty_title, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -239,7 +244,7 @@ class RenameHistoryPage(QWidget):
         controls.addStretch(1)
         self.observation_updated_label = _caption()
         self.observe_button = QPushButton("检查路径")
-        self.observe_button.setProperty("visualRole", "quiet")
+        set_button_role(self.observe_button, ButtonRole.QUIET)
         self.observe_button.setToolTip("检查路径是否存在及其类型，不验证目录身份")
         self.observe_button.setAccessibleDescription(self.observe_button.toolTip())
         controls.addWidget(self.observation_updated_label)
@@ -873,7 +878,7 @@ def _copy_button(name: str, get_text: Callable[[], str]) -> QPushButton:
     button = QPushButton("复制")
     button.setAccessibleName(name)
     button.setToolTip(name)
-    button.setProperty("visualRole", "quiet")
+    set_button_role(button, ButtonRole.QUIET)
     button.setFixedWidth(button.fontMetrics().horizontalAdvance("已复制") + 24)
     reset = QTimer(button, singleShot=True, interval=1400)
     reset.timeout.connect(lambda: button.setText("复制"))

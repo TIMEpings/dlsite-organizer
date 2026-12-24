@@ -55,6 +55,7 @@ from dlsite_organizer.services.translation_relations import (
 )
 from dlsite_organizer.ui.pages.lookup_page import LookupPage
 from dlsite_organizer.ui.theme import light_stylesheet
+from dlsite_organizer.ui.widgets.bonus_review import BonusReviewRow
 
 
 def test_local_bonus_lookup_uses_the_normal_cover_pipeline(qapp, monkeypatch, tmp_path):
@@ -477,7 +478,13 @@ def test_lookup_page_verifies_known_bonus_after_regular_lookup(qapp: QApplicatio
     assert page.bonus_search_button.text() != "取消搜索"
     assert page.bonus_search_button.isEnabled()
     assert calls == [main, bonus]
-    assert f"待确认候选 · 高置信标题匹配 · {bonus}" in rendered_text(page.bonus_output)
+    (row,) = page.bonus_review_widget.findChildren(BonusReviewRow)
+    assert bonus in rendered_text(row.heading)
+    assert row.status.text() == "待确认 · 标题一致"
+    assert not row.decision_buttons
+    assert row.details.isHidden()
+    row.disclosure.click()
+    assert "标题完全一致" in row.details.text() and not row.details.isHidden()
     assert any("2026-09-06" in label.text() for label in page.bonus_campaign.findChildren(QLabel))
     assert not page.identity_frame.isHidden()
     page.close()
@@ -630,18 +637,33 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     wait_for_page()
     assert len(calls) == 20
     assert any(bonus in batch for batch in calls)
-    assert "目标范围尚未完成" in rendered_text(page.bonus_output)
+    assert "已核验 1 / 100 个编号" in page.bonus_output.text()
+    assert "待核验 99 个" in page.bonus_output.text()
 
-    def review_link(code: str) -> QLabel:
-        return next(label for label in page.bonus_review_widget.findChildren(QLabel)
-                    if label.isVisible() and f'href="{code}"' in label.text())
+    def review_row(code: str) -> BonusReviewRow:
+        return next(row for row in page.bonus_review_widget.findChildren(BonusReviewRow)
+                    if row.isVisible() and f'href="{code}"' in row.heading.text())
 
     def review_button(text: str) -> QPushButton:
         return next(button for button in page.bonus_review_widget.findChildren(QPushButton)
                     if button.isVisible() and button.text() == text)
 
-    assert "标题完全一致" in rendered_text(review_link(bonus))
-    assert "自动关联 · 高置信" in rendered_text(review_link(bonus))
+    active_row = review_row(bonus)
+    assert active_row.details.isHidden()
+    assert "标题完全一致" not in rendered_text(active_row.heading)
+    active_row.disclosure.setFocus()
+    QTest.keyClick(active_row.disclosure, Qt.Key.Key_Space)
+    assert active_row.details.isVisible() and "标题完全一致" in active_row.details.text()
+    active_row.disclosure.click()
+    assert active_row.details.isHidden()
+    assert not page.bonus_advanced.isChecked()
+    page.bonus_details_button.click()
+    assert page.bonus_scan_details.isVisible()
+    assert "未返回 99" in page.bonus_scan_details.text()
+    assert not page.bonus_candidate_input.isVisible()
+    page.bonus_details_button.click()
+    assert not page.bonus_scan_details.isVisible()
+    assert "自动关联 · 高置信" in review_row(bonus).status.text()
     assert page.bonus_search_button.text() == "继续搜索剩余范围"
     assert {button.text() for button in page.bonus_review_widget.findChildren(QPushButton)
             if button.isVisible()} == {"更改判断"}
@@ -658,6 +680,7 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     assert "分次搜索" in page.bonus_budget_hint.text()
     assert "仅估算本体之后" in page.bonus_coverage_label.text()
     assert "已有 1 个编号核验过" in page.bonus_range_progress.text()
+    assert page.bonus_search_button.text() == "搜索所选范围"
     page.bonus_end.setText("-1")
     page.bonus_end.editingFinished.emit()
     assert "暂无该区间" in page.bonus_coverage_label.text()
@@ -718,57 +741,58 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     assert not any(button.text() == "查看待确认候选" for button in page.findChildren(QPushButton))
     scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum() // 2)
     saved_scroll = scroll.verticalScrollBar().value()
-    review_link(bonus).linkActivated.emit(bonus)
+    review_row(bonus).heading.linkActivated.emit(bonus)
     wait_for_page()
-    assert "自动关联 · 高置信" in rendered_text(review_link(main))
+    assert "自动关联 · 高置信" in review_row(main).status.text()
     assert calls == [[bonus], ["/maniax/api/=/product.json"]]
     calls.clear()
     page.back_button.click()
     qapp.processEvents()
     assert page.code_input.text() == main
-    assert "自动关联 · 高置信" in rendered_text(review_link(bonus))
+    assert "自动关联 · 高置信" in review_row(bonus).status.text()
     assert scroll.verticalScrollBar().value() == saved_scroll > 0
     page.forward_button.click()
     qapp.processEvents()
     assert page.code_input.text() == bonus
     assert calls == []
-    review_link(main).linkActivated.emit(main)
+    review_row(main).heading.linkActivated.emit(main)
     wait_for_page()
-    assert "自动关联 · 高置信" in rendered_text(review_link(bonus))
-    review_link(bonus).linkActivated.emit(bonus)
+    assert "自动关联 · 高置信" in review_row(bonus).status.text()
+    review_row(bonus).heading.linkActivated.emit(bonus)
     wait_for_page()
     review_button("更改判断").click()
     qapp.processEvents()
-    assert "待确认" in rendered_text(review_link(main))
-    review_button("不是该作品的特典").click()
+    assert "待确认" in review_row(main).status.text()
+    review_button("排除").click()
     qapp.processEvents()
-    assert "已拒绝配对" in rendered_text(review_link(main))
-    review_button("重新审阅").click()
+    assert "已排除" in review_row(main).status.text()
+    review_button("更改判断").click()
     qapp.processEvents()
-    assert "待确认" in rendered_text(review_link(main))
+    assert "待确认" in review_row(main).status.text()
     review_button("确认匹配").click()
     qapp.processEvents()
-    assert "用户人工确认" in rendered_text(review_link(main))
-    review_link(main).linkActivated.emit(main)
+    assert "人工确认" in review_row(main).status.text()
+    review_row(main).heading.linkActivated.emit(main)
     wait_for_page()
     assert calls == []
-    assert "人工确认" in rendered_text(review_link(bonus))
+    assert "人工确认" in review_row(bonus).status.text()
     assert page.bonus_search_button.text() == "查找更多特典"
-    review_button("重新审阅").click()
+    review_button("更改判断").click()
     qapp.processEvents()
-    assert "待确认" in rendered_text(review_link(bonus))
+    assert "待确认" in review_row(bonus).status.text()
     assert page.bonus_search_button.text() == "继续查找更多特典"
-    review_link(bonus).linkActivated.emit(bonus)
+    review_row(bonus).heading.linkActivated.emit(bonus)
     wait_for_page()
-    assert "待确认" in rendered_text(review_link(main))
+    assert "待确认" in review_row(main).status.text()
     assert calls == []
-    review_link(main).linkActivated.emit(main)
+    review_row(main).heading.linkActivated.emit(main)
     wait_for_page()
     assert calls == []
     page.bonus_search_button.click()
     wait_for_page()
     assert len(calls) == 20
-    assert "目标范围尚未完成" in rendered_text(page.bonus_output)
+    assert "已核验 1 / 100 个编号" in page.bonus_output.text()
+    assert "待核验 99 个" in page.bonus_output.text()
     assert page.bonus_search_button.text() == "继续搜索剩余范围"
 
     page.bonus_search_button.click()
@@ -777,13 +801,14 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     page.bonus_search_button.click()
     assert not page.bonus_search_button.isEnabled()
     wait_for_page()
-    assert "搜索已取消" in rendered_text(page.bonus_output)
+    assert "搜索已取消" in page.bonus_output.text()
+    assert "已核验 1 / 100 个编号" in page.bonus_output.text()
     assert page.bonus_search_button.isEnabled() and page.bonus_range.isEnabled()
     assert page.bonus_search_button.text() == "继续搜索剩余范围"
 
     for button in (
         page.bonus_search_button, page.bonus_verify_button,
-        review_button("确认匹配"), review_button("不是该作品的特典"),
+        review_button("确认匹配"), review_button("排除"),
     ):
         normal = _render_button_state(button, QStyle.StateFlag.State_None)
         hover = _render_button_state(button, QStyle.StateFlag.State_MouseOver)
@@ -791,6 +816,30 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
         assert _render_button_state(button, QStyle.StateFlag.State_Sunken) != hover
         assert _render_button_state(button, QStyle.StateFlag.State_HasFocus) != normal
         assert _render_button_state(button, QStyle.StateFlag.State_None, enabled=False) != normal
+
+    # A local decision does not discard the user's scan or start another request.
+    calls.clear()
+    assert page._bonus_result is not None
+    scan = page._bonus_result.scan
+    assert scan is not None and page.bonus_details_button.isVisible()
+    page.activateWindow()
+    qapp.processEvents()
+    confirm = review_button("确认匹配")
+    confirm.setFocus()
+    assert confirm.hasFocus()
+    QTest.keyClick(confirm, Qt.Key.Key_Space)
+    assert review_row(bonus).heading.hasFocus()
+    qapp.processEvents()
+    assert page.focusWidget() is review_row(bonus).heading
+    assert page._bonus_result.scan == scan
+    assert "人工确认" in review_row(bonus).status.text()
+    assert "已核验 1 / 100 个编号" in page.bonus_output.text()
+    assert page.bonus_search_button.text() == "继续搜索剩余范围"
+    assert page.bonus_details_button.isVisible()
+    review_button("更改判断").click()
+    qapp.processEvents()
+    assert "待确认" in review_row(bonus).status.text()
+    assert page._bonus_result.scan == scan and calls == []
 
     # A later direct observation must coexist with any local judgment.
     calls.clear()
@@ -803,16 +852,16 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     service.review_match(official, CandidateReviewOutcome.RELATED)
     page.start_lookup()
     wait_for_page()
-    assert "人工确认 · DLsite 官方直接证据" in rendered_text(review_link(bonus))
-    review_button("重新审阅").click()
+    assert "人工确认 · DLsite 标注" in review_row(bonus).status.text()
+    review_button("更改判断").click()
     qapp.processEvents()
-    assert "DLsite 官方直接证据 · 人工待确认" in rendered_text(review_link(bonus))
-    review_button("不是该作品的特典").click()
+    assert "待确认 · DLsite 标注" in review_row(bonus).status.text()
+    review_button("排除").click()
     qapp.processEvents()
-    assert "已拒绝配对 · DLsite 官方直接证据" in rendered_text(review_link(bonus))
-    review_link(bonus).linkActivated.emit(bonus)
+    assert "已排除 · DLsite 标注" in review_row(bonus).status.text()
+    review_row(bonus).heading.linkActivated.emit(bonus)
     wait_for_page()
-    assert "已拒绝配对 · DLsite 官方直接证据" in rendered_text(review_link(main))
+    assert "已排除 · DLsite 标注" in review_row(main).status.text()
     assert calls == []
     page.close()
     database.dispose()

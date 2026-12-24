@@ -33,7 +33,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStyle,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -73,11 +72,13 @@ from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 from dlsite_organizer.ui.theme.icons import navigation_icon
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Shape, Spacing
 from dlsite_organizer.ui.widgets.bonus_range_slider import SLIDER_MAX_END, BonusRangeSlider
+from dlsite_organizer.ui.widgets.bonus_review import BonusReviewRow
 from dlsite_organizer.ui.widgets.constrained_content import (
     ConstrainedContent,
     ContentAlignment,
 )
 from dlsite_organizer.ui.widgets.copyable_name import CopyableNameLabel
+from dlsite_organizer.ui.widgets.disclosure import DisclosureButton
 from dlsite_organizer.ui.widgets.illustration import Illustration
 from dlsite_organizer.ui.widgets.page_header import PageHeader
 from dlsite_organizer.ui.widgets.work_cover import WorkCover
@@ -94,7 +95,25 @@ class _LookupVisit:
     listings: TranslationListings | None = None
     bonus: BonusSearchResult | None = None
     bonus_preview: bool = True
+    range_inputs: tuple[str, str] | None = None
     scroll: int = 0
+
+    def finish_search(self, result: BonusSearchResult) -> BonusSearchResult:
+        previous = self.bonus
+        if previous is not None:
+            scan, last = result.scan, previous.scan
+            if result.cancelled and not result.requests and (
+                scan is None or (last is not None and last.offsets == scan.offsets
+                                 and scan.verified < last.verified)
+            ):
+                # Cancellation can win the race with reading the cached range.
+                result = replace(previous, cancelled=True)
+            elif scan is None:
+                # Checking a single code leaves the range search intact.
+                result = replace(result, scan=last)
+        self.bonus = result
+        self.bonus_preview = False
+        return result
 
 
 class LookupPage(QWidget):
@@ -390,10 +409,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         loading_row.addWidget(self.translation_cancel)
         relations.addWidget(self.translation_loading)
         self.historical_relations_value = _value_label()
-        self.relation_evidence = QToolButton()
-        self._configure_disclosure(
-            self.relation_evidence, "查看依据与历史", self.historical_relations_value
-        )
+        self.relation_evidence = DisclosureButton("查看依据与历史", self.historical_relations_value)
         relations.addWidget(self.relation_evidence, 0, Qt.AlignmentFlag.AlignLeft)
         relations.addWidget(self.historical_relations_value)
         layout.addWidget(self.related_card)
@@ -458,6 +474,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         visit.listings = self._translation_listings
         visit.bonus = self._bonus_result
         visit.bonus_preview = self._bonus_is_preview
+        visit.range_inputs = self.bonus_start.text(), self.bonus_end.text()
         if not self._scroll_restore_timer.isActive():
             visit.scroll = self._scroll_area.verticalScrollBar().value()
 
@@ -490,6 +507,9 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         visit = self._history[self._history_index]
         self._clear_result()
         self._translation_listings = visit.listings
+        if visit.range_inputs is not None:
+            self.bonus_start.setText(visit.range_inputs[0])
+            self.bonus_end.setText(visit.range_inputs[1])
         self._show_result(visit.result, bonus=visit.bonus, bonus_preview=visit.bonus_preview)
         work = visit.result.work
         cover = self._cover_service.cached_cover_for(work.workno, url=work.cover_url)
@@ -571,9 +591,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         search_layout.addLayout(actions)
         controls.addWidget(self.bonus_search_controls)
 
-        self.bonus_advanced = QToolButton()
         advanced = QWidget()
-        self._configure_disclosure(self.bonus_advanced, "指定编号", advanced)
+        self.bonus_advanced = DisclosureButton("指定编号", advanced)
         advanced_layout = QVBoxLayout(advanced)
         advanced_layout.setContentsMargins(0, 0, 0, 0)
         manual_row = QHBoxLayout()
@@ -590,9 +609,6 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         manual_row.addWidget(self.bonus_candidate_input, 1)
         manual_row.addWidget(self.bonus_verify_button)
         advanced_layout.addLayout(manual_row)
-        self.bonus_scan_details = _value_label()
-        self.bonus_scan_details.hide()
-        advanced_layout.addWidget(self.bonus_scan_details)
         header.addWidget(self.bonus_advanced)
         controls.addWidget(advanced)
         self.bonus_range.valueChanged.connect(self._set_bonus_end_from_slider)
@@ -601,9 +617,18 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.bonus_status = _value_label()
         self.bonus_status.hide()
         controls.addWidget(self.bonus_status)
-        self.bonus_output = self._linked_label()
+        report = QHBoxLayout()
+        self.bonus_output = _value_label()
+        self.bonus_output.setObjectName("lookupSecondaryText")
         self.bonus_output.hide()
-        controls.addWidget(self.bonus_output)
+        self.bonus_scan_details = _value_label()
+        self.bonus_scan_details.setObjectName("lookupSecondaryText")
+        self.bonus_details_button = DisclosureButton("搜索详情", self.bonus_scan_details)
+        self.bonus_details_button.hide()
+        report.addWidget(self.bonus_output, 1)
+        report.addWidget(self.bonus_details_button, 0, Qt.AlignmentFlag.AlignTop)
+        controls.addLayout(report)
+        controls.addWidget(self.bonus_scan_details)
         self.bonus_review_widget = QWidget()
         self.bonus_reviews = QVBoxLayout(self.bonus_review_widget)
         self.bonus_reviews.setContentsMargins(0, 0, 0, 0)
@@ -612,20 +637,6 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.code_input.textEdited.connect(self._hide_bonus_for_edited_code)
         layout.addWidget(self.bonus_panel)
         self.bonus_panel.hide()
-
-    @staticmethod
-    def _configure_disclosure(button: QToolButton, title: str, details: QWidget) -> None:
-        button.setText(title)
-        button.setObjectName("lookupDisclosure")
-        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        button.setCheckable(True)
-        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        button.setArrowType(Qt.ArrowType.RightArrow)
-        details.hide()
-        button.toggled.connect(details.setVisible)
-        button.toggled.connect(lambda opened: button.setArrowType(
-            Qt.ArrowType.DownArrow if opened else Qt.ArrowType.RightArrow
-        ))
 
     def _hide_bonus_for_edited_code(self) -> None:
         result = self._current_result
@@ -765,12 +776,16 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         thread.finished.connect(worker.deleteLater)
         thread.finished.connect(self._lookup_finished)
         self._thread, self._worker = thread, worker
+        self._save_history_visit()
         self._bonus_scan_visit = (
             self._history[self._history_index] if self._history_index >= 0 else None
         )
         self._accept_worker_updates = True
         self._set_loading(True)
         self.bonus_search_button.setText("取消搜索")
+        self.bonus_details_button.setChecked(False)
+        self.bonus_details_button.hide()
+        self.bonus_output.hide()
         self._show_bonus_message("正在搜索期限特典…")
         thread.start()
 
@@ -796,9 +811,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         if isinstance(result, BonusSearchResult):
             visit = self._bonus_scan_visit
             if visit is not None and visit.result.work.workno == result.main_workno:
-                if result.scan is None and visit.bonus is not None:
-                    result = replace(result, scan=visit.bonus.scan)
-                visit.bonus, visit.bonus_preview = result, False
+                result = visit.finish_search(result)
             if (
                 self._pending_lookup is None and self._current_result is not None
                 and self._current_result.work.workno == result.main_workno
@@ -808,14 +821,14 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             ):
                 self._show_bonus_result(result)
         elif self._accept_worker_updates:
-            self._show_bonus_message("期限特典搜索失败，详细信息已写入日志。")
+            self._show_bonus_message("特典搜索失败，请稍后重试。")
 
     @Slot(str)
     def _show_bonus_message(self, message: str) -> None:
         self.bonus_status.setText(message)
         self.bonus_status.show()
 
-    def _show_bonus_preview(self, result: LookupResult) -> None:
+    def _set_bonus_controls(self, result: LookupResult) -> bool:
         work = result.work
         available = work.workno.startswith("RJ") and result.translation_role not in {
             TranslationRole.TRANSLATION_PARENT, TranslationRole.TRANSLATION_CHILD,
@@ -824,8 +837,13 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.bonus_advanced.setVisible(available)
         if not available:
             self.bonus_advanced.setChecked(False)
+        return available
+
+    def _show_bonus_preview(self, result: LookupResult) -> None:
+        available = self._set_bonus_controls(result)
         if available:
             self._update_bonus_range_hint()
+            work = result.work
             preview = result.bonus_preview
             if preview is None and result.bonus_evidence is not None:
                 observed = result.bonus_observed_at
@@ -840,7 +858,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
                             observed if result.freshness is LookupFreshness.LIVE else None
                         ),
                     )
-            if self._bonus_result is None and preview is not None:
+            if preview is not None and self._bonus_result is None:
                 self._show_bonus_result(preview, preview=True)
                 return
         has_pairs = self._render_bonus_reviews()
@@ -883,14 +901,17 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             incoming = service.pairs_for_work(code, as_bonus=True)
         except Exception:
             logger.exception("Could not read limited bonus reviews for %s", code)
-            self._show_bonus_message("无法读取期限特典审阅记录，详细信息已写入日志。")
-            return False
+            self._show_bonus_message("无法读取本地判断，当前只显示本次搜索结果。")
+            outgoing = tuple(BonusPair(match) for match in extra)
+            incoming = ()
+            editable = False
+        else:
+            editable = service.can_review
         self._bonus_pending = any(pair.pending for pair in outgoing)
         for pair in outgoing:
-            if service.can_review or self._bonus_result is None:
-                self._add_bonus_review(pair, incoming=False, editable=service.can_review)
+            self._add_bonus_review(pair, incoming=False, editable=editable)
         for pair in incoming:
-            self._add_bonus_review(pair, incoming=True, editable=service.can_review)
+            self._add_bonus_review(pair, incoming=True, editable=editable)
         self.bonus_review_widget.setVisible(bool(self.bonus_reviews.count()))
         self._update_bonus_search_action()
         return bool(incoming or outgoing)
@@ -900,7 +921,13 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             return
         result = self._bonus_result
         scan = result.scan if result else None
-        if result and scan and not scan.complete and not result.review_deferred:
+        try:
+            offsets = self._selected_bonus_offsets()
+        except ValueError:
+            offsets = None
+        if scan and scan.offsets != offsets:
+            label = "搜索所选范围"
+        elif result and scan and not scan.complete and not result.review_deferred:
             label = "继续搜索剩余范围"
         elif self._bonus_pending:
             label = "继续查找更多特典"
@@ -911,67 +938,15 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.bonus_search_button.setText(label)
 
     def _add_bonus_review(self, pair: BonusPair, *, incoming: bool, editable: bool) -> None:
-        match = pair.match
-        relation = match.relation
-        main, bonus = relation.source_workno, relation.target_workno
-        official = relation.confidence is Confidence.CONFIRMED
-        decided = pair.confirmed or pair.rejected
-        if pair.rejected:
-            label = "已拒绝配对"
-        elif pair.confirmed:
-            label = "所属本体 · 关系来源：用户人工确认" if incoming else "人工确认"
-        elif pair.automatically_linked:
-            label = "自动关联 · 高置信 · DLsite AJAX 标题及元数据交叉验证"
-        elif pair.pending:
-            label = "疑似关联本体 · 待确认" if incoming else "待确认配对"
-            if relation.confidence is Confidence.HIGH:
-                label += " · 高置信标题匹配"
-        else:
-            label = "所属本体 · DLsite 官方直接证据" if incoming else "DLsite 官方直接证据"
-        if match.automatically_linked and pair.review is not None:
-            label += " · 保留自动关联证据"
-        elif official and pair.review is not None:
-            if decided:
-                label += " · DLsite 官方直接证据"
-            else:
-                label = "DLsite 官方直接证据 · 人工待确认"
-        title = f" · {escape(match.title)}" if not incoming and match.title != bonus else ""
-        evidence_parts = [item.description for item in relation.evidence]
-        if match.observed_at:
-            evidence_parts.append(f"证据采集于 {match.observed_at.date()}")
-        evidence = escape(" · ".join(evidence_parts))
-        description = self._linked_label()
-        description.setText(
-            f"{label}<br>本体：{self._work_link(main)} · 特典：{self._work_link(bonus)}{title}"
-            + (f"<br>{evidence}" if evidence else "")
-        )
-        row = QWidget()
-        row_layout = QVBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.addWidget(description)
-        if editable and (decided or pair.pending or pair.automatically_linked):
-            actions = QHBoxLayout()
-            choices = (
-                (("更改判断", CandidateReviewOutcome.UNSURE),) if pair.automatically_linked else
-                (("重新审阅", CandidateReviewOutcome.UNSURE),) if decided else (
-                    ("确认匹配", CandidateReviewOutcome.RELATED),
-                    ("不是该作品的特典", CandidateReviewOutcome.NOT_RELATED),
-                )
-            )
-            for label, outcome in choices:
-                button = QPushButton(label)
-                button.setEnabled(not self.is_busy())
-                role = (ButtonRole.DANGER if outcome is CandidateReviewOutcome.NOT_RELATED
-                        else ButtonRole.SECONDARY)
-                set_button_role(button, role)
-                button.clicked.connect(
-                    lambda checked=False, p=pair, value=outcome: self._review_bonus(p, value)
-                )
-                actions.addWidget(button)
-            actions.addStretch(1)
-            row_layout.addLayout(actions)
+        row = BonusReviewRow(pair, incoming=incoming, editable=editable)
+        row.open_work.connect(self.open_work)
+        row.decision.connect(self._review_bonus)
+        for button in row.decision_buttons:
+            button.setEnabled(not self.is_busy())
         self.bonus_reviews.addWidget(row)
+        row.show()
 
+    @Slot(object, object)
     def _review_bonus(self, pair: BonusPair, outcome: CandidateReviewOutcome) -> None:
         current = self._current_result
         if self.is_busy() or current is None:
@@ -980,7 +955,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             self._lookup_service.bonus_search().review_match(pair.match, outcome)
         except Exception:
             logger.exception("Could not save limited bonus review")
-            self._show_bonus_message("未能保存期限特典审阅，详细信息已写入日志。")
+            self._show_bonus_message("无法保存判断，请检查数据库。")
             return
         try:
             preview = self._lookup_service.preview_bonuses(current)
@@ -1000,7 +975,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
                     current.work.workno, extra=extra,
                 )
                 preview = replace(
-                    preview, matches=(*preview.matches, *(
+                    preview, scan=self._bonus_result.scan, matches=(*preview.matches, *(
                         item.match for item in pairs if item.pending
                         and item.match.relation.target_workno not in projected
                     )),
@@ -1013,18 +988,21 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             self._bonus_result = None
             self._show_relations()
             self._show_bonus_preview(self._current_result)
+            self._save_history_visit()
+            relation = pair.match.relation
+            for row in self.bonus_review_widget.findChildren(BonusReviewRow):
+                if row.isHidden():
+                    continue
+                other = row.pair.match.relation
+                if (other.source_workno, other.target_workno) == (
+                    relation.source_workno, relation.target_workno
+                ):
+                    row.heading.setFocus(Qt.FocusReason.OtherFocusReason)
+                    break
         except Exception:
             logger.exception("Could not refresh limited bonus review")
-            self._show_bonus_message("审阅已保存；请重新查询以刷新显示。")
+            self._show_bonus_message("判断已保存，重新查询可刷新结果。")
             return
-        message = {
-            CandidateReviewOutcome.RELATED: "已保存人工确认。",
-            CandidateReviewOutcome.NOT_RELATED: "已拒绝此配对，可继续查找其它特典。",
-            CandidateReviewOutcome.UNSURE: "已设为待确认，可以重新确认或排除此配对。",
-        }[outcome]
-        if self._bonus_pending:
-            message += "还有待审阅的配对。"
-        self._show_bonus_message(message)
 
     def _refresh_campaign_status(self) -> None:
         if self._bonus_result is not None:
@@ -1100,59 +1078,31 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         dialog.open()
 
     def _render_bonus_search_output(self, result: BonusSearchResult, *, preview: bool) -> None:
-        blocks = []
+        lines = []
         if result.cancelled:
-            blocks.append("搜索已取消，保留已获得的结果。")
-        if result.used_local_results:
-            blocks.append("已使用本地关联，未发起在线请求。")
-        if result.scan:
-            first, last = result.scan.offsets
-            if result.scan.complete:
-                state = "编号范围查询完成"
-            elif result.used_local_results:
-                state = "本次仅检查了范围内可复用的本地记录"
+            lines.append("搜索已取消")
+        scan = result.scan
+        self.bonus_details_button.setVisible(scan is not None)
+        if scan is not None:
+            if scan.complete:
+                lines.append(f"已核验全部 {scan.requested:,} 个编号")
             else:
-                state = "目标范围尚未完成"
-            blocks.append(f"{state} · RJ {first:+,} ～ {last:+,}\n{result.scan.describe()}")
-            self.bonus_scan_details.setText(result.scan.describe_details())
-            self.bonus_scan_details.show()
-        elif not preview:
-            blocks.append(f"在线请求 {result.requests} 次")
-            self.bonus_scan_details.hide()
-        if (not result.has_reliable_match and result.campaigns
-                and not result.cancelled and not preview):
-            blocks.append("已有特典活动记录，尚未找到可确认的特典 RJ。")
-        elif not result.matches and not result.cancelled:
-            if result.scan and result.scan.complete:
-                blocks.append("本次扫描覆盖了设定范围，未发现特典 RJ。")
-            elif not preview and result.scan is None:
-                blocks.append("未找到符合条件的特典 RJ。")
-        blocks = [escape(block).replace("\n", "<br>") for block in blocks]
-        can_review = self._lookup_service.manual_review_service is not None
-        for match in result.matches:
-            relation = match.relation
-            if can_review:
-                continue  # Evidence and links are shown with the review buttons.
-            label = {
-                Confidence.CONFIRMED: (
-                    "人工确认" if relation.detection_source
-                    == ManualReviewProvenance.MANUAL_USER_REVIEW else "DLsite 官方直接证据"
-                ),
-                Confidence.HIGH: (
-                    "自动关联 · 高置信 · DLsite AJAX 标题及元数据交叉验证"
-                    if match.automatically_linked else "待确认候选 · 高置信标题匹配"
-                ),
-            }.get(relation.confidence, "待确认候选")
-            title = f" · {match.title}" if match.title != relation.target_workno else ""
-            evidence = " · ".join(item.description for item in relation.evidence)
-            observed = f" · 证据采集于 {match.observed_at.date()}" if match.observed_at else ""
-            blocks.append(
-                f"{label} · {self._work_link(relation.target_workno)}{escape(title)}<br>"
-                f"{escape(evidence + observed)}"
-            )
-        blocks.extend(escape(notice).replace("\n", "<br>") for notice in result.notices)
-        self.bonus_output.setText("<br><br>".join(blocks))
-        self.bonus_output.setVisible(bool(blocks))
+                lines.append(scan.describe())
+            self.bonus_scan_details.setText(scan.describe_details())
+        else:
+            self.bonus_details_button.setChecked(False)
+            if result.used_local_results:
+                lines.append("来自本地记录")
+        if not preview and not result.matches and not result.cancelled:
+            if scan and scan.complete:
+                lines.append("范围内没有匹配的特典")
+            elif result.campaigns:
+                lines.append("暂未找到活动对应的特典编号")
+            elif not scan and not result.notices:
+                lines.append("没有匹配的特典")
+        lines.extend(result.notices)
+        self.bonus_output.setText("\n".join(lines))
+        self.bonus_output.setVisible(bool(lines))
 
     @Slot()
     def start_lookup(self) -> None:
@@ -1315,8 +1265,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         if bonus is None:
             self._show_bonus_preview(result)
         else:
+            self._set_bonus_controls(result)
             self._show_bonus_result(bonus, preview=bonus_preview)
-            self._show_bonus_preview(result)
         label = {
             LookupFreshness.LIVE: "实时",
             LookupFreshness.CACHE_FRESH: "缓存",
@@ -1508,7 +1458,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self._bonus_activity_timer.stop()
         self.bonus_status.hide()
         self.bonus_output.hide()
-        self.bonus_scan_details.hide()
+        self.bonus_details_button.setChecked(False)
+        self.bonus_details_button.hide()
         self.bonus_review_widget.hide()
         self.bonus_campaign.hide()
         self.bonus_search_button.setText("查找特典 RJ")

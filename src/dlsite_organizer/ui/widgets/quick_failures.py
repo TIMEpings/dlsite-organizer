@@ -113,6 +113,7 @@ class QuickFailureBar(QFrame):
         self.summary = self._summary("快速重命名失败")
         row.addWidget(self.summary, 1)
         self.details_button = QPushButton("查看详情")
+        set_button_role(self.details_button, ButtonRole.SECONDARY)
         self.details_button.clicked.connect(self.show_details)
         self.dismiss_button = QPushButton("关闭")
         self.dismiss_button.setToolTip("关闭提示。仍可在重命名历史中查看详情")

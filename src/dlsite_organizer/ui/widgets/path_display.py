@@ -41,7 +41,7 @@ class PathDisplay(QWidget):
             self.copy_button.setAccessibleName("复制完整路径")
             self.copy_button.setToolTip("复制完整路径")
             self.copy_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            set_button_role(self.copy_button, ButtonRole.QUIET)
+            set_button_role(self.copy_button, ButtonRole.QUIET, native_focus=True)
             self.copy_button.clicked.connect(self.copy_to_clipboard)
             layout.addWidget(self.copy_button)
         if compact:
