@@ -214,6 +214,40 @@ def _png_bytes(width: int, height: int) -> bytes:
     return content
 
 
+def test_history_restores_metadata_after_cover_eviction_without_downloading_again(qapp):
+    a, b = "RJ00000001", "RJ00000002"
+    images = {a: _png_bytes(24, 16), b: _png_bytes(32, 24)}
+    downloads = []
+
+    class Provider:
+        def fetch_work(self, workno: str) -> Work:
+            return Work(workno=workno, title=workno, cover_url=f"https://example.test/{workno}")
+
+    class Covers(CoverService):
+        def fetch_for_work(self, workno: str, url: str) -> bytes:
+            downloads.append(workno)
+            self.remember_cached_cover(workno, images[workno])
+            return images[workno]
+
+    covers = Covers(cache_bytes=max(map(len, images.values())))
+    page = LookupPage(LookupService(Provider(), NamingService()), covers)
+    page.show()
+    try:
+        for code in (a, b):
+            page.open_work(code)
+            wait_until(qapp, lambda: not page.is_busy())
+            assert page._cover_content == images[code]
+        assert covers.cached_cover_for(a) is None
+        page.back_button.click()
+        assert page.workno_value.text() == a
+        assert page._cover_content is None and page.cover_label.text() == "暂无封面"
+        page.forward_button.click()
+        assert page._cover_content == images[b]
+        assert downloads == [a, b]
+    finally:
+        page.close()
+
+
 def test_history_ignores_abandoned_cover_translation_and_bonus_callbacks(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

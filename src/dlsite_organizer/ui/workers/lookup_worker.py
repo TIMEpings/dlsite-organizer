@@ -1,7 +1,6 @@
 """Background execution adapter for the lookup use case."""
 
 from __future__ import annotations
-# ruff: noqa
 
 import logging
 from dataclasses import replace
@@ -9,10 +8,12 @@ from threading import Event
 
 from PySide6.QtCore import QObject, Signal, Slot
 
-from dlsite_organizer.services.cover import CoverService
 from dlsite_organizer.services.bonus_search import (
-    BonusSearchRequest, BonusSearchResult, BonusSearchService,
+    BonusSearchRequest,
+    BonusSearchResult,
+    BonusSearchService,
 )
+from dlsite_organizer.services.cover import CoverService
 from dlsite_organizer.services.lookup import LookupFailure, LookupFreshness, LookupService
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,9 @@ class LookupWorker(QObject):
         """Execute lookup and optional cover retrieval in the worker thread."""
         try:
             result = self._lookup_service.lookup(
-                self._raw_workno, force_refresh=self._force_refresh, prefer_bonus_review=True,
+                self._raw_workno,
+                force_refresh=self._force_refresh,
+                prefer_bonus_review=True,
             )
             try:
                 result = replace(result, bonus_preview=self._lookup_service.preview_bonuses(result))
@@ -58,19 +61,24 @@ class LookupWorker(QObject):
                 logger.exception("Local bonus preview failed for %s", result.work.workno)
             self.result_ready.emit(result)
             work = result.work
-            cover = self._cover_service.cached_cover_for(work.workno)
-            if work.cover_url and (
-                self._force_refresh
-                or self._cover_service.cached_cover_for(work.workno, url=work.cover_url) is None
-            ):
-                cover = self._cover_service.fetch_for_work(work.workno, work.cover_url) or cover
+            cover = None
+            try:
+                cover = self._cover_service.cached_cover_for(work.workno, url=work.cover_url)
+                if work.cover_url and (self._force_refresh or cover is None):
+                    cover = self._cover_service.fetch_for_work(work.workno, work.cover_url) or cover
+            except Exception:
+                # Optional media must not replace a successful result with an error.
+                logger.exception("Cover retrieval failed for %s", work.workno)
             self.cover_ready.emit(work.workno, cover or b"")
             try:
                 self._lookup_service.discover_translations(
-                    result, publish=self.translations_ready.emit,
+                    result,
+                    publish=self.translations_ready.emit,
                     cancelled=self._translations_cancelled.is_set,
-                    allow_online=result.freshness not in {
-                        LookupFreshness.CACHE_STALE_FALLBACK, LookupFreshness.LOCAL_BONUS_REVIEW,
+                    allow_online=result.freshness
+                    not in {
+                        LookupFreshness.CACHE_STALE_FALLBACK,
+                        LookupFreshness.LOCAL_BONUS_REVIEW,
                     },
                 )
             except Exception:

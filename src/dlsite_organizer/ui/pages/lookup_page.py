@@ -90,7 +90,6 @@ _HISTORY_LIMIT = 50
 @dataclass(slots=True)
 class _LookupVisit:
     result: LookupResult
-    cover: bytes | None = None
     listings: TranslationListings | None = None
     bonus: BonusSearchResult | None = None
     bonus_preview: bool = True
@@ -455,7 +454,6 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             return
         visit = self._history[self._history_index]
         visit.result = self._current_result
-        visit.cover = self._cover_content
         visit.listings = self._translation_listings
         visit.bonus = self._bonus_result
         visit.bonus_preview = self._bonus_is_preview
@@ -492,7 +490,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self._clear_result()
         self._translation_listings = visit.listings
         self._show_result(visit.result, bonus=visit.bonus, bonus_preview=visit.bonus_preview)
-        cover = visit.cover or self._cover_service.cached_cover_for(visit.result.work.workno)
+        work = visit.result.work
+        cover = self._cover_service.cached_cover_for(work.workno, url=work.cover_url)
         if cover is not None:
             self._display_cover(cover)
         self._set_loading(self._accept_worker_updates and self.is_busy())
@@ -1384,7 +1383,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self._cover_loading = False
         if self._cover_pixmap.isNull():
             if self._current_result is not None:
-                cover = self._cover_service.cached_cover_for(self._current_result.work.workno)
+                work = self._current_result.work
+                cover = self._cover_service.cached_cover_for(work.workno, url=work.cover_url)
                 if cover is not None:
                     self._display_cover(cover)
             if self._cover_pixmap.isNull():
