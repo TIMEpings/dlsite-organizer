@@ -45,10 +45,8 @@ def test_observation_layout_and_compact_facts(history, count: int) -> None:
         wait_for_paths(page)
         page.show()
         app.processEvents()
-        assert " · 0 项" not in page.journal_facts_label.text()
-        assert "重命名：" in page.journal_facts_label.text()
-        assert "Journal" not in page.operation_status_label.text()
-        assert page.operation_sequence_label.isHidden()
+        assert page.journal_facts_label.text() == f"{count} 项成功"
+        assert page.operations_table.isColumnHidden(2)
         execution_group = page.execution_error_value.parentWidget()
         undo_group = page.undo_error_value.parentWidget()
         assert execution_group is not None and execution_group.isHidden()
@@ -87,17 +85,17 @@ def test_copy_actions_stay_local_in_wide_detail(history) -> None:
         app.processEvents()
         page.root_path_value.set_path("H:/Library")
         app.processEvents()
-        assert page.root_path_value.width() <= (
-            page.root_path_value.fontMetrics().horizontalAdvance("H:/Library") + 8
-        )
         for field, button in (
             (page.root_path_value, page.copy_root_path_button),
             (page.source_path_value, page.copy_source_path_button),
             (page.target_path_value, page.copy_target_path_button),
         ):
-            assert field.width() <= 560
-            assert button.geometry().left() - field.geometry().right() <= 16
-            assert not button.toolTip()
+            assert field.width() > 0
+            assert 0 <= button.geometry().left() - field.geometry().right() <= 16
+            assert button.toolTip() == button.accessibleName()
+            button.click()
+            assert app.clipboard().text() == field.full_path
+            assert button.text() == "已复制"
     finally:
         page.close()
 

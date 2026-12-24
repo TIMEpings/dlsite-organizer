@@ -2,8 +2,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QHeaderView, QSplitter, QWidget
 from tests.ui.qt_wait import wait_for_paths
 
@@ -11,13 +10,10 @@ from dlsite_organizer.domain.rename_execution import RenameTransaction, Transact
 from dlsite_organizer.persistence.database import Database
 from dlsite_organizer.persistence.rename_journal import TransactionJournal
 from dlsite_organizer.services.rename_history import RenameHistoryService
+from dlsite_organizer.ui.formatting import local_wall_time
 from dlsite_organizer.ui.pages.rename_history_page import (
     RenameHistoryPage,
-    _contrast_ratio,
     _format_datetime,
-    _format_local_wall_time,
-    _operation_selection_background,
-    _OperationRowDelegate,
 )
 
 
@@ -65,10 +61,10 @@ def test_unfinished_undo_shows_recovery_without_rewriting_forward_history(
         item = page.transaction_list.item(0)
         assert item is not None
         assert "需要检查" in item.text()
-        assert "事务状态：需要检查" in page.journal_facts_label.text()
-        assert "此前事务记录状态为：已完成" in page.recovery_label.text()
+        assert page.detail_heading.text() == "需要检查"
+        assert "重命名状态：已完成" in page.recovery_label.text()
         assert "恢复阶段：撤销" in page.recovery_label.text()
-        assert "整理页会继续阻止新的重命名和普通撤销" in page.recovery_banner.message_label.text()
+        assert "已暂停重命名和撤销" in page.recovery_banner.title_label.text()
         assert not hasattr(page, "observation_section")
         assert _cell_text(page, "operations_table", 0, 1) == "成功"
         assert _cell_text(page, "operations_table", 0, 2) == "未撤销"
@@ -88,7 +84,7 @@ def _visible_transaction_ids(page: RenameHistoryPage) -> list[object]:
     for index in range(page.transaction_list.count()):
         item = page.transaction_list.item(index)
         assert item is not None
-        transaction_ids.append(item.data(page._TRANSACTION_ID_ROLE))
+        transaction_ids.append(item.data(page.transaction_list.ID_ROLE))
     return transaction_ids
 
 
@@ -130,17 +126,14 @@ def test_successful_history_can_be_opened_without_mutating_files_or_journal(
     assert transaction.transaction_id not in item.text()
     assert "已完成" in item.text()
     list_timestamp = item.text().splitlines()[0]
-    assert list_timestamp == _format_local_wall_time(before.created_at)
+    assert list_timestamp == local_wall_time(before.created_at)
     assert "(UTC" not in list_timestamp
-    assert page.detail_heading.text() == "事务详情"
     assert transaction.transaction_id not in page.detail_heading.text()
     assert page.transaction_id_value.text() == transaction.transaction_id
-    assert "事务状态：已完成" in page.journal_facts_label.text()
-    assert page.journal_facts_label.text().count("已完成") == 1
-    assert (
-        f"记录时间：{_format_local_wall_time(before.created_at)[:16]}"
-        in page.journal_facts_label.text()
-    )
+    assert page.detail_heading.text() == "已完成"
+    assert page.journal_facts_label.text() == "1 项成功"
+    assert page.created_at_label.text() == local_wall_time(before.created_at)
+    assert page.created_at_label.toolTip() == _format_datetime(before.created_at)
     assert page.root_path_value.full_path == str(root)
     assert page.operations_model.rowCount() == 1
     assert _cell_text(page, "operations_table", 0, 1) == "成功"
@@ -180,7 +173,7 @@ def test_current_path_observation_never_rewrites_a_successful_journal_fact(
     page = RenameHistoryPage(RenameHistoryService(journal))
     page.refresh_history()
     wait_for_paths(page)
-    assert "事务状态：已完成" in page.journal_facts_label.text()
+    assert page.detail_heading.text() == "已完成"
     assert _cell_text(page, "operations_table", 0, 1) == "成功"
     assert "当前：存在 · 目录" in _cell_text(page, "operations_table", 0, 4)
 
@@ -190,7 +183,7 @@ def test_current_path_observation_never_rewrites_a_successful_journal_fact(
 
     assert "当前：不存在" in _cell_text(page, "operations_table", 0, 4)
     assert page.observation_summary.isHidden()
-    assert "事务状态：已完成" in page.journal_facts_label.text()
+    assert page.detail_heading.text() == "已完成"
     assert _cell_text(page, "operations_table", 0, 1) == "成功"
     assert journal.get_transaction(transaction.transaction_id) == before
     page.close()
@@ -226,9 +219,11 @@ def test_undone_history_keeps_forward_success_and_current_paths_separate(
     assert before.status is TransactionStatus.UNDONE
     assert before.operations[0].status.value == "success"
     assert before.operations[0].undo_status.value == "success"
-    assert "事务状态：已撤销" in page.journal_facts_label.text()
-    assert "重命名：1 项成功" in page.journal_facts_label.text()
-    assert "撤销：已完成 · 1 项成功" in page.journal_facts_label.text()
+    assert page.detail_heading.text() == "已撤销"
+    assert "重命名 1 项成功" in page.journal_facts_label.text()
+    assert "撤销 1 项成功" in page.journal_facts_label.text()
+    assert not page.operations_table.isColumnHidden(2)
+    assert _cell_text(page, "operations_table", 0, 2) == "已撤销"
     assert "当前：存在 · 目录" in _cell_text(page, "operations_table", 0, 3)
     assert "当前：不存在" in _cell_text(page, "operations_table", 0, 4)
     assert journal.get_transaction(transaction.transaction_id) == before
@@ -258,12 +253,12 @@ def test_journal_refresh_preserves_the_selected_transaction_when_a_new_one_arriv
 
     current_item = page.transaction_list.currentItem()
     assert current_item is not None
-    assert current_item.data(page._TRANSACTION_ID_ROLE) == selected_id
+    assert current_item.data(page.transaction_list.ID_ROLE) == selected_id
     assert page._selected_transaction is not None
     assert page._selected_transaction.transaction_id == selected_id
     first_item = page.transaction_list.item(0)
     assert first_item is not None
-    assert first_item.data(page._TRANSACTION_ID_ROLE) != selected_id
+    assert first_item.data(page.transaction_list.ID_ROLE) != selected_id
     page.close()
     database.dispose()
 
@@ -279,9 +274,10 @@ def test_empty_history_has_one_intentional_empty_state(
     page.refresh_history()
 
     assert page.transaction_list.count() == 0
-    assert page.transaction_stack.currentWidget() is page.master_empty_state
-    assert page.empty_title.text() == "暂无重命名历史"
-    assert "完成一次重命名后" in page.empty_description.text()
+    assert page.master.isHidden()
+    assert "还没有" in page.empty_title.text()
+    assert not page.organize_button.isHidden()
+    assert page.refresh_button.isEnabled()
     assert page.history_detail.isHidden()
     assert page.transaction_id_value.text() == ""
     assert page.operations_model.rowCount() == 0
@@ -310,15 +306,11 @@ def test_transaction_detail_heading_has_no_duplicate_status_and_summary_is_tight
     page.refresh_history()
     qapp.processEvents()
 
-    assert page.detail_heading.text() == "事务详情"
-    assert "已完成" not in page.detail_heading.text()
+    assert page.detail_heading.text() == "已完成"
     assert page.query_status_label.isHidden()
-    assert page.journal_facts_label.text().count("已完成") == 1
-    assert "事务状态：" not in page.recovery_label.text()
-    assert not hasattr(page, "transaction_timestamp")
-    assert not hasattr(page, "transaction_summary")
-    history_layout = page.history_detail.layout()
-    assert history_layout is not None
+    assert page.journal_facts_label.text().count("已完成") == 0
+    assert page.recovery_label.isHidden()
+    assert not page.detail_scroll.horizontalScrollBar().isVisible()
     assert page.journal_facts_label.geometry().top() < page.operations_heading.geometry().top()
 
     page.close()
@@ -357,11 +349,9 @@ def test_transaction_master_width_is_resizable_and_detail_uses_remaining_space(
     timestamp_width = page.transaction_list.fontMetrics().horizontalAdvance(timestamp)
     assert page.transaction_list.viewport().width() >= timestamp_width
 
-    for control in (page.newer_button, page.older_button, page.refresh_button):
-        position = control.mapTo(master, QPoint(0, 0))
-        assert position.x() >= 0
-        assert position.x() + control.width() <= master.width()
-        assert control.width() >= control.sizeHint().width()
+    assert page.older_button.isHidden()
+    assert page.newer_button.isHidden()
+    assert page.refresh_button.isVisibleTo(page)
 
     initial_master_width = master.width()
     initial_detail_width = page.detail_scroll.width()
@@ -435,7 +425,7 @@ def test_long_paths_and_errors_remain_inspectable_without_expanding_rows(
     assert qapp.clipboard().text() == str(before.operations[0].source_path)
 
     table.setCurrentIndex(table.model().index(1, 0))
-    assert page.operation_sequence_label.text() == "操作 2"
+    assert "操作序号：2" in page.technical_operation_label.text()
     assert page.source_path_value.full_path == str(before.operations[1].source_path)
     assert page.target_path_value.full_path == str(before.operations[1].target_path)
     assert page.execution_error_value.toPlainText() == before.operations[1].error
@@ -482,7 +472,7 @@ def test_many_operation_rows_scroll_and_select_in_deterministic_order(
     table.setCurrentIndex(table.model().index(operation_count - 1, 0))
     qapp.processEvents()
     assert _cell_text(page, "operations_table", operation_count - 1, 0) == "80"
-    assert page.operation_sequence_label.text() == "操作 80"
+    assert "操作序号：80" in page.technical_operation_label.text()
     assert page.source_path_value.full_path.endswith("source-079")
     assert page.target_path_value.full_path.endswith("target-079")
 
@@ -523,7 +513,6 @@ def test_operation_selection_readability_and_column_sizing(
     assert table.selectionBehavior() == table.SelectionBehavior.SelectRows
     assert table.selectionMode() == table.SelectionMode.SingleSelection
     assert [index.row() for index in table.selectionModel().selectedRows()] == [0]
-    assert isinstance(table.itemDelegate(), _OperationRowDelegate)
 
     header = table.horizontalHeader()
     assert header.sectionResizeMode(0) == QHeaderView.ResizeMode.Fixed
@@ -535,19 +524,8 @@ def test_operation_selection_readability_and_column_sizing(
     assert table.columnWidth(1) <= 120
     assert table.columnWidth(2) <= 120
 
-    for base_hex, highlight_hex, text_hex in (
-        ("#ffffff", "#2463eb", "#18202b"),
-        ("#1f2937", "#4a86e8", "#f8fafc"),
-    ):
-        palette = QPalette()
-        base = QColor(base_hex)
-        text = QColor(text_hex)
-        palette.setColor(QPalette.ColorRole.Base, base)
-        palette.setColor(QPalette.ColorRole.Highlight, QColor(highlight_hex))
-        palette.setColor(QPalette.ColorRole.Text, text)
-        selection_background = _operation_selection_background(palette)
-        assert selection_background != base
-        assert _contrast_ratio(selection_background, text) >= 4.5
+    assert table.isColumnHidden(2)
+    assert table.columnWidth(3) > table.columnWidth(1)
 
     assert page._selected_transaction is not None
     assert page._selected_transaction.transaction_id == transaction.transaction_id
@@ -658,8 +636,8 @@ def test_timestamp_formatter_uses_numeric_local_offset_and_keeps_legacy_utc_wall
         legacy_sqlite_value.replace(tzinfo=UTC),
         timezone(local_offset),
     )
-    list_result = _format_local_wall_time(legacy_sqlite_value, timezone(local_offset))
-    aware_list_result = _format_local_wall_time(
+    list_result = local_wall_time(legacy_sqlite_value, timezone(local_offset))
+    aware_list_result = local_wall_time(
         legacy_sqlite_value.replace(tzinfo=UTC),
         timezone(local_offset),
     )
@@ -714,14 +692,13 @@ def test_unresolved_detail_shows_recovery_facts_and_separate_observations(
     page.refresh_history()
     wait_for_paths(page)
 
-    assert page.detail_heading.text() == "事务详情"
     assert page.transaction_id_value.text() == transaction.transaction_id
-    assert "事务状态：需要检查" in page.journal_facts_label.text()
+    assert page.detail_heading.text() == "需要检查"
     recovery_text = page.recovery_label.text()
     assert "恢复阶段：重命名执行" in recovery_text
     assert "操作序号：2" in recovery_text
     assert "journal update was interrupted" in recovery_text
-    assert "整理页会继续阻止新的重命名和普通撤销" in page.recovery_banner.message_label.text()
+    assert "已暂停重命名和撤销" in page.recovery_banner.title_label.text()
 
     assert page.operations_model.rowCount() == 2
     assert _cell_text(page, "operations_table", 0, 1) == "成功"
@@ -734,7 +711,7 @@ def test_unresolved_detail_shows_recovery_facts_and_separate_observations(
     assert "当前：存在 · 目录" in _cell_text(page, "operations_table", 0, 4)
     assert "当前：不存在" in _cell_text(page, "operations_table", 1, 3)
     assert "当前：存在 · 文件" in _cell_text(page, "operations_table", 1, 4)
-    assert "路径存在不证明它仍指向原目录" in page.observation_caveat.text()
+    assert "不验证目录身份" in page.observe_button.accessibleDescription()
     assert "原目录" not in _cell_text(page, "operations_table", 0, 4)
 
     assert journal.get_transaction(transaction.transaction_id) == before
@@ -773,11 +750,11 @@ def test_filesystem_observation_failure_does_not_hide_transaction_facts(
     assert page.transaction_id_value.text() == transaction.transaction_id
     assert "recovery record" in page.recovery_label.text()
     source_observation = _cell_text(page, "operations_table", 0, 3)
-    assert "当前：无法观察" in source_observation
+    assert "当前：无法确认" in source_observation
     assert page.source_observation_diagnostic.text().startswith("denied: source")
     assert page.source_observation_diagnostic.text().endswith("…")
     assert len(page.source_observation_diagnostic.text()) < 340
-    assert page.observation_status_banner.title_label.text() == "当前状态暂时无法确认"
+    assert "无法检查" in page.observation_status_banner.title_label.text()
     page.close()
     database.dispose()
 
@@ -892,13 +869,14 @@ def test_failed_direct_open_clears_the_previously_selected_transaction(
 
     page = RenameHistoryPage(MissingTransactionHistoryService(journal))
     page.refresh_history()
-    assert page.detail_heading.text() == "事务详情"
 
     page.open_transaction("disappeared-transaction")
 
-    assert page.detail_heading.text() == "事务详情不可用"
+    assert page.history_detail.isHidden()
+    assert not page.empty_state.isHidden()
+    assert not page.detail_heading.text()
     assert page.transaction_id_value.text() == "disappeared-transaction"
-    assert "transaction no longer exists" in page.query_status_label.text()
+    assert "transaction no longer exists" in page.empty_description.text()
     assert page.journal_facts_label.text() == ""
     assert page.operations_model.rowCount() == 0
     assert page._selected_transaction is None
@@ -939,7 +917,7 @@ def test_direct_open_outside_first_page_does_not_add_an_extra_page_row(
 
     assert page.transaction_list.count() == 50
     assert page.transaction_list.currentRow() == -1
-    assert page.detail_heading.text() == "事务详情"
+    assert page.detail_heading.text() == "需要检查"
     assert page._selected_transaction is not None
     assert page._selected_transaction.transaction_id == unresolved.transaction_id
     page.close()

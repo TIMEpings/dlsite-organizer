@@ -114,10 +114,38 @@ QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{
   font-size: {section_title.point_size}pt;
   font-weight: {section_title.weight};
 }}
-#resultCard, #relationCard, #bonusCard {{
+#resultCard, #relationCard, #bonusCard, #renameHistoryMaster {{
   background: {colors.surface};
   border: 1px solid {colors.border};
   border-radius: {Shape.PANEL_RADIUS}px;
+}}
+#historyHeading {{ color: {colors.text_primary}; font-size: 13pt; font-weight: 600; }}
+#renameHistorySplitter::handle {{ background: transparent; }}
+#renameHistorySplitter::handle:hover {{
+  background: {colors.border_strong};
+  margin: 8px 5px;
+}}
+#renameHistoryOperations {{
+  background: {colors.surface};
+  border: 1px solid {colors.border};
+  border-radius: {Shape.CONTROL_RADIUS}px;
+}}
+#renameHistoryOperations QHeaderView::section {{
+  color: {colors.text_secondary};
+  background: {colors.surface_secondary};
+  border: none;
+  border-bottom: 1px solid {colors.border};
+  padding: 6px 0 6px 8px;
+  font-size: 9.5pt;
+  font-weight: 600;
+}}
+#renameHistoryDetailScroll QPushButton[visualRole="quiet"] {{
+  min-height: 26px;
+  padding: 0 8px;
+  color: {colors.accent};
+}}
+#renameHistoryDetailScroll QPushButton[visualRole="quiet"]:disabled {{
+  color: {colors.text_muted};
 }}
 #lookupIdentity QLabel#lookupFactCaption {{ color: {colors.text_secondary}; }}
 #lookupIdentity QLabel {{ font-size: 10.5pt; }}

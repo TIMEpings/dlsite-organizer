@@ -109,7 +109,7 @@ def main() -> int:
         page.transaction_list.clear()
         start = perf_counter()
         for row in rows:
-            page._add_transaction_item(row)
+            page.transaction_list.add_batch(row)
         samples.append((perf_counter() - start) * 1000)
     metrics["population_50_median_ms"] = statistics.median(samples[3:])
     page.refresh_history()
@@ -133,16 +133,20 @@ def main() -> int:
             return
         name, width, height, selected = case
         window.resize(width, height)
-        page.open_transaction(ids[selected], refresh=False)
+        page.open_transaction(ids[selected])
         page.transaction_list.setFocus()
         window.show()
         app.processEvents()
 
         def capture():
             app.processEvents()
-            assert all(
-                page.transaction_list.visualItemRect(page.transaction_list.item(i)).height() == 58
-                for i in range(5)
+            if page.checking_paths():
+                QTimer.singleShot(30, capture)
+                return
+            rows = page.transaction_list
+            height = rows.visualItemRect(rows.item(0)).height()
+            assert height > 0 and all(
+                rows.visualItemRect(rows.item(i)).height() == height for i in range(rows.count())
             )
             assert screen.grabWindow(int(window.winId())).save(str(output / f"{name}.png"))
             metrics["captures"].append(
@@ -150,7 +154,7 @@ def main() -> int:
                     "name": name,
                     "logical_size": [width, height],
                     "master_width": page.transaction_list.width(),
-                    "row_height": 58,
+                    "row_height": height,
                 }
             )
             QTimer.singleShot(100, next_case)

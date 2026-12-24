@@ -293,6 +293,9 @@ class MainWindow(QMainWindow):
         self._current_page: MainPage | None = None
         self.navigation_list.currentItemChanged.connect(self._navigation_item_changed)
         self.organizer_page.view_transaction_requested.connect(self.show_transaction_history)
+        self.rename_history_page.organize_button.clicked.connect(
+            lambda: self.navigate_to(MainPage.ORGANIZER)
+        )
         self.navigate_to(MainPage.ORGANIZER)
         shell.addWidget(self.navigation)
         content = QVBoxLayout()
@@ -367,6 +370,7 @@ class MainWindow(QMainWindow):
             self.settings_page.remove_explorer_button,
             self.lookup_page.query_button,
             self.lookup_page.refresh_button,
+            self.rename_history_page.organize_button,
             self.rename_history_page.newer_button,
             self.rename_history_page.older_button,
             self.rename_history_page.refresh_button,

@@ -54,9 +54,9 @@ def test_operation_rows_show_observations_without_standalone_section(qapp, tmp_p
         assert "当前：不存在" in target
         assert not hasattr(page, "observations_table")
         assert not hasattr(page, "observation_section")
-        assert page.source_observation_value.text() == "当前：存在 · 目录"
-        assert page.target_observation_value.text() == "当前：不存在"
-        assert not page.observation_caveat.isHidden()
+        assert "当前：存在 · 目录" in page.source_path_value.accessibleDescription()
+        assert "当前：不存在" in page.target_path_value.accessibleDescription()
+        assert page.observe_button.accessibleDescription()
     finally:
         page.close()
         database.dispose()
@@ -89,23 +89,23 @@ def test_observations_follow_operation_sequence_and_selection(qapp, tmp_path: Pa
         wait_for_paths(page)
         assert "当前：存在 · 文件" in _projected_text(page, 0, 3)
         assert "当前：不存在" in _projected_text(page, 0, 4)
-        assert "当前：无法观察" in _projected_text(page, 1, 3)
+        assert "当前：无法确认" in _projected_text(page, 1, 3)
         assert "当前：存在 · 目录" in _projected_text(page, 1, 4)
 
         page.operations_table.selectRow(1)
         qapp.processEvents()
         assert page.source_path_value.full_path.endswith("second-source")
-        assert page.source_observation_value.text() == "当前：无法观察"
+        assert "当前：无法确认" in page.source_path_value.accessibleDescription()
         assert "fixture access error" in page.source_observation_diagnostic.text()
-        assert page.target_observation_value.text() == "当前：存在 · 目录"
+        assert "当前：存在 · 目录" in page.target_path_value.accessibleDescription()
 
         page.open_transaction(second.transaction_id)
         wait_for_paths(page)
         qapp.processEvents()
         assert page.source_path_value.full_path.endswith("other-source")
-        assert page.source_observation_value.text() == "当前：不存在"
-        assert page.target_observation_value.text() == "当前：存在 · 文件"
-        assert page.operation_sequence_label.text() == "操作 1"
+        assert "当前：不存在" in page.source_path_value.accessibleDescription()
+        assert "当前：存在 · 文件" in page.target_path_value.accessibleDescription()
+        assert "操作序号：1" in page.technical_operation_label.text()
     finally:
         page.close()
         database.dispose()
@@ -151,8 +151,8 @@ def test_reobserve_updates_row_and_selected_detail_without_selection_loss(qapp, 
         assert page._selected_id == selected_transaction
         current_row = page.operations_table.currentIndex().row()
         assert page._operations[current_row].sequence == selected_sequence
-        assert "当前：无法观察" in _projected_text(page, 1, 3)
-        assert page.source_observation_value.text() == "当前：无法观察"
+        assert "当前：无法确认" in _projected_text(page, 1, 3)
+        assert "当前：无法确认" in page.source_path_value.accessibleDescription()
         assert refreshed_at.astimezone().isoformat(timespec="microseconds") in (
             page.observation_updated_label.accessibleDescription()
         )
@@ -179,8 +179,8 @@ def test_missing_observation_is_unknown_and_operation_selection_survives_history
     try:
         page.open_transaction(transaction.transaction_id)
         wait_for_paths(page)
-        assert "当前：无法观察" in _projected_text(page, 0, 3)
-        assert "当前：无法观察" in _projected_text(page, 0, 4)
+        assert "当前：无法确认" in _projected_text(page, 0, 3)
+        assert "当前：无法确认" in _projected_text(page, 0, 4)
 
         page.operations_table.setCurrentIndex(page.operations_model.index(1, 0))
         qapp.processEvents()
@@ -189,9 +189,9 @@ def test_missing_observation_is_unknown_and_operation_selection_survives_history
         qapp.processEvents()
 
         assert page._selected_id == transaction.transaction_id
-        assert page.operation_sequence_label.text() == "操作 2"
+        assert "操作序号：2" in page.technical_operation_label.text()
         assert page.source_path_value.full_path.endswith("second-source")
-        assert page.source_observation_value.text() == "当前：无法观察"
+        assert "当前：无法确认" in page.source_path_value.accessibleDescription()
     finally:
         page.close()
         database.dispose()

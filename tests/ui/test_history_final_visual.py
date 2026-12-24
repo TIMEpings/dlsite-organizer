@@ -1,119 +1,59 @@
-"""Final visual contracts for the Rename History master-detail page."""
+"""Check the live history surface at the supported compact and standard sizes."""
 
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter
-from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from tests.ui.qt_wait import wait_for_paths
 
-from dlsite_organizer.domain.rename_execution import RenameTransactionSummary, TransactionStatus
-from dlsite_organizer.ui.pages.rename_history_page import (
-    RenameHistoryPage,
-    _master_status_mark_rect,
-    _master_status_visual,
-)
+from dlsite_organizer.persistence.database import Database
+from dlsite_organizer.persistence.rename_journal import TransactionJournal
+from dlsite_organizer.services.rename_history import RenameHistoryService
+from dlsite_organizer.ui.pages.rename_history_page import RenameHistoryPage
 
 
-@pytest.mark.parametrize(
-    "status,label",
-    [
-        (TransactionStatus.PENDING, "进行中"),
-        (TransactionStatus.COMPLETED, "已完成"),
-        (TransactionStatus.PARTIAL, "部分完成"),
-        (TransactionStatus.FAILED, "失败"),
-        (TransactionStatus.UNDONE, "已撤销"),
-        (TransactionStatus.UNDO_PARTIAL, "部分撤销"),
-        (TransactionStatus.RECOVERY_REQUIRED, "需要检查"),
-    ],
-)
-def test_status_mark_center_uses_actual_secondary_text_glyph_geometry(status, label):
-    application = QApplication.instance()
-    if not isinstance(application, QApplication):
-        application = QApplication([])
-    font = application.font()
-    metrics = QFontMetricsF(font)
-    secondary = QRectF(12, 30, 220, 22)
-
-    mark = _master_status_mark_rect(secondary, metrics, label)
-    baseline = secondary.top() + (secondary.height() - metrics.height()) / 2 + metrics.ascent()
-    glyph_bounds = metrics.tightBoundingRect(label)
-    expected_center = baseline + glyph_bounds.center().y()
-
-    assert mark.center().y() == pytest.approx(expected_center)
-    assert mark.width() == 14
-    assert mark.height() == 14
-
-
-@pytest.mark.parametrize(
-    "status,label",
-    [
-        (TransactionStatus.PENDING, "进行中"),
-        (TransactionStatus.COMPLETED, "已完成"),
-        (TransactionStatus.PARTIAL, "部分完成"),
-        (TransactionStatus.FAILED, "失败"),
-        (TransactionStatus.UNDONE, "已撤销"),
-        (TransactionStatus.UNDO_PARTIAL, "部分撤销"),
-        (TransactionStatus.RECOVERY_REQUIRED, "需要检查"),
-    ],
-)
-def test_rendered_status_mark_is_visually_centered_on_status_text(qapp, status, label):
-    page = RenameHistoryPage(None)
-    page._add_transaction_item(
-        RenameTransactionSummary(
-            "alignment",
-            Path("library"),
-            datetime(2026, 10, 6, tzinfo=UTC),
-            status,
-            operation_count=3,
-        )
+@pytest.mark.parametrize(("width", "height"), [(776, 600), (976, 760)])
+def test_visible_history_fits_and_refresh_preserves_selection(qapp, tmp_path: Path, width, height):
+    db = Database(tmp_path / "journal.sqlite3")
+    db.initialize()
+    journal = TransactionJournal(db)
+    root = tmp_path / ("长目录" * 20)
+    root.mkdir()
+    transaction = journal.create_transaction(
+        root, tuple((root / f"source-{i}", root / f"target-{i}") for i in range(8))
     )
-    index = page.transaction_list.model().index(0, 0)
-    option = QStyleOptionViewItem()
-    option.rect = QRect(0, 0, 248, 58)
-    option.font = page.font()
-    option.palette = page.palette()
-    option.state = QStyle.StateFlag.State_Enabled
-    image = QImage(248, 58, QImage.Format.Format_ARGB32)
-    image.fill(Qt.GlobalColor.white)
-    painter = QPainter(image)
-    page.transaction_list.itemDelegate().paint(painter, option, index)
-    painter.end()
-
-    shape, color = _master_status_visual(status)
-    assert shape
-    secondary = QRectF(12, 30, 228, 22)
-    metrics = QFontMetricsF(option.font)
-    left = secondary.left() + metrics.horizontalAdvance("3 项 · ")
-    icon_pixels = _colored_pixels(image, color, left, left + 14)
-    text_pixels = _colored_pixels(image, color, left + 18, 240)
-    icon_center = (min(y for _, y in icon_pixels) + max(y for _, y in icon_pixels)) / 2
-    text_center = (min(y for _, y in text_pixels) + max(y for _, y in text_pixels)) / 2
-    assert abs(icon_center - text_center) <= 1.1
-    page.close()
-
-
-def _colored_pixels(image: QImage, color: str, left: float, right: float) -> list[tuple[int, int]]:
-    expected = QColor(color)
-    return [
-        (x, y)
-        for x in range(max(0, int(left)), min(image.width(), int(right)))
-        for y in range(30, 52)
-        if (
-            abs(image.pixelColor(x, y).red() - expected.red()) <= 24
-            and abs(image.pixelColor(x, y).green() - expected.green()) <= 24
-            and abs(image.pixelColor(x, y).blue() - expected.blue()) <= 24
+    for operation in transaction.operations:
+        journal.mark_operation_success(
+            transaction.transaction_id, operation.sequence, transaction.created_at
         )
-    ]
+    journal.mark_transaction_completed(transaction.transaction_id, transaction.created_at)
+    page = RenameHistoryPage(RenameHistoryService(journal))
+    try:
+        page.resize(width, height)
+        page.refresh_history()
+        page.show()
+        page.activateWindow()
+        wait_for_paths(page)
+        table = page.operations_table
+        table.selectRow(2)
+        table.setFocus()
+        qapp.processEvents()
+        assert page.width() == width
+        assert page.detail_scroll.horizontalScrollBar().maximum() == 0
+        assert table.horizontalScrollBar().maximum() == 0
+        assert table.columnWidth(3) > 90
+        assert table.columnWidth(4) > 90
+        assert page.source_path_value.toolTip() == str(root / "source-2")
+        assert page.detail_scroll.verticalScrollBar().maximum() == 0
 
-
-def test_detail_has_no_duplicate_transaction_header(qapp):
-    page = RenameHistoryPage(None)
-
-    assert not hasattr(page, "transaction_timestamp")
-    assert not hasattr(page, "transaction_summary")
-    assert page.detail_heading.text() == "事务详情"
-    assert page.journal_facts_label is not None
-    assert qapp is not None
-    page.close()
+        assert "不存在" in table.model().index(2, 4).data()
+        (root / "target-2").mkdir()
+        QTest.keyClick(table, Qt.Key.Key_F5)
+        wait_for_paths(page)
+        assert table.currentIndex().row() == 2
+        assert "存在 · 目录" in table.model().index(2, 4).data()
+        assert table.model().index(2, 1).data() == "成功"
+    finally:
+        page.close()
+        db.dispose()

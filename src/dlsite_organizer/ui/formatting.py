@@ -11,3 +11,8 @@ def local_datetime(value: datetime, local_timezone: tzinfo | None = None) -> dat
         if local_timezone is not None
         else timestamp.astimezone()
     )
+
+
+def local_wall_time(value: datetime, local_timezone: tzinfo | None = None) -> str:
+    local = local_datetime(value, local_timezone)
+    return f"{local:%Y-%m-%d %H:%M:%S}"

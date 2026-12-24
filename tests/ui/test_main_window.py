@@ -546,7 +546,7 @@ def test_history_selection_survives_navigation_and_hidden_journal_refresh(
         window.navigate_to(MainPage.HISTORY)
         current_item = history.transaction_list.currentItem()
         assert current_item is not None
-        assert current_item.data(history._TRANSACTION_ID_ROLE) == selected_id
+        assert current_item.data(history.transaction_list.ID_ROLE) == selected_id
         assert history._selected_transaction is not None
         assert history._selected_transaction.transaction_id == selected_id
         assert history.transaction_list.count() == 4
@@ -602,7 +602,7 @@ def test_unresolved_organizer_link_opens_read_only_transaction_history(
     window.organizer_page.view_transaction_button.click()
 
     assert window.pages.currentWidget() is window.rename_history_page
-    expected_heading = "事务详情"
+    expected_heading = "需要检查"
     assert window.rename_history_page.detail_heading.text() == expected_heading
     assert window.rename_history_page.transaction_id_value.text() == transaction.transaction_id
     recovery_text = window.rename_history_page.recovery_label.text()
