@@ -117,6 +117,8 @@ def test_partial_undo_maps_only_success_and_resume_is_idempotent(qapp, review):
     assert page.state.plans[1].status is RenamePlanStatus.READY
     assert not page.state.stale and page.undo_button.isEnabled()
     assert "剩余可撤销 1 项" in page.status_label.text()
+    assert page.status_label.property("state") == "warning"
+    assert "已恢复 1 项" in page.status_label.text() and not page.result_details_button.isHidden()
     request, preview = page.state.request_id, page.preview
     rejected = undo.undo(result.transaction_id, confirmed=False)
     page._show_undo_result(rejected)
@@ -141,7 +143,7 @@ def test_latest_transaction_only_completed_and_hidden_page_input(qapp, review, m
     wait_until(qapp, service.entered.is_set)
     assert page.is_busy() and not page.execute_button.isEnabled()
     assert not page.state.checks_editable
-    assert page.status_banner.title_label.text() == "撤销完成，正在刷新预览…"
+    assert page.status_banner.title_label.text() == "撤销已完成，正在刷新预览…"
     assert "撤销前的预览" in page.status_banner.message_label.text()
     page.hide()
     request = page.state.request_id

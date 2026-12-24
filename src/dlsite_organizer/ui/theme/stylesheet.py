@@ -434,6 +434,7 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 #statusLabel[state="loading"] {{ color: {colors.accent}; }}
 #statusLabel[state="success"] {{ color: {colors.success}; }}
 #statusLabel[state="error"] {{ color: {colors.error}; }}
+#statusLabel[state="warning"] {{ color: {colors.warning}; }}
 #statusLabel[state="blocked"] {{ color: {colors.blocked}; }}
 #statusLabel[state="stale"] {{ color: {colors.stale}; }}
 #emptyTitle, #dropZoneTitle {{ color: {colors.text_primary}; font-size: 14pt; font-weight: 600; }}

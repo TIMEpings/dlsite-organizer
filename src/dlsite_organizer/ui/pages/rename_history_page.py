@@ -381,6 +381,13 @@ class RenameHistoryPage(QWidget):
     def open_transaction(self, transaction_id: str) -> None:
         """Jump directly to a batch, even when it is outside the first page."""
         self._load_page(0, transaction_id, explicit=True)
+        transaction = self._selected_transaction
+        if transaction is None or transaction.transaction_id != transaction_id:
+            return
+        row = _problem_row(transaction)
+        if row is not None:
+            self.operations_table.selectRow(row)
+            self.operations_table.scrollTo(self.operations_model.index(row, 0))
 
     def _load_page(
         self, offset: int, preserved_id: str | None = None, *, explicit: bool = False
@@ -937,6 +944,24 @@ def _recovery_stage_text(stage: str | None) -> str:
 def _short_error(value: str, *, limit: int = 240) -> str:
     compact = " ".join(value.split())
     return compact if len(compact) <= limit else f"{compact[: limit - 1]}…"
+
+
+def _problem_row(transaction: RenameTransaction) -> int | None:
+    """Jump to the relevant operation only for explicit record links."""
+    if transaction.recovery_sequence is not None:
+        for row, op in enumerate(transaction.operations):
+            if op.sequence == transaction.recovery_sequence:
+                return row
+    for row, op in enumerate(transaction.operations):
+        if op.undo_status in {UndoStatus.CONFLICT, UndoStatus.FAILED}:
+            return row
+    for row, op in enumerate(transaction.operations):
+        if op.status in {
+            ExecutionStatus.FAILED, ExecutionStatus.RECOVERY_REQUIRED,
+            ExecutionStatus.PRECONDITION_FAILED, ExecutionStatus.REJECTED,
+        }:
+            return row
+    return None
 
 
 def _undo_transaction_text(transaction: RenameTransaction) -> str:

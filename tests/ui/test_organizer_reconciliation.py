@@ -12,7 +12,7 @@ from tests.ui.organizer_fixtures import (
     checked_codes,
     synthetic_preview,
 )
-from tests.ui.qt_helpers import wait_for_scan_idle, wait_until
+from tests.ui.qt_helpers import wait_for_paths, wait_for_scan_idle, wait_until
 
 from dlsite_organizer.domain.organizer import RenamePlanStatus
 from dlsite_organizer.domain.rename_execution import (
@@ -24,11 +24,13 @@ from dlsite_organizer.persistence.database import Database
 from dlsite_organizer.persistence.rename_journal import TransactionJournal
 from dlsite_organizer.services.organizer import OrganizerService
 from dlsite_organizer.services.rename_executor import LocalRenameFilesystem, RenameExecutor
+from dlsite_organizer.services.rename_history import RenameHistoryService
 from dlsite_organizer.services.rename_paths import normalized_path_identity
 from dlsite_organizer.services.rename_planner import RenamePlanner
 from dlsite_organizer.services.undo_service import UndoService
 from dlsite_organizer.ui.models.organizer_preview_model import OrganizerPreviewModel
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage
+from dlsite_organizer.ui.pages.rename_history_page import RenameHistoryPage
 from dlsite_organizer.ui.state.organizer_state import OrganizerState, ScanMode
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorkerResult
 
@@ -170,7 +172,7 @@ def test_refresh_failure_truth_retry_and_clear(qapp, review):
     assert journal.get_transaction(result.transaction_id).status is TransactionStatus.COMPLETED
     assert page.state.stale and page.state.checked_ready_count == 0
     assert page.state.reconciliation_root == root
-    assert page.status_banner.title_label.text() == "重命名已完成，但预览刷新失败。"
+    assert page.status_banner.title_label.text() == "重命名已完成，预览刷新失败。"
     assert "刷新" in page.status_banner.message_label.text()
     assert not page.retry_refresh_button.isHidden()
     assert page.undo_button.isEnabled() and not page.execute_button.isEnabled()
@@ -217,6 +219,51 @@ def test_deterministic_partial_success_replans_failed_and_unattempted(qapp, revi
     assert all(plan.error is None for plan in page.state.plans
                if plan.status is RenamePlanStatus.READY)
     assert page.undo_button.isEnabled()
+    assert page.status_label.property("state") == "warning"
+    assert "已重命名 1 项" in page.status_label.text()
+    assert "失败 1 项" in page.status_label.text() and "未执行 1 项" in page.status_label.text()
+    history = RenameHistoryPage(RenameHistoryService(journal))
+    try:
+        page.view_transaction_requested.connect(history.open_transaction)
+        assert not page.result_details_button.isHidden()
+        page.result_details_button.click()
+        wait_for_paths(history)
+        assert history.operations_table.currentIndex().row() == 1
+        assert history.source_path_value.full_path == str(result.operations[1].source_path)
+        assert "controlled second operation failure" in history.execution_error_value.toPlainText()
+        history.refresh_history()
+        assert history.operations_table.currentIndex().row() == 1
+        wait_for_paths(history)
+    finally:
+        history.close()
+
+
+def test_first_rename_fails_then_refresh_fails_and_is_retried(qapp, review):
+    page, service, _executor, journal, root, _lookup = review
+
+    class Denied(LocalRenameFilesystem):
+        def rename(self, source, target):
+            raise PermissionError("fixture denied")
+
+    result = RenameExecutor(journal, filesystem=Denied()).execute(
+        root, page.selected_ready_plans(), confirmed=True)
+    assert result.status is TransactionStatus.FAILED
+    service.fail = True
+    page._show_execution_result(result)
+    assert "重命名失败" in page.status_banner.title_label.text()
+    wait_for_scan_idle(qapp, page)
+    assert "重命名失败" in page.status_banner.title_label.text()
+    assert "刷新失败" in page.status_banner.title_label.text()
+    assert not page.result_details_button.isHidden()
+    service.fail = False
+    page.retry_refresh_button.click()
+    wait_for_scan_idle(qapp, page)
+    assert not page.state.stale and page.state.checked_ready_count == 0
+    assert "失败 1 项" in page.status_label.text() and "未执行 2 项" in page.status_label.text()
+    assert page.status_label.property("state") == "error"
+    assert not page.result_details_button.isHidden()
+    page.clear_preview()
+    assert page.result_details_button.isHidden()
 
 
 @pytest.mark.parametrize("condition", ["settings", "revision", "late-request"])
@@ -411,7 +458,9 @@ def test_empty_reconciliation_and_unmatched_targets_are_not_fabricated(qapp, rev
     assert page.state.last_execution_result is result
     assert "absent from refreshed preview" in caplog.text
     assert not page.empty_state.isHidden() and page.table.isHidden()
-    assert "已完成 3 项，预览已刷新" in page.status_label.text()
+    assert "已重命名 3 项" in page.status_label.text()
+    assert "刷新后未找到 3 个目标" in page.status_label.text()
+    assert page.status_label.property("state") == "warning"
 
 
 def test_append_during_completed_session_and_cross_root_rejection(qapp, review):
@@ -430,7 +479,8 @@ def test_append_during_completed_session_and_cross_root_rejection(qapp, review):
     preview, request = page.preview, page.state.request_id
     page._handle_drop_paths([outside])
     assert page.preview is preview and page.state.request_id == request
-    assert str(root) in page.status_label.text() and "无法将其他根目录" in page.status_label.text()
+    assert str(root) in page.status_label.text()
+    assert "同一目录下的文件夹" in page.status_label.text()
     assert "清空预览" in page.status_label.text()
 
 

@@ -883,6 +883,8 @@ def test_append_cancel_preserves_existing_preview(
         wait_for_scan_idle(qapp, page)
         assert page.preview is not None
         assert [plan.source_path for plan in page.preview.plans] == [first]
+        assert page.status_label.text().count("当前预览保持不变") == 1
+        assert page.status_label.property("state") != "error"
     finally:
         lookup.release.set()
         page.close()
@@ -926,7 +928,7 @@ def test_stale_preview_rejects_append_but_can_be_cleared(
     assert not page.is_busy()
     assert page.preview is not None
     assert [plan.source_path for plan in page.preview.plans] == [first]
-    assert "设置变化失效" in page.status_label.text()
+    assert "命名设置已更改" in page.status_label.text()
     assert page.clear_button.isEnabled()
 
     page.clear_button.click()

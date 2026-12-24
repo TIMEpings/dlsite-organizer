@@ -46,6 +46,7 @@ from dlsite_organizer.domain.organizer import (
 )
 from dlsite_organizer.domain.rename_execution import (
     RenameExecutionResult,
+    TransactionStatus,
     UndoResult,
     UndoStatus,
     pending_undo_count,
@@ -70,6 +71,7 @@ from dlsite_organizer.ui.models.organizer_preview_model import (
     OrganizerPreviewModel,
     plan_diagnostics,
 )
+from dlsite_organizer.ui.organizer_feedback import operation_feedback
 from dlsite_organizer.ui.state.organizer_state import (
     BusyOperation,
     OrganizerState,
@@ -575,7 +577,16 @@ class OrganizerPage(QWidget):
         self.progress_label.setWordWrap(True)
         self.progress_label.hide()
         footer_layout.addWidget(self.progress_label)
-        footer_layout.addWidget(self.status_label)
+        feedback = QHBoxLayout()
+        feedback.addWidget(self.status_label, 1)
+        self._feedback_transaction_id: str | None = None
+        self.result_details_button = QPushButton("查看记录")
+        set_button_role(self.result_details_button, ButtonRole.QUIET)
+        self.result_details_button.setAccessibleName("在重命名历史中查看本次操作")
+        self.result_details_button.clicked.connect(self._view_result_transaction)
+        self.result_details_button.hide()
+        feedback.addWidget(self.result_details_button)
+        footer_layout.addLayout(feedback)
 
         self.undo_region = QWidget(self.footer)
         undo_layout = QVBoxLayout(self.undo_region)
@@ -622,7 +633,6 @@ class OrganizerPage(QWidget):
         self._undo_pending = False
         self._undo_successes_before_attempt: frozenset[int] = frozenset()
         self._journal_error_message = ""
-        self._operation_message = ""
         self._resize_table_columns()
         self._update_preview_context()
         self._update_empty_state()
@@ -680,16 +690,13 @@ class OrganizerPage(QWidget):
         if self._thread is not None:
             return
         if not root:
-            self._set_feedback("请先选择下次扫描目录。", "error")
+            self._set_feedback("请选择要扫描的目录。", "error")
             return
 
         self.state.settings_generation = self._organizer_service.settings_generation
         self.state.begin_scan(mode)
         self._clear_feedback()
-        self._set_operation_progress(
-            f"重命名完成 {self.state.last_execution_result.success_count} 项，正在刷新预览…"
-            if mode is ScanMode.RECONCILE and self.state.last_execution_result is not None
-            else "正在扫描目录…")
+        self._set_operation_progress("" if mode is ScanMode.RECONCILE else "正在扫描目录…")
         self._set_loading(True)
 
         thread: QThread | None = None
@@ -745,13 +752,12 @@ class OrganizerPage(QWidget):
         """Interpret a full-mode drop before starting the existing scan worker."""
         if self._thread is not None:
             return
-        if self.state.stale:
-            if self.state.stale_reason is PreviewStaleReason.SETTINGS_CHANGED:
-                self._show_error("当前预览已因设置变化失效；请先重新扫描或清空后再拖放。")
-            elif self.state.stale_reason is PreviewStaleReason.CANCELLED:
-                self._show_error("当前预览来自已取消的扫描；请先重新扫描或清空后再拖放。")
-            else:
-                self._show_error("当前预览已因文件系统变化失效；请先重新扫描或清空后再拖放。")
+        if (stale_reason := self.state.stale_reason) is not None:
+            reason = {
+                PreviewStaleReason.SETTINGS_CHANGED: "命名设置已更改",
+                PreviewStaleReason.CANCELLED: "上次扫描已取消",
+            }.get(stale_reason, "文件夹已发生变化")
+            self._show_error(f"{reason}。重新扫描或清空预览后可继续添加。")
             return
         paths = tuple(cast(Sequence[Path | str], value))
         try:
@@ -764,8 +770,9 @@ class OrganizerPage(QWidget):
             self.state.preview.root_path
         ) != normalized_path_identity(selection.root_path):
             self._show_error(
-                f"当前预览属于：{self.state.preview.root_path}\n"
-                "无法将其他根目录下的作品加入同一批预览。请先清空预览，或重新扫描对应根目录。")
+                "同一批只能添加同一目录下的文件夹。清空预览后可以换目录。\n"
+                f"当前目录　{self.state.preview.root_path}"
+            )
             return
         self.set_root_path(selection.root_path)
         # Keep start_scan compatible with existing callers while making this
@@ -808,11 +815,10 @@ class OrganizerPage(QWidget):
             if self.state.scan_mode is ScanMode.RECONCILE:
                 self._show_error("预览刷新已取消。")
                 return
-            if self.state.scan_mode is ScanMode.APPEND:
-                self._show_error("追加预览已取消；当前预览保持不变。")
-                return
             if self.state.preview is not None:
-                self._show_error("扫描已取消；当前预览保持不变。")
+                action = "添加" if self.state.scan_mode is ScanMode.APPEND else "扫描"
+                self._set_feedback(f"{action}已取消，当前预览保持不变。", "info")
+                self._set_operation_progress("")
                 return
             # With no previous collection, retain the existing useful behavior
             # of showing completed rows from a cancelled replace scan.
@@ -834,7 +840,7 @@ class OrganizerPage(QWidget):
                                 merge_previews(self.state.preview, preview), recheck_ready=True))
             except Exception:
                 logger.exception("Could not re-evaluate appended Organizer plans")
-                self._show_error("追加计划无法重新检查；当前预览保持不变，请重试。")
+                self._show_error("无法检查新增项目。")
                 return
             self.preview_model.append_preview(combined)
             self._table_selection_changed()
@@ -847,27 +853,15 @@ class OrganizerPage(QWidget):
             self._commit_preview(preview, reconcile=self.state.scan_mode is ScanMode.RECONCILE)
 
         if self.state.scan_mode is ScanMode.RECONCILE:
-            unmatched = self.state.completed_targets.difference(self.state.row_keys)
+            unmatched = (
+                self.state.completed_targets.intersection(self.state.review_scope)
+                .difference(self.state.row_keys)
+            )
             if unmatched:
                 logger.warning("Completed rename targets absent from refreshed preview: %s",
                                sorted(unmatched))
-            if self.state.reconciliation_origin is BusyOperation.UNDO:
-                undone = self.state.reconciliation_undo_result
-                assert undone is not None
-                message = f"撤销已恢复 {undone.success_count} 项，预览已刷新。"
-                if undone.status.name == "UNDO_PARTIAL":
-                    message += (f" 失败 {undone.failed_count} 项，"
-                                f"剩余可撤销 {undone.pending_count} 项。")
-            else:
-                result = self.state.last_execution_result
-                count = result.success_count if result is not None else 0
-                message = f"已完成 {count} 项，预览已刷新。"
-                if result is not None and result.status.name in {"PARTIAL", "FAILED"}:
-                    message += (f" 本次失败 {result.failed_count} 项，"
-                                f"未执行 {result.not_executed_count} 项。")
-            self._set_feedback(message, "success")
-            self._set_operation_progress("")
-            return
+            if result_info := self._reconciliation_result():
+                self._show_operation_feedback(result_info, missing=len(unmatched))
 
         self._set_operation_progress("")
 
@@ -959,39 +953,41 @@ class OrganizerPage(QWidget):
         self._update_action_hint()
         self._update_bulk_controls()
 
+    def _reconciliation_result(self) -> RenameExecutionResult | UndoResult | None:
+        if self.state.reconciliation_origin is BusyOperation.UNDO:
+            return self.state.reconciliation_undo_result
+        return self.state.last_execution_result
+
+    def _show_operation_feedback(
+        self, result: RenameExecutionResult | UndoResult, *, missing: int = 0,
+    ) -> None:
+        feedback = operation_feedback(result)
+        message, state = feedback.message, feedback.state
+        if missing:
+            message += f" · 刷新后未找到 {missing} 个目标"
+            if state == "success":
+                state = "warning"
+        saved = (
+            result.transaction is not None and not result.transaction.unresolved
+            and result.transaction.status is result.status
+        )
+        self._set_feedback(
+            message, state,
+            transaction_id=result.transaction_id if saved and state != "success" else None,
+        )
+
     @Slot(object)
     def _show_execution_result(self, value: object) -> None:
         result = cast(RenameExecutionResult, value)
         self.state.last_execution_result = result
         self._invalidate_preview(PreviewStaleReason.FILESYSTEM_CHANGED)
-        if result.status.name == "COMPLETED":
-            self._set_feedback(
-                f"重命名完成：成功 {result.success_count}，失败 {result.failed_count}。 "
-                f"当前预览已失效，请重新扫描。",
-                "success",
-            )
-        elif result.status.name == "PARTIAL":
-            self._set_feedback(
-                f"重命名未全部完成：成功 {result.success_count}，失败 {result.failed_count}，"
-                f"未执行 {result.not_executed_count}。已停止后续操作。"
-                " 可以从最近事务尝试撤销已经成功的修改。",
-                "error",
-            )
-        elif result.status.name == "RECOVERY_REQUIRED":
-            self._set_feedback(
-                "文件夹与重命名记录可能不一致。"
-                "请在历史中核对位置。",
-                "error",
-            )
-        else:
-            self._show_error(result.error or "重命名未执行。")
         self._refresh_recent_transaction()
         if (not self._journal_unavailable and self.state.unresolved_transaction_id is None
                 and self.state.prepare_reconciliation(result)):
-            self._set_feedback(
-                f"重命名完成 {result.success_count} 项，正在刷新预览…", "success")
             if self._thread is None:
                 self.retry_refresh()
+        else:
+            self._show_operation_feedback(result)
 
     @Slot()
     def retry_refresh(self) -> None:
@@ -1009,20 +1005,7 @@ class OrganizerPage(QWidget):
     def _show_undo_result(self, value: object) -> None:
         result = cast(UndoResult, value)
         self.state.last_undo_result = result
-        if result.status.name == "UNDONE":
-            self._set_feedback(
-                f"撤销完成：恢复 {result.success_count} 个目录。",
-                "success",
-            )
-        elif result.status.name == "UNDO_PARTIAL":
-            self._show_error(
-                f"撤销未全部完成：成功 {result.success_count}，失败 {result.failed_count}。"
-                " 已停止后续撤销操作。"
-            )
-        elif result.status.name == "RECOVERY_REQUIRED":
-            self._show_error("撤销状态需要恢复；请不要立即重新执行。")
-        else:
-            self._show_error(result.error or "撤销未执行。")
+        self._show_operation_feedback(result)
         self._refresh_recent_transaction()
 
         previously_undone = self._undo_successes_before_attempt
@@ -1030,9 +1013,9 @@ class OrganizerPage(QWidget):
         self._reconcile_undo_result(result, previously_undone)
 
     def _reconcile_undo_result(self, result: UndoResult, previously_undone: frozenset[int]) -> None:
-        relevant = self.state.undo_affects_preview(result)
-        if (relevant and not self._journal_unavailable
-                and self.state.unresolved_transaction_id is None
+        if not self.state.undo_affects_preview(result):
+            return
+        if (not self._journal_unavailable and self.state.unresolved_transaction_id is None
                 and self.state.prepare_undo_reconciliation(
                     result, previously_undone=previously_undone)):
             if self.state.preview is not None:
@@ -1040,17 +1023,17 @@ class OrganizerPage(QWidget):
             # The old preview cannot authorize mutation while either worker finishes.
             if self.state.reconciliation_pending:
                 self._invalidate_preview(PreviewStaleReason.FILESYSTEM_CHANGED)
-                self._set_feedback(
-                    "撤销完成，正在刷新预览…" if result.status.name == "UNDONE"
-                    else "撤销未全部完成，正在刷新预览…", "success")
                 if self._thread is None:
                     self.retry_refresh()
-        elif relevant and (result.status.name == "RECOVERY_REQUIRED"
-                           or (result.transaction is not None and result.transaction.unresolved)
-                           or (result.status.name in {"UNDONE", "UNDO_PARTIAL"}
-                               and any(op.undo_status is UndoStatus.SUCCESS
-                                       and op.sequence not in previously_undone
-                                       for op in result.operations))):
+            return
+
+        finalized = result.status in {TransactionStatus.UNDONE, TransactionStatus.UNDO_PARTIAL}
+        changed = finalized and any(
+            op.undo_status is UndoStatus.SUCCESS and op.sequence not in previously_undone
+            for op in result.operations
+        )
+        if (changed or result.status is TransactionStatus.RECOVERY_REQUIRED
+                or (result.transaction is not None and result.transaction.unresolved)):
             self.state.reconciliation_root = None
             self.state.reconciliation_pending = False
             self._invalidate_preview(PreviewStaleReason.FILESYSTEM_CHANGED)
@@ -1156,7 +1139,10 @@ class OrganizerPage(QWidget):
         if self.state.scan_mode is ScanMode.RECONCILE:
             self.state.reconciliation_pending = False
             self._invalidate_preview(PreviewStaleReason.REFRESH_FAILED)
-            self._set_feedback(message, "error")
+            result = self._reconciliation_result()
+            self._set_feedback(
+                message, "error", transaction_id=result.transaction_id if result else None,
+            )
             return
         if self._worker is not None and self.state.preview is not None:
             message = f"{message} 当前预览保持不变。"
@@ -1332,7 +1318,7 @@ class OrganizerPage(QWidget):
             logger.exception("Could not re-evaluate surviving Organizer plans")
             self._update_summary(self.state.preview)
             self._invalidate_preview(PreviewStaleReason.FILESYSTEM_CHANGED)
-            self._show_error("项目已移除，但剩余计划无法重新检查；请重新扫描。")
+            self._show_error("项目已移除。其余项目需要重新扫描。")
             return
         self.preview_model.reevaluate_preview(replanned)
         self._set_feedback(f"已从预览移除 {len(rows)} 项", "success")
@@ -1372,6 +1358,11 @@ class OrganizerPage(QWidget):
         if self._select_context_row(pos):
             self.lookup_action.setEnabled(bool(self.state.plans[self.table.currentIndex().row()].work_code))
             self.preview_menu.popup(self.table.viewport().mapToGlobal(pos))
+
+    @Slot()
+    def _view_result_transaction(self) -> None:
+        if self._feedback_transaction_id is not None:
+            self.view_transaction_requested.emit(self._feedback_transaction_id)
 
     @Slot()
     def _view_unresolved_transaction(self) -> None:
@@ -1705,33 +1696,25 @@ class OrganizerPage(QWidget):
                 "重命名记录不可用",
                 f"{message}已暂停重命名和撤销。",
             )
-        elif (self.state.reconciliation_root is not None and self.is_busy()
-              and self.state.scan_mode is ScanMode.RECONCILE):
-            undo = self.state.reconciliation_origin is BusyOperation.UNDO
-            result = (self.state.reconciliation_undo_result if undo
-                      else self.state.last_execution_result)
-            count = result.success_count if result is not None else 0
-            title = f"重命名完成 {count} 项，正在刷新预览…"
-            if undo:
-                title = ("撤销完成，正在刷新预览…" if result is not None
-                         and result.status.name == "UNDONE"
-                         else "撤销未全部完成，正在刷新预览…")
-            self.status_banner.show_status(
-                BannerState.INFO, title,
-                ("当前列表为撤销前的预览" if undo else "当前列表为执行前的预览")
-                + "。")
-        elif self.state.stale:
-            if self.state.reconciliation_root is not None:
-                title = "重命名已完成，但预览刷新失败。"
-                if self.state.reconciliation_origin is BusyOperation.UNDO:
-                    undone = self.state.reconciliation_undo_result
-                    title = ("撤销未全部完成，且预览刷新失败。" if undone is not None
-                             and undone.status.name == "UNDO_PARTIAL"
-                             else "撤销已完成，但预览刷新失败。")
+        elif self.state.reconciliation_root is not None:
+            result = self._reconciliation_result()
+            feedback = operation_feedback(result) if result else None
+            title = feedback.title if feedback else "操作结束"
+            if self.state.reconciliation_pending:
+                previous = "撤销前" if isinstance(result, UndoResult) else "执行前"
                 self.status_banner.show_status(
-                    BannerState.STALE, title,
-                    "请重试刷新，或重新扫描目录。")
-                return
+                    BannerState.INFO if not feedback or feedback.state == "success"
+                    else BannerState.WARNING,
+                    f"{title}，正在刷新预览…", f"当前列表为{previous}的预览。",
+                )
+            elif self.state.stale:
+                self.status_banner.show_status(
+                    BannerState.STALE, f"{title}，预览刷新失败。",
+                    "可重试刷新，或重新扫描目录。",
+                )
+            else:
+                self.status_banner.clear_status()
+        elif self.state.stale:
             if self.state.stale_reason is PreviewStaleReason.SETTINGS_CHANGED:
                 title = "命名设置已更改"
                 message = "重新扫描后即可继续整理。"
@@ -1746,21 +1729,27 @@ class OrganizerPage(QWidget):
             self.status_banner.clear_status()
 
     def _set_operation_progress(self, message: str) -> None:
-        self._operation_message = message
         self.progress_label.setText(message)
         self.progress_label.setVisible(bool(message))
 
-    def _set_feedback(self, message: str, state: str = "success") -> None:
+    def _set_feedback(
+        self, message: str, state: str = "success", *, transaction_id: str | None = None,
+    ) -> None:
         self._feedback_timer.stop()
+        self._feedback_transaction_id = transaction_id
+        self.result_details_button.setVisible(transaction_id is not None)
         self.status_label.setProperty("state", state)
         self.status_label.setText(message)
         self.status_label.setAccessibleDescription(message)
         self._refresh_status_style()
         self.status_label.show()
-        self._feedback_timer.start()
+        if transaction_id is None:
+            self._feedback_timer.start()
 
     def _clear_feedback(self) -> None:
         self._feedback_timer.stop()
+        self._feedback_transaction_id = None
+        self.result_details_button.hide()
         self.status_label.clear()
         self.status_label.setAccessibleDescription("")
         self.status_label.hide()

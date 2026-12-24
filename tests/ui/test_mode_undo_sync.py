@@ -301,7 +301,7 @@ def test_quick_rename_then_full_mode_undo_needs_no_restart(
         preview = cast(OrganizerPreview, full.organizer_page.preview)
         assert [plan.source_path for plan in preview.plans] == [source]
         assert not full.organizer_page.preview_stale
-        assert "设置变化失效" not in full.organizer_page.status_label.text()
+        assert "命名设置已更改" not in full.organizer_page.status_label.text()
     finally:
         full.close()
         lightweight.close()
@@ -348,9 +348,9 @@ def test_existing_full_preview_becomes_filesystem_stale_after_quick_undo(
         assert organizer.preview is not None
         assert organizer.preview_stale
         assert organizer.preview_stale_reason is PreviewStaleReason.FILESYSTEM_CHANGED
-        assert "设置变化失效" not in organizer.status_label.text()
+        assert "命名设置已更改" not in organizer.status_label.text()
         organizer._handle_drop_paths((source,))
-        assert "文件系统变化失效" in organizer.status_label.text()
+        assert "文件夹已发生变化" in organizer.status_label.text()
     finally:
         full.close()
         lightweight.close()
