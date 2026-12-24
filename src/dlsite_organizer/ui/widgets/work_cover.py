@@ -33,8 +33,13 @@ class WorkCover(QLabel):
         self.setPixmap(image)
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        if self.text() == "":
-            super().paintEvent(event)
+        if not self.text():
+            with QPainter(self) as painter:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                clip = QPainterPath()
+                clip.addRoundedRect(QRectF(self.rect()), 8, 8)
+                painter.setClipPath(clip)
+                painter.drawPixmap(0, 0, self.pixmap())
             return
 
         with QPainter(self) as painter:

@@ -56,6 +56,7 @@ from dlsite_organizer.domain.work_code import (
 from dlsite_organizer.services.bonus_search import (
     DEFAULT_RANGE_END,
     BonusPair,
+    BonusRange,
     BonusSearchRequest,
     BonusSearchResult,
     bonus_range_count,
@@ -534,7 +535,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             widget.setMinimumWidth(76)
             digits_width = widget.fontMetrics().horizontalAdvance("-9999999999")
             widget.setMaximumWidth(max(96, digits_width + 24))
-            widget.editingFinished.connect(self._update_bonus_range_hint)
+            widget.textChanged.connect(self._update_bonus_range_hint)
         self.bonus_end.textChanged.connect(self._sync_bonus_slider)
         self.bonus_search_button = QPushButton("查找特典 RJ")
         set_button_role(self.bonus_search_button, ButtonRole.SECONDARY)
@@ -552,7 +553,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.bonus_range_label = _value_label()
         self.bonus_coverage_label = _value_label()
         self.bonus_coverage_label.setToolTip(
-            "根据 494 对已知 RJ 编号估算，表示落在所选范围内的样本占比。"
+            "根据 494 对已知本体与特典的编号间隔估算。"
+            f"样本中最大的正向间隔为 {MAX_COVERAGE_OFFSET:,}，实际间隔可能更大。"
         )
         self.bonus_budget_hint = _value_label()
         self.bonus_range_progress = _value_label()
@@ -659,7 +661,6 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             end = self.bonus_range.end_offset()
         end = max(1, min(end, SLIDER_MAX_END))
         self.bonus_end.setText(f"{max(1, min(end + step, SLIDER_MAX_END)):+d}")
-        self._update_bonus_range_hint()
 
     def _sync_bonus_slider(self, text: str) -> None:
         try:
@@ -677,25 +678,25 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             return
         try:
             first, last = offsets = self._selected_bonus_offsets()
-            count = bonus_range_count(self._current_result.work.workno, offsets)
+            selection = BonusRange.from_offsets(self._current_result.work.workno, offsets)
         except ValueError as exc:
             self.bonus_range_label.setText(str(exc))
             self._update_bonus_search_action()
             return
-        target = (f"搜索本体 RJ 后方 {last:,} 个编号" if first == 1
-                  else f"目标范围 RJ {first:+,} ～ {last:+,}（{count:,} 个编号，跳过本体）")
-        self.bonus_range_label.setText(target)
+        count = len(selection)
+        start, end = selection.endpoints
+        interval = start if count == 1 else f"{start} – {end}"
+        exclusion = "，已跳过本体" if first < 0 < last else ""
+        self.bonus_range_label.setText(f"{interval}  ·  {count:,} 个编号{exclusion}")
         estimate = estimate_bonus_coverage(offsets)
         if estimate is None:
-            coverage = "暂无可靠的覆盖率估算"
+            coverage = "暂无该区间的样本估算"
         elif first <= MIN_KNOWN_NEGATIVE_OFFSET and last >= MAX_COVERAGE_OFFSET:
-            coverage = "历史样本覆盖：100%（已知样本）"
+            coverage = "覆盖全部已知历史样本"
         else:
-            coverage = f"历史编号覆盖参考：约 {estimate:.1f}%"
+            coverage = f"约覆盖 {estimate:.1f}% 的历史样本"
             if first < 0:
-                coverage += "（未计入负向贡献）"
-        if last >= MAX_COVERAGE_OFFSET and first > MIN_KNOWN_NEGATIVE_OFFSET:
-            coverage += "\n已达到历史样本最大正向差值；仍可能发现样本外特典。"
+                coverage += "（仅估算本体之后的编号）"
         self.bonus_coverage_label.setText(coverage)
         self.bonus_coverage_label.show()
         if count > DEFAULT_RANGE_END:
@@ -705,7 +706,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         if scan is not None and scan.offsets != offsets:
             overlap = sum(first <= offset <= last for offset in scan.verified_offsets)
             self.bonus_range_progress.setText(
-                f"当前区间与上次搜索重叠的已核验编号有 {overlap:,} 个"
+                f"本次范围内已有 {overlap:,} 个编号核验过"
             )
             self.bonus_range_progress.show()
         self._update_bonus_search_action()

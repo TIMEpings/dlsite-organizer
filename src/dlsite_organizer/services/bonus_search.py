@@ -251,7 +251,9 @@ def _rj(value: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class _BonusRange:
+class BonusRange:
+    """A lazy, validated interval of RJ numbers excluding the main work."""
+
     base: int
     first: int
     last: int
@@ -259,7 +261,7 @@ class _BonusRange:
     legacy_widths: bool
 
     @classmethod
-    def from_offsets(cls, main: str, offsets: tuple[int, int]) -> _BonusRange:
+    def from_offsets(cls, main: str, offsets: tuple[int, int]) -> BonusRange:
         first, last = offsets
         if type(first) is not int or type(last) is not int or first > last:
             raise ValueError("RJ 偏移须为整数，且起点须小于或等于终点。")
@@ -311,13 +313,13 @@ class _BonusRange:
 
 
 def bonus_range_count(main: str, offsets: tuple[int, int]) -> int:
-    return len(_BonusRange.from_offsets(main, offsets))
+    return len(BonusRange.from_offsets(main, offsets))
 
 
 def bonus_range_worknos(main: str, offsets: tuple[int, int] | None) -> Iterable[str]:
     if offsets is None:
         return ()
-    return _BonusRange.from_offsets(main, offsets)
+    return BonusRange.from_offsets(main, offsets)
 
 
 def _translated(info: TranslationInfoSource | None, code: str) -> bool:
@@ -482,7 +484,7 @@ class BonusSearchService:
     ) -> BonusSearchResult:
         main = _rj(request.main_workno)
         range_codes = (
-            _BonusRange.from_offsets(main, request.offsets) if request.offsets is not None else None
+            BonusRange.from_offsets(main, request.offsets) if request.offsets is not None else None
         )
         manual = _rj(request.candidate_workno) if request.candidate_workno.strip() else None
         if manual and int(manual[2:]) == int(main[2:]):

@@ -483,6 +483,25 @@ def test_lookup_page_verifies_known_bonus_after_regular_lookup(qapp: QApplicatio
     page.close()
 
 
+def test_bonus_interval_excludes_the_main_work_and_formats_legacy_numbers(qapp):
+    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
+    work = Work(workno="RJ999999", title="Main")
+    try:
+        page._show_result(LookupResult(work=work, formatted_name=work.title))
+        page.bonus_start.setText("-1")
+        page.bonus_end.setText("+1")
+        assert "RJ999998" in page.bonus_range_label.text()
+        assert "RJ01000000" in page.bonus_range_label.text()
+        assert "2 个编号" in page.bonus_range_label.text()
+        assert "跳过本体" in page.bonus_range_label.text()
+        page.bonus_end.setText("0")
+        assert "RJ999998" in page.bonus_range_label.text()
+        assert "RJ999999" not in page.bonus_range_label.text()
+        assert "1 个编号" in page.bonus_range_label.text()
+    finally:
+        page.close()
+
+
 def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path):
     monkeypatch.setattr(bonus_search, "BONUS_REQUEST_INTERVAL", 0.0)
     main, bonus = "RJ01741384", "RJ01741449"
@@ -587,7 +606,7 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     assert page.bonus_end.text() == "+100"
     assert not page.bonus_panel.findChildren(QSpinBox)
     assert "494" not in page.bonus_coverage_label.text()
-    assert "历史编号覆盖参考：约 30.8%" in page.bonus_coverage_label.text()
+    assert "30.8%" in page.bonus_coverage_label.text()
     page.bonus_range.setValue(page.bonus_range.value() + 3)
     assert page.bonus_end.text() == "+100"  # Near the recommended stop.
     QTest.keyClick(page.bonus_range, Qt.Key.Key_Right)
@@ -595,7 +614,9 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     page.bonus_end.setText("+5001")
     page.bonus_end.editingFinished.emit()
     assert page._selected_bonus_offsets() == (1, 5001)
-    assert "后方 5,001 个编号" in page.bonus_range_label.text()
+    assert "5,001 个编号" in page.bonus_range_label.text()
+    assert "RJ01741385" in page.bonus_range_label.text()
+    assert "RJ01746385" in page.bonus_range_label.text()
     page.bonus_end.setText("+100")
     page.bonus_end.editingFinished.emit()
 
@@ -635,11 +656,11 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     page.bonus_end.setText("+100")
     page.bonus_end.editingFinished.emit()
     assert "分次搜索" in page.bonus_budget_hint.text()
-    assert "未计入负向贡献" in page.bonus_coverage_label.text()
-    assert "重叠的已核验编号有 1 个" in page.bonus_range_progress.text()
+    assert "仅估算本体之后" in page.bonus_coverage_label.text()
+    assert "已有 1 个编号核验过" in page.bonus_range_progress.text()
     page.bonus_end.setText("-1")
     page.bonus_end.editingFinished.emit()
-    assert "暂无可靠" in page.bonus_coverage_label.text()
+    assert "暂无该区间" in page.bonus_coverage_label.text()
     page.bonus_end.setText("+")
     page.bonus_end.editingFinished.emit()
     assert "有效" in page.bonus_range_label.text()
@@ -648,7 +669,7 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     assert "起点须小于或等于终点" in page.bonus_range_label.text()
     page.bonus_end.setText("+40001")
     page.bonus_end.editingFinished.emit()
-    assert "历史编号覆盖参考：约 91.3%" in page.bonus_coverage_label.text()
+    assert "91.3%" in page.bonus_coverage_label.text()
     assert page._selected_bonus_offsets() == (-50, 40001)
     assert page.bonus_range.value() == page.bonus_range.maximum()
     page.bonus_range.triggerAction(page.bonus_range.SliderAction.SliderPageStepSub)
@@ -657,14 +678,13 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     page.bonus_start.setText("+1")
     page.bonus_end.setText("+200000")
     page.bonus_end.editingFinished.emit()
-    assert "历史编号覆盖参考：约 99.8%" in page.bonus_coverage_label.text()
-    assert "已达到历史样本最大正向差值" in page.bonus_coverage_label.text()
-    assert "仍可能发现样本外特典" in page.bonus_coverage_label.text()
+    assert "99.8%" in page.bonus_coverage_label.text()
+    assert "172,074" in page.bonus_coverage_label.toolTip()
     assert page._selected_bonus_offsets() == (1, 200000)
     page.bonus_start.setText("-18545")
     page.bonus_end.setText("+200000")
     page.bonus_end.editingFinished.emit()
-    assert "历史样本覆盖：100%（已知样本）" in page.bonus_coverage_label.text()
+    assert "全部已知历史样本" in page.bonus_coverage_label.text()
     page.bonus_start.setText("+1")
     assert len(calls) == 20
     calls.clear()
@@ -674,7 +694,7 @@ def test_lookup_campaign_and_default_range_discovery(qapp, monkeypatch, tmp_path
     wait_for_page()
     assert len(calls) == 20
     assert calls[0] == list(bonus_search.bonus_range_worknos(main, (101, 105)))
-    assert "历史编号覆盖参考：约 91.3%" in page.bonus_coverage_label.text()
+    assert "91.3%" in page.bonus_coverage_label.text()
     assert "已核验 1 / 40,000 个编号" in rendered_text(page.bonus_output)
     assert page.bonus_end.text() == "+40000"
     calls.clear()
