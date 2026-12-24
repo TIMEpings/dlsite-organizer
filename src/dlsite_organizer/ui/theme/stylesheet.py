@@ -194,6 +194,15 @@ QSlider#lookupBonusRange::handle:horizontal {{
 }}
 QSlider#lookupBonusRange::handle:horizontal:hover {{ border-color: {colors.accent_hover}; }}
 QSlider#lookupBonusRange::handle:horizontal:disabled {{ border-color: {colors.text_muted}; }}
+QToolButton#organizerDetailLookup {{
+  color: {colors.accent};
+  border: 1px solid transparent;
+  border-radius: {Shape.CONTROL_RADIUS}px;
+  padding: 3px 6px;
+}}
+QToolButton#organizerDetailLookup:hover {{ background: {colors.surface_secondary}; }}
+QToolButton#organizerDetailLookup:pressed {{ background: {colors.selection}; }}
+QToolButton#organizerDetailLookup:focus {{ border-color: {colors.focus}; }}
 #lookupSecondaryText {{
   color: {colors.text_secondary};
 }}

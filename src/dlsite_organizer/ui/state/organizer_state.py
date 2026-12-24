@@ -71,6 +71,7 @@ class OrganizerState:
     last_execution_result: RenameExecutionResult | None = None
     last_undo_result: UndoResult | None = None
     completed_targets: set[str] = field(default_factory=set, init=False)
+    _failed_sources: dict[str, str] = field(default_factory=dict, init=False, repr=False)
     reconciliation_root: Path | None = field(default=None, init=False)
     reconciliation_pending: bool = field(default=False, init=False)
     reconciliation_origin: BusyOperation | None = field(default=None, init=False)
@@ -79,6 +80,16 @@ class OrganizerState:
     def completed(self, row: int) -> bool:
         return (self.plans[row].status is RenamePlanStatus.UNCHANGED
                 and self.row_keys[row] in self.completed_targets)
+
+    def previous_failure(self, row: int) -> str | None:
+        return self._failed_sources.get(self.row_keys[row])
+
+    def retryable(self, row: int) -> bool:
+        return (
+            self.row_keys[row] in self._failed_sources
+            and self.plans[row].status is RenamePlanStatus.READY
+            and self.preview_current and not self.mutation_blocked
+        )
 
     def prepare_reconciliation(self, result: RenameExecutionResult) -> bool:
         """Capture only finalized, confirmed mutation facts in this review root."""
@@ -94,10 +105,15 @@ class OrganizerState:
                        for op in result.operations)):
             return False
         root_key = normalized_path_identity(root)
-        successful = {
-            _source_identity(root, root_key, op.source_path): op.target_path
-            for op in result.operations if op.status is ExecutionStatus.SUCCESS
-        }
+        successful: dict[str, Path] = {}
+        for op in result.operations:
+            if op.status is ExecutionStatus.SUCCESS:
+                source = _source_identity(root, root_key, op.source_path)
+                successful[source] = op.target_path
+                self._failed_sources.pop(source, None)
+            elif op.status in {ExecutionStatus.FAILED, ExecutionStatus.PRECONDITION_FAILED}:
+                source = _source_identity(root, root_key, op.source_path)
+                self._failed_sources[source] = op.error or result.error or "重命名失败"
         self.review_scope = remap_review_scope(self.review_scope, root, root_key, successful)
         self.completed_targets.update(_source_identity(root, root_key, target)
                                       for target in successful.values())
@@ -278,6 +294,7 @@ class OrganizerState:
         self._checked.difference_update(self.row_keys[first:last + 1])
         for key in self.row_keys[first:last + 1]:
             self.review_scope.pop(key, None)
+            self._failed_sources.pop(key, None)
         self.row_keys = self.row_keys[:first] + self.row_keys[last + 1:]
         self.preview = replace(
             self.preview, plans=self.plans[:first] + self.plans[last + 1:]
@@ -302,6 +319,7 @@ class OrganizerState:
     def _clear_review_session(self) -> None:
         self.review_scope.clear()
         self.completed_targets.clear()
+        self._failed_sources.clear()
         self.reconciliation_root = None
         self.reconciliation_pending = False
         self.reconciliation_origin = None

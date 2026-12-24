@@ -734,7 +734,8 @@ def test_current_row_detail_remains_inspectable_when_preview_is_stale(
 
     assert page.state.current_key == page.state.row_keys[0]
     assert page.detail_title_label.text() == "Preview Title"
-    assert page.detail_metadata_label.text() == "作品编号：RJ01609020 · 社团：Circle"
+    assert "RJ01609020" in page.detail_summary_label.text()
+    assert page.detail_metadata_label.text() == "Circle"
     assert page.detail_source_path.text() == str(source)
     assert page.detail_target_path.text() == str(preview.plans[0].target_path)
 

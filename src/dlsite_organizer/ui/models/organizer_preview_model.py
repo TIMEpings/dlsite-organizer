@@ -79,7 +79,7 @@ class OrganizerPreviewModel(QAbstractTableModel):
             return plan.proposed_name or "—"
         if role == Qt.ItemDataRole.ToolTipRole:
             if column in (0, 1):
-                detail = "\n".join(line for line in plan_diagnostics(plan).splitlines()
+                detail = "\n".join(line for line in self.diagnostics(row).splitlines()
                                    if line != self.status_label(row))
                 # Concise diagnostics only; the detail pane keeps the full text.
                 return "\n".join(detail.splitlines()[:3])[:300] if detail else None
@@ -91,7 +91,7 @@ class OrganizerPreviewModel(QAbstractTableModel):
                 return plan.current_name
             return plan.proposed_name
         if role == Qt.ItemDataRole.AccessibleTextRole and column in (0, 1):
-            return f"{self.status_label(row)}。原因：{plan_diagnostics(plan)}"
+            return "。".join(filter(None, (self.status_label(row), self.diagnostics(row))))
         if role == Qt.ItemDataRole.TextAlignmentRole:
             if column == 0:
                 return Qt.AlignmentFlag.AlignCenter
@@ -155,8 +155,18 @@ class OrganizerPreviewModel(QAbstractTableModel):
             self.checked_changed.emit()
 
     def status_label(self, row: int) -> str:
-        return ("已完成" if self.state.completed(row)
-                else plan_status_label(self.state.plans[row].status))
+        if self.state.completed(row):
+            return "已完成"
+        if self.state.retryable(row):
+            return "可重试"
+        return plan_status_label(self.state.plans[row].status)
+
+    def diagnostics(self, row: int) -> str:
+        current = plan_diagnostics(self.state.plans[row])
+        previous = self.state.previous_failure(row)
+        if previous:
+            return "\n".join(filter(None, (current, f"上次失败　{previous}")))
+        return current
 
     def replace_preview(self, preview: OrganizerPreview, *, reconcile: bool = False) -> None:
         self.beginResetModel()

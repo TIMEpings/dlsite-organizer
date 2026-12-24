@@ -222,6 +222,19 @@ def test_deterministic_partial_success_replans_failed_and_unattempted(qapp, revi
     assert page.status_label.property("state") == "warning"
     assert "已重命名 1 项" in page.status_label.text()
     assert "失败 1 项" in page.status_label.text() and "未执行 1 项" in page.status_label.text()
+    failed_row = next(
+        row for row, plan in enumerate(page.state.plans)
+        if plan.source_path == result.operations[1].source_path
+    )
+    assert page.preview_model.status_label(failed_row) == "可重试"
+    assert not page.state.checked(failed_row)
+    page.table.selectRow(failed_row)
+    assert "controlled second operation failure" in page.detail_diagnostics.toPlainText()
+    assert not page.detail_lookup_button.isHidden()
+    ambiguous = next(row for row, plan in enumerate(page.state.plans) if not plan.work_code)
+    page.table.selectRow(ambiguous)
+    assert page.detail_lookup_button.isHidden() and not page.lookup_action.isEnabled()
+
     history = RenameHistoryPage(RenameHistoryService(journal))
     try:
         page.view_transaction_requested.connect(history.open_transaction)
@@ -236,6 +249,16 @@ def test_deterministic_partial_success_replans_failed_and_unattempted(qapp, revi
         wait_for_paths(history)
     finally:
         history.close()
+
+    assert page.state.set_checked(failed_row, True)
+    retry = _executor.execute(root, page.selected_ready_plans(), confirmed=True)
+    assert retry.success_count == 1 and retry.status is TransactionStatus.COMPLETED
+    page._show_execution_result(retry)
+    wait_for_scan_idle(qapp, page)
+    assert not page.status_label.isHidden() and page.result_details_button.isHidden()
+    assert page.status_label.property("state") == "success"
+    assert sum(page.state.completed(row) for row in range(len(page.state.plans))) == 2
+    assert not any(page.state.previous_failure(row) for row in range(len(page.state.plans)))
 
 
 def test_first_rename_fails_then_refresh_fails_and_is_retried(qapp, review):

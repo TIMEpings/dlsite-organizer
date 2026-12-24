@@ -263,8 +263,10 @@ class OrganizerStatusDelegate(OrganizerTextDelegate):
         mark, mark_color = self._mark(plan)
         if model.state.completed(index.row()):
             mark, mark_color = "completed", QColor(LIGHT_COLORS.success)
+        elif model.state.retryable(index.row()):
+            mark, mark_color = "warning", QColor(LIGHT_COLORS.warning)
         status = model.status_label(index.row())
-        has_warning = self.additional_warning_marker(plan)
+        has_warning = mark != "warning" and self.additional_warning_marker(plan)
         rect = option.rect.adjusted(8, 0, -5, 0)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         foreground = option.palette.color(

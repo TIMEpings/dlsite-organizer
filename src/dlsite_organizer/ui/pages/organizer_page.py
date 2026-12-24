@@ -67,10 +67,7 @@ from dlsite_organizer.ui.delegates.organizer_delegates import (
     OrganizerWorkDelegate,
 )
 from dlsite_organizer.ui.formatting import local_datetime
-from dlsite_organizer.ui.models.organizer_preview_model import (
-    OrganizerPreviewModel,
-    plan_diagnostics,
-)
+from dlsite_organizer.ui.models.organizer_preview_model import OrganizerPreviewModel
 from dlsite_organizer.ui.organizer_feedback import operation_feedback
 from dlsite_organizer.ui.state.organizer_state import (
     BusyOperation,
@@ -469,6 +466,13 @@ class OrganizerPage(QWidget):
         )
         detail_header.addWidget(self.detail_toggle)
         detail_header.addWidget(self.detail_summary_label, 1)
+        self.detail_lookup_button = QToolButton()
+        self.detail_lookup_button.setDefaultAction(self.lookup_action)
+        self.detail_lookup_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.detail_lookup_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.detail_lookup_button.setObjectName("organizerDetailLookup")
+        self.detail_lookup_button.setAutoRaise(True)
+        detail_header.addWidget(self.detail_lookup_button)
         detail_layout.addLayout(detail_header)
 
         self.detail_content = QWidget(self.detail_panel)
@@ -1356,7 +1360,6 @@ class OrganizerPage(QWidget):
 
     def _show_preview_menu(self, pos: QPoint) -> None:
         if self._select_context_row(pos):
-            self.lookup_action.setEnabled(bool(self.state.plans[self.table.currentIndex().row()].work_code))
             self.preview_menu.popup(self.table.viewport().mapToGlobal(pos))
 
     @Slot()
@@ -1505,25 +1508,32 @@ class OrganizerPage(QWidget):
             return
         self.detail_panel.show()
         plan = plans[row]
-        code = plan.work_code or "、".join(plan.work_codes) or "—"
-        title = plan.work.title if plan.work is not None else "作品元数据不可用"
-        maker = plan.work.maker_name if plan.work is not None else None
-        codes = "、".join(plan.work_codes) if plan.work_codes else code
-        metadata = f"作品编号：{codes}"
-        if maker:
-            metadata += f" · 社团：{maker}"
+        code = plan.work_code or "、".join(plan.work_codes) or "未识别到编号"
+        self.lookup_action.setEnabled(bool(plan.work_code))
+        self.detail_lookup_button.setVisible(bool(plan.work_code))
+        work = plan.work
+        title = work.title if work else plan.current_name
+        metadata = []
+        if work:
+            if work.maker_name:
+                metadata.append(work.maker_name)
+            if work.release_date:
+                metadata.append(work.release_date.isoformat())
+            if work.cvs:
+                metadata.append(f"CV　{'、'.join(work.cvs)}")
         status = self.preview_model.status_label(row)
         if plan.warnings and plan.status is RenamePlanStatus.READY:
             status += f" · 另有 {len(plan.warnings)} 条警告"
         self.detail_summary_label.setText(f"{code} · {status}")
         self.detail_title_label.setText(title)
-        self.detail_metadata_label.setText(metadata)
+        self.detail_metadata_label.setText(" · ".join(metadata))
+        self.detail_metadata_label.setVisible(bool(metadata))
         self.detail_source_path.set_path(str(plan.source_path))
         target = str(plan.target_path) if plan.target_path is not None else (
             plan.proposed_name or "未生成目标路径"
         )
         self.detail_target_path.set_path(target)
-        diagnostics = plan_diagnostics(plan)
+        diagnostics = self.preview_model.diagnostics(row)
         self.detail_diagnostics.setPlainText(diagnostics)
         self.detail_diagnostics.setVisible(bool(diagnostics))
 

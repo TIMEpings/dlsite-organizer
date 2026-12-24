@@ -353,7 +353,8 @@ def test_lookup_selected_work_and_return_to_the_same_preview(qapp, tmp_path):
     try:
         assert organizer.selected_ready_count() == 2
         organizer.table.selectRow(1)
-        organizer.lookup_action.trigger()
+        assert organizer.detail_lookup_button.isVisible()
+        QTest.keyClick(organizer.detail_lookup_button, Qt.Key.Key_Space)
         wait_until(qapp, lambda: not window.lookup_page.is_busy())
         assert provider.received_workno == "RJ000001"
         assert window.current_page is MainPage.LOOKUP
