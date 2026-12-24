@@ -172,8 +172,10 @@ QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{
   color: {colors.text_muted};
 }}
 #lookupIdentity QLabel#lookupFactCaption {{ color: {colors.text_secondary}; }}
-#lookupIdentity QLabel {{ font-size: 10.5pt; }}
-#lookupIdentity QLabel#lookupTitle {{ font-size: 14.5pt; font-weight: 600; }}
+#lookupIdentity QLabel, #lookupIdentity QTextBrowser, QTextBrowser#lookupFormattedName {{
+  font-size: 10.5pt;
+}}
+#lookupIdentity QTextBrowser#lookupTitle {{ font-size: 14.5pt; font-weight: 600; }}
 QSlider#lookupBonusRange {{ min-height: 22px; border: 1px solid transparent; }}
 QSlider#lookupBonusRange:focus {{ border: 1px solid {colors.focus}; border-radius: 5px; }}
 QSlider#lookupBonusRange::groove:horizontal {{
@@ -293,6 +295,15 @@ QTextEdit[wrapText="true"] {{
   min-height: 0;
   background: transparent;
 }}
+QTextBrowser#lookupFormattedName {{
+  background: {colors.background};
+  border: 1px solid {colors.border};
+  border-radius: {Shape.CONTROL_RADIUS}px;
+  padding: 9px 0 9px 12px;
+}}
+QTextBrowser#lookupFormattedName:hover {{ background: {colors.selection}; }}
+QTextBrowser#lookupFormattedName:focus {{ border-color: {colors.focus}; }}
+QTextBrowser#lookupFormattedName:focus:hover {{ background: {colors.surface_secondary}; }}
 #settingsPreviewLabel {{ color: {colors.text_primary}; font-weight: 600; }}
 #settingsErrorLabel {{ color: {colors.error}; }}
 #explorerRegistrationStatus {{

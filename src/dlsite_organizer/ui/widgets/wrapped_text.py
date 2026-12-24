@@ -36,7 +36,9 @@ class WrappedText(QTextBrowser):
 
     @Slot(QSizeF)
     def _fit(self, size: QSizeF) -> None:
-        self.setFixedHeight(max(self.fontMetrics().height(), ceil(size.height())) + 2)
+        margins = self.contentsMargins()
+        body = max(self.fontMetrics().height(), ceil(size.height())) + 2
+        self.setFixedHeight(body + margins.top() + margins.bottom())
 
 
 class WrappedLink(WrappedText):

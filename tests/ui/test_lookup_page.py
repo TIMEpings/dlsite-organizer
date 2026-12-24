@@ -486,19 +486,19 @@ def test_lookup_page_renders_rich_work_fields_and_separate_translation_attributi
 
     page._show_result(result)
 
-    assert page.maker_value.text() == "原作社团"
-    assert page.maker_id_value.text() == "RG01058997"
-    assert page.series_value.text() == "测试系列"
-    assert page.cvs_value.text() == "CV A、CV B"
-    assert page.tags_value.text() == "ASMR、标签"
-    assert page.language_value.text() == "简体中文（CHI_HANS）"
-    assert page.age_value.text() == "R18"
-    assert page.release_value.text() == "2026-08-24"
+    assert page.maker_value.toPlainText() == "原作社团"
+    assert page.maker_id_value.toPlainText() == "RG01058997"
+    assert page.series_value.toPlainText() == "测试系列"
+    assert page.cvs_value.toPlainText() == "CV A、CV B"
+    assert page.tags_value.toPlainText() == "ASMR、标签"
+    assert page.language_value.toPlainText() == "简体中文（CHI_HANS）"
+    assert page.age_value.toPlainText() == "R18"
+    assert page.release_value.toPlainText() == "2026-08-24"
     assert page.identity_frame.isAncestorOf(page.cvs_value)
     assert page.identity_frame.isAncestorOf(page.tags_value)
     assert not any(label.text() == "作品信息" for label in page.findChildren(QLabel))
     assert page.relation_attribution_value.text() == "翻译署名 (RG01001331)"
-    assert page.maker_value.text() != page.relation_attribution_value.text()
+    assert page.maker_value.toPlainText() != page.relation_attribution_value.text()
     assert not page.relation_frame.isHidden()
     page.close()
 
@@ -513,14 +513,14 @@ def test_lookup_page_renders_missing_rich_fields_as_dashes(qapp: QApplication) -
         )
     )
 
-    assert page.maker_value.text() == "—"
-    assert page.maker_id_value.text() == "—"
+    assert page.maker_value.toPlainText() == "—"
+    assert page.maker_id_value.toPlainText() == "—"
     assert page.maker_id_value.isHidden()
-    assert page.series_value.text() == "—"
-    assert page.cvs_value.text() == "—"
-    assert page.tags_value.text() == "—"
-    assert page.language_value.text() == "—"
-    assert page.age_value.text() == "未知"
+    assert page.series_value.toPlainText() == "—"
+    assert page.cvs_value.toPlainText() == "—"
+    assert page.tags_value.toPlainText() == "—"
+    assert page.language_value.toPlainText() == "—"
+    assert page.age_value.toPlainText() == "未知"
     assert page.relation_attribution_value.text() == "—"
     assert page.relation_frame.isHidden()
     page.close()
@@ -566,34 +566,46 @@ def test_copy_acknowledgement_does_not_replace_freshness(qapp: QApplication) -> 
     page.name_output.setFocus()
     page._copy_feedback_timer.setInterval(20)
     page.copy_name()
-    icon = page.name_output.copy_affordance
-    assert icon.text() == "✓"
+    icon = page.name_output.copy_button
+    assert icon.accessibleName() == "已复制"
     assert page.freshness_label.text() == "旧缓存"
     assert page.copy_feedback.text() == "已复制"
     assert QApplication.clipboard().text() == "[RJ01609020] 标题"
     wait_until(qapp, lambda: page.copy_feedback.text() == "")
     page.name_output.clearFocus()
-    assert icon.isVisible() and icon.text() == "⧉"
+    assert icon.isVisible() and icon.accessibleName() == "复制完整名称"
     assert page.freshness_label.text() == "旧缓存"
     page.close()
 
 
 def test_lookup_page_provider_text_is_plain_and_name_is_selectable(qapp: QApplication) -> None:
     page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    title = "<b>不应加粗</b> " + "很长的タイトル" * 15
-    name = "[RJ00000001] " + "Folder/" * 35
+    page.setStyleSheet(light_stylesheet())
+    page.resize(495, 640)
+    title = "<b>不应加粗</b> " + "N" * 168
+    name = "[RJ00000001]  " + "W" * 155
     page._show_result(
         LookupResult(
-            work=Work(workno="RJ00000001", title=title),
+            work=Work(workno="RJ00000001", title=title, maker_name="veryLongName" * 16),
             formatted_name=name,
         )
     )
-
-    assert page.title_value.text() == title
-    assert page.title_value.textFormat() == Qt.TextFormat.PlainText
-    assert page.name_output.text() == name
-    assert page.name_output.textFormat() == Qt.TextFormat.PlainText
-    assert page.name_output.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+    page.show()
+    assert QTest.qWaitForWindowExposed(page)
+    for width in (495, 790):
+        page.resize(width, 640)
+        qapp.processEvents()
+        assert page._scroll_area.horizontalScrollBar().maximum() == 0
+        for value in (page.title_value, page.name_output, page.maker_value):
+            assert not value.acceptRichText()
+            assert value.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+            assert value.document().size().height() > value.fontMetrics().height()
+            assert value.horizontalScrollBar().maximum() == 0
+            assert value.verticalScrollBar().maximum() == 0
+    assert page.title_value.toPlainText() == title
+    assert page.name_output.toPlainText() == name
+    QTest.mouseClick(page.name_output.copy_button, Qt.MouseButton.LeftButton)
+    assert qapp.clipboard().text() == name
     page.close()
 
 
@@ -672,9 +684,9 @@ def test_f5_refresh_bypasses_fresh_cache_and_replaces_visit(qapp, tmp_path):
         page.code_input.setText(code)
         page.start_lookup()
         wait_until(qapp, lambda: not page.is_busy())
-        assert page.title_value.text() == "A" and provider.calls == [code]
+        assert page.title_value.toPlainText() == "A" and provider.calls == [code]
         QTest.keyClick(page.code_input, Qt.Key.Key_F5)
-        wait_until(qapp, lambda: page.title_value.text() == "B" and not page.is_busy())
+        wait_until(qapp, lambda: page.title_value.toPlainText() == "B" and not page.is_busy())
         assert provider.calls == [code, code]
         assert not page.back_button.isEnabled() and page.refresh_button.isEnabled()
     finally:
@@ -919,6 +931,7 @@ def test_formatted_name_is_focusable_copy_target_and_wraps(
 ) -> None:
     formatted_name = "[RJ01609020][测试社团]" + "静かな夜の物語与中文故事" * 90
     page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
+    page.setStyleSheet(light_stylesheet())
     page.resize(width, height)
     page._show_result(
         LookupResult(
@@ -938,17 +951,18 @@ def test_formatted_name_is_focusable_copy_target_and_wraps(
     content_width = page.name_section.width()
 
     assert heading_right < content_width
-    assert page.name_output.text() == formatted_name
-    assert page.name_output.wordWrap()
-    assert page.name_output.height() > page.name_output.fontMetrics().height()
+    assert page.name_output.toPlainText() == formatted_name
+    assert not page.name_output.horizontalScrollBar().maximum()
+    assert not page.name_output.verticalScrollBar().maximum()
+    assert page.name_output.document().size().height() > page.name_output.fontMetrics().height()
     assert page.name_output.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByKeyboard
     assert page.name_output.focusPolicy() != Qt.FocusPolicy.NoFocus
     page.name_output.setFocus()
     qapp.processEvents()
-    icon = page.name_output.copy_affordance
+    icon = page.name_output.copy_button
     assert icon.isVisible()
     assert icon.geometry().right() < page.name_output.width()
-    assert page.name_output.contentsRect().right() < icon.geometry().left()
+    assert page.name_output.viewport().geometry().right() < icon.geometry().left()
     QTest.keyClick(page.name_output, Qt.Key.Key_Space)
     assert QApplication.clipboard().text() == formatted_name
     assert page.copy_feedback.text() == "已复制"
@@ -969,7 +983,7 @@ def test_formatted_name_single_click_copies_exact_authoritative_value_once(
     qapp: QApplication,
 ) -> None:
     page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
-    expected = "[RJ00000001] " + "完整格式化名称/" * 12
+    expected = "[RJ00000001]  复制\u00a0原文 " + "完整格式化名称/" * 12
     page._show_result(
         LookupResult(work=Work(workno="RJ00000001", title="标题"), formatted_name=expected)
     )
@@ -979,7 +993,7 @@ def test_formatted_name_single_click_copies_exact_authoritative_value_once(
     clipboard = QApplication.clipboard()
     connection = clipboard.dataChanged.connect(lambda: copies.append(clipboard.text()))
     try:
-        QTest.mouseClick(page.name_output, Qt.MouseButton.LeftButton, pos=QPoint(20, 16))
+        QTest.mouseClick(page.name_output.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(20, 8))
         _wait_for_click_copy(qapp)
         assert copies == [expected]
         assert clipboard.text() == expected
@@ -1001,33 +1015,34 @@ def test_formatted_name_drag_and_double_click_selection_do_not_copy_whole_value(
     qapp.processEvents()
     clipboard = QApplication.clipboard()
     clipboard.setText("sentinel")
-    start = QPoint(4, page.name_output.height() // 2)
-    end = QPoint(min(page.name_output.width() - 4, 100), page.name_output.height() // 2)
-    QTest.mousePress(page.name_output, Qt.MouseButton.LeftButton, pos=start)
-    QTest.mouseMove(page.name_output, end, delay=50)
-    QTest.mouseRelease(page.name_output, Qt.MouseButton.LeftButton, pos=end)
+    y = page.name_output.viewport().height() // 2
+    start = QPoint(4, y)
+    end = QPoint(100, y)
+    QTest.mousePress(page.name_output.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(page.name_output.viewport(), end, delay=50)
+    QTest.mouseRelease(page.name_output.viewport(), Qt.MouseButton.LeftButton, pos=end)
     _wait_for_click_copy(qapp)
     assert clipboard.text() == "sentinel"
-    assert page.name_output.hasSelectedText()
+    assert page.name_output.textCursor().hasSelection()
 
-    page.name_output.setSelection(0, 0)
+    page.name_output.setTextCursor(page.name_output.cursorForPosition(start))
     QTest.mouseDClick(
-        page.name_output,
+        page.name_output.viewport(),
         Qt.MouseButton.LeftButton,
-        pos=QPoint(10, page.name_output.height() // 2),
+        pos=QPoint(10, page.name_output.viewport().height() // 2),
     )
     _wait_for_click_copy(qapp)
     assert clipboard.text() == "sentinel"
-    assert page.name_output.hasSelectedText()
-    assert page.name_output.selectedText() != expected
+    assert page.name_output.textCursor().hasSelection()
+    assert page.name_output.textCursor().selectedText() != expected
     QTest.keyClick(page.name_output, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
-    assert clipboard.text() == page.name_output.selectedText()
+    assert clipboard.text() == page.name_output.textCursor().selectedText()
 
     clipboard.setText("right click sentinel")
     QTest.mouseClick(
-        page.name_output,
+        page.name_output.viewport(),
         Qt.MouseButton.RightButton,
-        pos=QPoint(20, page.name_output.height() // 2),
+        pos=QPoint(20, page.name_output.viewport().height() // 2),
     )
     assert clipboard.text() == "right click sentinel"
     page.close()
@@ -1039,7 +1054,7 @@ def test_formatted_name_does_not_copy_while_empty_or_after_query_failure(
     page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
     QApplication.clipboard().setText("sentinel")
     page.show()
-    QTest.mouseClick(page.name_output, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(page.name_output.viewport(), Qt.MouseButton.LeftButton)
     _wait_for_click_copy(qapp)
     assert QApplication.clipboard().text() == "sentinel"
 
@@ -1047,7 +1062,7 @@ def test_formatted_name_does_not_copy_while_empty_or_after_query_failure(
         LookupResult(work=Work(workno="RJ00000001", title="标题"), formatted_name="fresh name")
     )
     page._clear_result()
-    QTest.mouseClick(page.name_output, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(page.name_output.viewport(), Qt.MouseButton.LeftButton)
     _wait_for_click_copy(qapp)
     assert QApplication.clipboard().text() == "sentinel"
     page.close()
@@ -1061,7 +1076,7 @@ def test_pending_single_click_never_copies_a_replaced_result(qapp: QApplication)
     page.show()
     qapp.processEvents()
     QApplication.clipboard().setText("sentinel")
-    QTest.mouseClick(page.name_output, Qt.MouseButton.LeftButton, pos=QPoint(20, 16))
+    QTest.mouseClick(page.name_output.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(20, 8))
     page._show_result(
         LookupResult(work=Work(workno="RJ00000002", title="second"), formatted_name="second result")
     )
@@ -1072,7 +1087,7 @@ def test_pending_single_click_never_copies_a_replaced_result(qapp: QApplication)
     page.close()
 
 
-def test_formatted_name_copy_affordance_is_visible_and_mouse_transparent(
+def test_formatted_name_button_copies_immediately_without_taking_focus(
     qapp: QApplication,
 ) -> None:
     page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
@@ -1083,16 +1098,15 @@ def test_formatted_name_copy_affordance_is_visible_and_mouse_transparent(
     page.show()
     qapp.processEvents()
 
-    icon = page.name_output.copy_affordance
+    icon = page.name_output.copy_button
     assert icon.isVisible()
     assert icon.focusPolicy() == Qt.FocusPolicy.NoFocus
-    assert icon.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-
-    # The overlay remains part of the name region's original click target.
-    icon_center = icon.geometry().center()
-    QTest.mouseClick(page.name_output, Qt.MouseButton.LeftButton, pos=icon_center)
+    page.name_output.setFocus()
+    qapp.processEvents()
+    QTest.mouseClick(icon, Qt.MouseButton.LeftButton)
+    assert qapp.focusWidget() is page.name_output
     assert QApplication.clipboard().text() == expected
-    assert icon.text() == "✓"
+    assert icon.accessibleName() == "已复制"
     assert page.freshness_label.text() == "实时"
     page.close()
 
@@ -1105,27 +1119,30 @@ def test_result_replacement_clears_copy_acknowledgement(qapp: QApplication) -> N
     page.show()
     page.name_output.setFocus()
     page.copy_name()
-    assert page.name_output.copy_affordance.text() == "✓"
+    assert page.name_output.copy_button.accessibleName() == "已复制"
 
     page._show_result(
         LookupResult(work=Work(workno="RJ00000002", title="second"), formatted_name="second name")
     )
-    assert page.name_output.copy_affordance.text() == "⧉"
+    assert page.name_output.copy_button.accessibleName() == "复制完整名称"
     assert page.copy_feedback.text() == ""
     QApplication.clipboard().setText("sentinel")
     assert not page._copy_feedback_timer.isActive()
     qapp.processEvents()
     assert QApplication.clipboard().text() == "sentinel"
-    assert page.name_output.copy_affordance.text() == "⧉"
+    assert page.name_output.copy_button.accessibleName() == "复制完整名称"
     assert page.freshness_label.text() == "实时"
     page.close()
 
 
-@pytest.mark.parametrize("title", ["普通作品标题", "長い日本語タイトルと中文作品名称・" * 30])
+@pytest.mark.parametrize(
+    "title", ["普通作品标题", "長い日本語タイトルと中文作品名称・" * 30], ids=["short", "multiline"]
+)
 def test_identity_fact_columns_align_with_title_and_long_maker(
     qapp: QApplication, title: str
 ) -> None:
     page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
+    page.setStyleSheet(light_stylesheet())
     page.resize(480, 640)
     page._show_result(
         LookupResult(
@@ -1140,6 +1157,7 @@ def test_identity_fact_columns_align_with_title_and_long_maker(
         )
     )
     page.show()
+    assert QTest.qWaitForWindowExposed(page)
     qapp.processEvents()
 
     captions = [
@@ -1168,12 +1186,13 @@ def test_identity_fact_columns_align_with_title_and_long_maker(
     assert value_x[0] == value_x[1]
     assert row_top_deltas == [0, 0]
     assert page.workno_value.text() == "RJ01609020"
-    assert page.maker_value.text() == "社团名称很长" * 30
-    assert page.maker_value.wordWrap()
+    assert page.maker_value.toPlainText() == "社团名称很长" * 30
     assert page.maker_value.height() > page.maker_value.fontMetrics().height()
-    for label in (page.cvs_value, page.tags_value):
-        assert label.height() >= label.heightForWidth(label.width()) > label.fontMetrics().height()
-    assert page.title_value.text() == title
+    for value in (page.maker_value, page.cvs_value, page.tags_value):
+        assert value.document().size().height() > value.fontMetrics().height()
+        assert not value.verticalScrollBar().maximum()
+        assert not value.horizontalScrollBar().maximum()
+    assert page.title_value.toPlainText() == title
 
     title_bottom = page.title_value.mapTo(
         page.identity_frame, page.title_value.rect().bottomLeft()

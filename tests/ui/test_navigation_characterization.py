@@ -118,7 +118,7 @@ def test_lookup_history_walks_branches_and_only_records_success(
 
     def check(code: str, *, back: bool, forward: bool) -> None:
         assert page.code_input.text() == page.workno_value.text() == code
-        assert code in page.name_output.text()
+        assert code in page.name_output.toPlainText()
         assert page.back_button.isEnabled() == back
         assert page.forward_button.isEnabled() == forward
 

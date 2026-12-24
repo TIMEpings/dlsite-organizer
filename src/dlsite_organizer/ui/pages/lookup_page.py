@@ -15,6 +15,7 @@ from PySide6.QtGui import (
     QResizeEvent,
     QShortcut,
     QShowEvent,
+    QTextOption,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -65,7 +66,7 @@ from dlsite_organizer.services.translation_discovery import (
 from dlsite_organizer.services.translation_relations import TranslationAnalysisStatus
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 from dlsite_organizer.ui.theme.icons import navigation_icon
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Shape, Spacing
+from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Spacing
 from dlsite_organizer.ui.widgets.bonus_campaign import CampaignRow
 from dlsite_organizer.ui.widgets.bonus_range_slider import SLIDER_MAX_END, BonusRangeSlider
 from dlsite_organizer.ui.widgets.bonus_review import BonusReviewRow
@@ -73,11 +74,12 @@ from dlsite_organizer.ui.widgets.constrained_content import (
     ConstrainedContent,
     ContentAlignment,
 )
-from dlsite_organizer.ui.widgets.copyable_name import CopyableNameLabel
+from dlsite_organizer.ui.widgets.copyable_name import CopyableName
 from dlsite_organizer.ui.widgets.disclosure import DisclosureButton
 from dlsite_organizer.ui.widgets.illustration import Illustration
 from dlsite_organizer.ui.widgets.page_header import PageHeader
 from dlsite_organizer.ui.widgets.work_cover import WorkCover
+from dlsite_organizer.ui.widgets.wrapped_text import WrappedText
 from dlsite_organizer.ui.workers.lookup_worker import BonusSearchWorker, LookupWorker
 
 logger = logging.getLogger(__name__)
@@ -138,7 +140,6 @@ class LookupPage(QWidget):
         self._history_index = -1
         self._restoring_scroll = False
         self._translation_listings: TranslationListings | None = None
-        self._formatted_name = ""
         self._cover_content: bytes | None = None
         self._cover_pixmap = QPixmap()
         self._lookup_content_layout: QVBoxLayout | None = None
@@ -289,30 +290,24 @@ class LookupPage(QWidget):
 
         identity_details = QVBoxLayout()
         identity_details.setSpacing(Spacing.MD)
-        self.title_value = _value_label()
-        self.title_value.setObjectName("lookupTitle")
-        title_font = self.title_value.font()
-        title_font.setPointSizeF(14.5)
-        title_font.setBold(True)
-        self.title_value.setFont(title_font)
+        self.title_value = _work_text("lookupTitle")
         identity_details.addWidget(self.title_value)
         self.workno_value = _value_label()
         self.workno_value.setObjectName("lookupWorkno")
-        self.maker_value = _value_label()
-        self.maker_value.setObjectName("lookupMaker")
+        self.maker_value = _work_text("lookupMaker")
         self.facts = QFormLayout()
         self.facts.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.facts.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.facts.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.facts.setHorizontalSpacing(16)
         self.facts.setVerticalSpacing(4)
-        self.maker_id_value = _value_label()
-        self.release_value = _value_label()
-        self.series_value = _value_label()
-        self.cvs_value = _value_label()
-        self.tags_value = _value_label()
-        self.language_value = _value_label()
-        self.age_value = _value_label()
+        self.maker_id_value = _work_text()
+        self.release_value = _work_text()
+        self.series_value = _work_text()
+        self.cvs_value = _work_text()
+        self.tags_value = _work_text()
+        self.language_value = _work_text()
+        self.age_value = _work_text()
         for caption, value in (
             ("作品编号", self.workno_value),
             ("社团", self.maker_value),
@@ -348,34 +343,8 @@ class LookupPage(QWidget):
         heading_row.addWidget(self.copy_feedback)
         heading_row.addStretch(1)
         name_layout.addLayout(heading_row)
-        self.name_output = CopyableNameLabel(self._name_copy_requested)
-        self.name_output.setObjectName("lookupFormattedName")
-        self.name_output.setMinimumHeight(40)
-        self.name_output.setTextFormat(Qt.TextFormat.PlainText)
-        self.name_output.setWordWrap(True)
-        self.name_output.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
-        )
-        self.name_output.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.name_output.setAccessibleName("格式化名称")
-        self.name_output.setAccessibleDescription("按回车或空格复制完整格式化名称")
-        self.name_output.setStyleSheet(
-            f"""
-QLabel#lookupFormattedName {{
-  background: {LIGHT_COLORS.background};
-  border: 1px solid {LIGHT_COLORS.border};
-  border-radius: {Shape.CONTROL_RADIUS}px;
-  padding: 7px 36px 7px 12px;
-}}
-QLabel#lookupFormattedName:hover {{ background: {LIGHT_COLORS.selection}; }}
-QLabel#lookupFormattedName:focus {{ border-color: {LIGHT_COLORS.focus}; }}
-QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_secondary}; }}
-"""
-        )
-        self.name_output.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.TextSelectableByKeyboard
-        )
+        self.name_output = CopyableName()
+        self.name_output.copy_requested.connect(self.copy_name)
         name_layout.addWidget(self.name_output)
         card.addWidget(self.name_section)
         layout.addWidget(result_card)
@@ -442,7 +411,6 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.identity_frame.setVisible(visible)
         self.name_section.setVisible(visible)
         self.freshness_label.setVisible(visible)
-
 
     def _history_button(
         self, name: str, icon: QStyle.StandardPixmap, offset: int,
@@ -1174,12 +1142,9 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
                 self._display_name(result)
 
     def _display_name(self, result: LookupResult) -> None:
-        self._formatted_name = result.formatted_name
-        self.name_output.cancel_pending_copy()
-        self.name_output.setText(result.formatted_name)
+        self.name_output.set_name(result.formatted_name)
         self.copy_feedback.clear()
         self._copy_feedback_timer.stop()
-        self.name_output.set_copy_acknowledged(False)
 
     def _show_result(
         self, result: LookupResult, *, bonus: BonusSearchResult | None = None,
@@ -1191,20 +1156,20 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self._set_result_visible(True)
         self.code_input.setText(work.workno)
         self.workno_value.setText(work.workno)
-        self.title_value.setText(work.title)
-        self.maker_value.setText(work.maker_name or "—")
-        self.maker_id_value.setText(work.maker_id or "—")
-        self.release_value.setText(work.release_date.isoformat() if work.release_date else "—")
-        self.series_value.setText(work.series_name or "—")
-        self.cvs_value.setText("、".join(work.cvs) if work.cvs else "—")
-        self.tags_value.setText("、".join(work.tags) if work.tags else "—")
-        self.language_value.setText(_language_label(work.language))
-        self.age_value.setText(_age_label(work.age_category))
+        self.title_value.setPlainText(work.title)
+        self.maker_value.setPlainText(work.maker_name or "—")
+        self.maker_id_value.setPlainText(work.maker_id or "—")
+        self.release_value.setPlainText(work.release_date.isoformat() if work.release_date else "—")
+        self.series_value.setPlainText(work.series_name or "—")
+        self.cvs_value.setPlainText("、".join(work.cvs) if work.cvs else "—")
+        self.tags_value.setPlainText("、".join(work.tags) if work.tags else "—")
+        self.language_value.setPlainText(_language_label(work.language))
+        self.age_value.setPlainText(_age_label(work.age_category))
         for value in (
             self.maker_value, self.maker_id_value, self.release_value, self.series_value,
             self.cvs_value, self.tags_value, self.language_value,
         ):
-            self.facts.setRowVisible(value, value.text() not in {"", "—"})
+            self.facts.setRowVisible(value, value.toPlainText() not in {"", "—"})
         show_age = work.age_category not in {None, AgeCategory.UNKNOWN}
         self.facts.setRowVisible(self.age_value, show_age)
         self._display_name(result)
@@ -1314,10 +1279,10 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
     @Slot()
     def copy_name(self) -> None:
         """Copy the last successful formatted name."""
-        if not self._formatted_name:
+        result = self._current_result
+        if result is None or not result.formatted_name or self.name_section.isHidden():
             return
-        clipboard = QApplication.clipboard()
-        clipboard.setText(self._formatted_name)
+        QApplication.clipboard().setText(result.formatted_name)
         self.copy_feedback.setText("已复制")
         self.name_output.set_copy_acknowledged(True)
         self._copy_feedback_timer.start()
@@ -1326,15 +1291,6 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
     def _copy_feedback_expired(self) -> None:
         self.copy_feedback.clear()
         self.name_output.set_copy_acknowledged(False)
-
-    def _name_copy_requested(self, captured_name: str) -> None:
-        """Copy only if the result clicked is still the currently displayed result."""
-        if (
-            captured_name
-            and captured_name == self._formatted_name
-            and not self.name_section.isHidden()
-        ):
-            self.copy_name()
 
     def _set_cover_placeholder(self) -> None:
         self.cover_label.placeholder(self._cover_display_width(), loading=self._cover_loading)
@@ -1420,15 +1376,12 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.bonus_panel.hide()
         self.related_card.hide()
         self.bonus_candidate_input.clear()
-        self._formatted_name = ""
         self._copy_feedback_timer.stop()
-        self.name_output.set_copy_acknowledged(False)
-        self.name_output.cancel_pending_copy()
-        self.name_output.clear()
+        self.name_output.set_name("")
         self.copy_feedback.clear()
         self._set_result_visible(False)
+        self.workno_value.setText("—")
         for label in (
-            self.workno_value,
             self.title_value,
             self.maker_value,
             self.maker_id_value,
@@ -1439,7 +1392,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             self.language_value,
             self.age_value,
         ):
-            label.setText("—")
+            label.setPlainText("—")
         self._cover_content = None
         self._cover_pixmap = QPixmap()
         self._cover_loading = False
@@ -1604,6 +1557,13 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.status_label.setVisible(bool(self.status_label.text()))
         self.status_label.style().unpolish(self.status_label)
         self.status_label.style().polish(self.status_label)
+
+
+def _work_text(style: str = "lookupValue") -> WrappedText:
+    label = WrappedText(style)
+    label.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    label.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+    return label
 
 
 def _value_label() -> QLabel:

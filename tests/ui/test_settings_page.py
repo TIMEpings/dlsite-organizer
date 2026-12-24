@@ -590,14 +590,14 @@ def test_new_template_updates_displayed_and_previous_work_without_fetching_again
         page.sample_choice.setCurrentIndex(2)
         page.template_input.setText("{title}")
         assert page.preview_label.toPlainText() == "Title RJ01000002"
-        assert lookup.name_output.text() != page.preview_label.toPlainText()
+        assert lookup.name_output.toPlainText() != page.preview_label.toPlainText()
         page.save_button.click()
         window.navigate_to(MainPage.LOOKUP)
-        assert lookup.name_output.text() == "Title RJ01000002"
+        assert lookup.name_output.toPlainText() == "Title RJ01000002"
         lookup.copy_name()
         assert qapp.clipboard().text() == "Title RJ01000002"
         lookup.back_button.click()
-        assert lookup.name_output.text() == "Title RJ01000001"
+        assert lookup.name_output.toPlainText() == "Title RJ01000001"
         assert calls == ["RJ01000001", "RJ01000002"]
     finally:
         window.close()
@@ -628,7 +628,7 @@ def test_template_saved_while_query_pending_applies_to_the_delivered_name(qapp, 
         release.set()
         wait_until(qapp, lambda: not page.is_busy())
         window.navigate_to(MainPage.LOOKUP)
-        assert page.name_output.text() == "Returned work"
+        assert page.name_output.toPlainText() == "Returned work"
         assert calls == ["RJ01234567"]
     finally:
         release.set()
