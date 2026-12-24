@@ -167,6 +167,12 @@ class Database:
                     "metadata_source": "VARCHAR(64)",
                 },
             )
+            # The composite primary key serves main → bonus. The lookup page
+            # also opens bonus works directly, so index the reverse direction.
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_limited_bonus_relations_bonus "
+                "ON limited_bonus_relations (bonus_workno)"
+            ))
             # The same maker can appear in the current cache or only in older
             # observations. Both contribute to the local candidate search.
             for table in ("work_metadata_cache", "metadata_observations"):

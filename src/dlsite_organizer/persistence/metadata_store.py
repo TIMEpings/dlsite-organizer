@@ -13,17 +13,20 @@ from itertools import batched
 from typing import cast
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Integer,
     String,
     Text,
     UniqueConstraint,
     and_,
+    bindparam,
     case,
     func,
     or_,
     select,
     text,
+    tuple_,
 )
 from sqlalchemy.dialects.sqlite import Insert, insert
 from sqlalchemy.exc import DataError, IntegrityError
@@ -366,8 +369,12 @@ class MetadataStore:
         return tuple(BonusMatch.model_validate_json(payload) for payload in payloads)
 
     def save_limited_bonus_matches(self, matches: tuple[BonusMatch, ...]) -> tuple[BonusMatch, ...]:
-        """Retain evidence and serialize automatic promotion with manual review writes."""
+        """Retain the best evidence in input order, serialized with manual decisions."""
+        if not matches:
+            return ()
         saved = []
+        table = LimitedBonusRelationRecord
+        upsert = _bonus_upsert()
         with self._database.session() as session:
             automatic = any(match.automatically_linked for match in matches)
             if automatic:
@@ -376,62 +383,31 @@ class MetadataStore:
                 "SELECT 1 FROM sqlite_master "
                 "WHERE name = 'manual_relation_reviews' AND type = 'table'"
             )))
-            for match in matches:
-                relation = match.relation
-                assert match.observed_at is not None
-                if match.automatically_linked and has_reviews:
-                    a, b = canonical_pair(relation.source_workno, relation.target_workno)
-                    reviews = ManualRelationReviewRecord
-                    events = session.scalars(select(reviews).where(
-                        reviews.workno_a == a, reviews.workno_b == b,
-                    ).order_by(reviews.reviewed_at.desc(), reviews.id.desc())).all()
-                    if _blocks_automatic_bonus(
-                        events, relation.source_workno, relation.target_workno,
-                    ):
-                        relation = relation.model_copy(update={
-                            "detection_source": next(
-                                (item.attributes["source"] for item in relation.evidence
-                                 if "source" in item.attributes),
-                                "DLSITE_PRODUCT_INFO_AJAX",
-                            ),
-                        })
-                        match = match.model_copy(update={"relation": relation})
-                table = LimitedBonusRelationRecord
-                statement = insert(table).values(
-                    main_workno=relation.source_workno,
-                    bonus_workno=relation.target_workno,
-                    evidence_at=_as_utc(match.observed_at),
-                    match_json=match.model_dump_json(),
-                )
-                incoming = statement.excluded
-                was_direct = (
-                    func.json_extract(table.match_json, "$.relation.confidence") == "confirmed"
-                )
-                was_auto = (
-                    func.json_extract(table.match_json, "$.relation.detection_source")
-                    == AJAX_TITLE_CROSS_VALIDATION
-                )
-                is_direct = relation.confidence == Confidence.CONFIRMED
-                session.execute(statement.on_conflict_do_update(
-                    index_elements=[table.main_workno, table.bonus_workno],
-                    set_={
-                        "evidence_at": incoming.evidence_at,
-                        "match_json": incoming.match_json,
-                    },
-                    where=(~was_direct | is_direct) & (
-                        ~was_auto | is_direct | match.automatically_linked
-                    ) & (
-                        (incoming.evidence_at > table.evidence_at)
-                        | (~was_direct & is_direct)
-                        | (~was_auto & match.automatically_linked)
-                    ),
-                ))
-                payload = session.scalar(select(table.match_json).where(
-                    table.main_workno == relation.source_workno,
-                    table.bonus_workno == relation.target_workno,
-                ))
-                assert payload is not None
-                saved.append(BonusMatch.model_validate_json(payload))
+            for batch in _bonus_batches(matches):
+                if has_reviews:
+                    _apply_bonus_reviews(session, batch)
+                rows = []
+                for (main, bonus), match in batch.items():
+                    assert match.observed_at is not None
+                    rows.append({
+                        "main_workno": main,
+                        "bonus_workno": bonus,
+                        "evidence_at": _as_utc(match.observed_at),
+                        "match_json": match.model_dump_json(),
+                        "is_direct": match.relation.confidence is Confidence.CONFIRMED,
+                        "is_auto": match.automatically_linked,
+                    })
+                session.connection().execute(upsert, rows)
+                # ON CONFLICT can keep the previous row. Read those too, in caller order.
+                retained = {
+                    (main, bonus): payload
+                    for main, bonus, payload in session.execute(
+                        select(table.main_workno, table.bonus_workno, table.match_json).where(
+                            tuple_(table.main_workno, table.bonus_workno).in_(list(batch))
+                        )
+                    )
+                }
+                saved.extend(BonusMatch.model_validate_json(retained[key]) for key in batch)
             session.commit()
         return tuple(saved)
 
@@ -825,6 +801,69 @@ def _metadata_writes(
         yield update, caches
     if observations:
         yield insert(MetadataObservation), observations
+
+
+type _BonusBatch = dict[tuple[str, str], BonusMatch]
+
+
+def _bonus_batches(matches: tuple[BonusMatch, ...]) -> Iterator[_BonusBatch]:
+    """Bound SQLite parameters and keep each intermediate result for duplicate pairs."""
+    batch: _BonusBatch = {}
+    for match in matches:
+        key = match.relation.source_workno, match.relation.target_workno
+        if key in batch or len(batch) >= 400:
+            yield batch
+            batch = {}
+        batch[key] = match
+    if batch:
+        yield batch
+
+
+def _bonus_upsert() -> Insert:
+    table = LimitedBonusRelationRecord
+    statement = insert(table)
+    incoming = statement.excluded
+    was_direct = func.json_extract(table.match_json, "$.relation.confidence") == "confirmed"
+    was_auto = (
+        func.json_extract(table.match_json, "$.relation.detection_source")
+        == AJAX_TITLE_CROSS_VALIDATION
+    )
+    direct = bindparam("is_direct", type_=Boolean)
+    automatic = bindparam("is_auto", type_=Boolean)
+    return statement.on_conflict_do_update(
+        index_elements=[table.main_workno, table.bonus_workno],
+        set_={"evidence_at": incoming.evidence_at, "match_json": incoming.match_json},
+        where=(~was_direct | direct) & (~was_auto | direct | automatic) & (
+            (incoming.evidence_at > table.evidence_at)
+            | (~was_direct & direct)
+            | (~was_auto & automatic)
+        ),
+    )
+
+
+def _apply_bonus_reviews(session: Session, batch: _BonusBatch) -> None:
+    """Recheck manual decisions under the writer lock before promoting any pair."""
+    pairs = {canonical_pair(*pair) for pair, match in batch.items() if match.automatically_linked}
+    if not pairs:
+        return
+    reviews = ManualRelationReviewRecord
+    events: dict[tuple[str, str], list[ManualRelationReviewRecord]] = {}
+    for row in session.scalars(select(reviews).where(
+        tuple_(reviews.workno_a, reviews.workno_b).in_(list(pairs))
+    )):
+        events.setdefault((row.workno_a, row.workno_b), []).append(row)
+    for pair, match in batch.items():
+        if not match.automatically_linked:
+            continue
+        history = events.get(canonical_pair(*pair), ())
+        if _blocks_automatic_bonus(history, *pair):
+            source = next(
+                (item.attributes["source"] for item in match.relation.evidence
+                 if "source" in item.attributes),
+                "DLSITE_PRODUCT_INFO_AJAX",
+            )
+            relation = match.relation.model_copy(update={"detection_source": source})
+            batch[pair] = match.model_copy(update={"relation": relation})
 
 
 def _blocks_automatic_bonus(

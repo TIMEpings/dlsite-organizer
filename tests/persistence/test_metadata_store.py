@@ -3,10 +3,12 @@ import sqlite3
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, event, inspect
 
+from dlsite_organizer.domain.bonus import AJAX_TITLE_CROSS_VALIDATION, BonusMatch
 from dlsite_organizer.domain.candidate import CandidateEvidenceKind, CandidateSnapshotSource
 from dlsite_organizer.domain.manual_review import CandidateEvidenceSnapshot
+from dlsite_organizer.domain.relation import Confidence, RelationType, WorkRelation
 from dlsite_organizer.domain.rename_execution import (
     ExecutionStatus,
     TransactionStatus,
@@ -579,6 +581,59 @@ def test_legacy_database_upgrade_preserves_metadata_reviews_journal_and_unknown_
         assert operation is not None and operation.status == "success"
         assert placeholder is not None and placeholder.title == "placeholder history"
     database.dispose()
+
+
+def test_bonus_batch_keeps_the_best_evidence_in_input_order(tmp_path: Path) -> None:
+    database = Database(tmp_path / "metadata.sqlite3")
+    database.initialize()
+    store = MetadataStore(database)
+    now = datetime(2026, 11, 1, tzinfo=UTC)
+
+    def proposal(index: int, confidence: Confidence, days: int) -> BonusMatch:
+        return BonusMatch(
+            relation=WorkRelation(
+                source_workno=f"RJ{10_000_000 + index % 2}",
+                target_workno=f"RJ{20_000_000 + index // 2}",
+                relation_type=RelationType.LIMITED_BONUS,
+                confidence=confidence, evidence=[],
+                detection_source=(
+                    AJAX_TITLE_CROSS_VALIDATION if confidence is Confidence.HIGH else "AJAX"
+                ),
+            ),
+            title=f"Bonus {index}", observed_at=now + timedelta(days=days),
+        )
+
+    first = tuple(proposal(i, Confidence.LOW, 0) for i in reversed(range(30)))
+    stronger = tuple(
+        proposal(i, (Confidence.HIGH, Confidence.CONFIRMED, Confidence.LOW)[i % 3], -1)
+        for i in reversed(range(30))
+    )
+    expected = tuple(a if b.relation.confidence is Confidence.LOW else b
+                     for a, b in zip(first, stronger, strict=True))
+    calls = []
+
+    def count(_connection, _cursor, statement, *_):
+        calls.append(statement.partition(" ")[0])
+
+    try:
+        assert store.save_limited_bonus_matches(first) == first
+        event.listen(database._engine, "before_cursor_execute", count)
+        assert store.save_limited_bonus_matches(stronger) == expected
+        event.remove(database._engine, "before_cursor_execute", count)
+        # One operation per row would scale linearly in database round trips.
+        assert len(calls) < 10
+
+        # A repeated pair in one input must report the state at each step.
+        weak = proposal(0, Confidence.LOW, 1)
+        direct = proposal(0, Confidence.CONFIRMED, -2)
+        auto = proposal(0, Confidence.HIGH, 2)
+        assert store.save_limited_bonus_matches((weak, direct, auto)) == (
+            stronger[-1], direct, direct,
+        )
+        reverse = store.list_limited_bonus_matches("RJ20000000", as_bonus=True)
+        assert sorted(reverse, key=lambda match: match.title) == [direct, stronger[-2]]
+    finally:
+        database.dispose()
 
 
 def test_known_work_summaries_prioritize_current_cache_over_old_history(tmp_path: Path) -> None:
