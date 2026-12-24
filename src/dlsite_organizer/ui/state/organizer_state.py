@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ntpath
+import os
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -104,19 +105,18 @@ class OrganizerState:
                 or any(op.status in {ExecutionStatus.PENDING, ExecutionStatus.RECOVERY_REQUIRED}
                        for op in result.operations)):
             return False
-        root_key = normalized_path_identity(root)
+        identity = _row_identity(root)
         successful: dict[str, Path] = {}
         for op in result.operations:
             if op.status is ExecutionStatus.SUCCESS:
-                source = _source_identity(root, root_key, op.source_path)
+                source = identity(op.source_path)
                 successful[source] = op.target_path
                 self._failed_sources.pop(source, None)
             elif op.status in {ExecutionStatus.FAILED, ExecutionStatus.PRECONDITION_FAILED}:
-                source = _source_identity(root, root_key, op.source_path)
+                source = identity(op.source_path)
                 self._failed_sources[source] = op.error or result.error or "重命名失败"
-        self.review_scope = remap_review_scope(self.review_scope, root, root_key, successful)
-        self.completed_targets.update(_source_identity(root, root_key, target)
-                                      for target in successful.values())
+        self.review_scope = remap_review_scope(self.review_scope, identity, successful)
+        self.completed_targets.update(map(identity, successful.values()))
         self.reconciliation_root = root
         self.reconciliation_pending = True
         self.reconciliation_origin = BusyOperation.EXECUTE
@@ -142,16 +142,16 @@ class OrganizerState:
                 or transaction.status is not result.status
                 or transaction.operations != result.operations):
             return False
-        root_key = normalized_path_identity(root)
+        identity = _row_identity(root)
         successful = {
-            _source_identity(root, root_key, op.target_path): op.source_path
+            identity(op.target_path): op.source_path
             for op in result.operations
             if op.status is ExecutionStatus.SUCCESS and op.undo_status is UndoStatus.SUCCESS
             and op.sequence not in previously_undone
         }
         if not successful:
             return False
-        self.review_scope = remap_review_scope(self.review_scope, root, root_key, successful)
+        self.review_scope = remap_review_scope(self.review_scope, identity, successful)
         self.completed_targets.difference_update(successful)
         self.reconciliation_origin = BusyOperation.UNDO
         self.reconciliation_undo_result = result
@@ -334,53 +334,57 @@ class _PathItem(Protocol):
     def source_path(self) -> Path: ...
 
 
-def remap_review_scope(scope: dict[str, Path], root: Path, root_key: str,
-                       successful: dict[str, Path]) -> dict[str, Path]:
+def remap_review_scope(
+    scope: dict[str, Path], identity: Callable[[Path], str], successful: dict[str, Path],
+) -> dict[str, Path]:
     """Replace only confirmed successful members in place in a single linear pass."""
     mapped: dict[str, Path] = {}
     for key, path in scope.items():
         target = successful.get(key)
-        mapped[_source_identity(root, root_key, target) if target is not None else key] = (
-            target if target is not None else path)
+        if target is None:
+            mapped[key] = path
+        else:
+            mapped[identity(target)] = target
     return mapped
 
 
-def _source_identity(root: Path, root_key: str, source: Path) -> str:
-    """Batch canonicalization for scanner-produced direct, non-link children.
+def _row_identity(root: Path, *aliases: Path) -> Callable[[Path], str]:
+    """Resolve the shared parent once for direct, non-link scanner results.
 
-    OrganizerService plans/candidates already exclude child links/reparse points.
-    Resolve the shared parent once, then normalize the single child component.
-    Unusual paths and possible DOS short-name aliases retain the legacy resolver.
-    This identifies presentation rows; it does not validate mutation safety.
+    These are presentation keys only. The executor checks the live paths again.
     """
-    if (
-        root.is_absolute() and source.parent == root
-        and source.name not in ("", ".", "..")
-        and "~" not in source.name and not source.name.endswith((".", " "))
-    ):
-        return ntpath.join(root_key, ntpath.normcase(source.name))
-    return normalized_path_identity(source)
+    root_key = normalized_path_identity(root)
+    if any(normalized_path_identity(alias) != root_key for alias in aliases):
+        raise ValueError("Cannot merge previews from different roots")
+    prefix = ntpath.join(root_key, "")
+    parents = {
+        os.path.normcase(str(path).removesuffix(os.sep))
+        for path in (root, *aliases) if path.is_absolute()
+    }
+
+    def identify(source: Path) -> str:
+        # Avoid constructing a Path for the same parent on every row.
+        parent, separator, name = str(source).rpartition(os.sep)
+        if (separator and os.path.normcase(parent) in parents
+                and name not in ("", ".", "..")
+                and "~" not in name and not name.endswith((".", " "))):
+            return prefix + ntpath.normcase(name)
+        # Nested paths and possible DOS short names need the full resolver.
+        return normalized_path_identity(source)
+
+    return identify
 
 
 def preview_row_keys(preview: OrganizerPreview) -> tuple[str, ...]:
-    root_key = normalized_path_identity(preview.root_path)
-    return tuple(
-        _source_identity(preview.root_path, root_key, plan.source_path) for plan in preview.plans
-    )
+    identity = _row_identity(preview.root_path)
+    return tuple(identity(plan.source_path) for plan in preview.plans)
 
 
 def merge_previews(current: OrganizerPreview, incoming: OrganizerPreview) -> OrganizerPreview:
     """Merge service outputs without re-planning or changing service semantics."""
     if current.settings_generation != incoming.settings_generation:
         raise ValueError("Cannot merge previews from different settings generations")
-    root_key = normalized_path_identity(current.root_path)
-    if root_key != normalized_path_identity(incoming.root_path):
-        raise ValueError("Cannot merge previews from different roots")
-    # Both spellings of the parent have the scanner's non-link child contract.
-    def identity(source: Path) -> str:
-        root = incoming.root_path if source.parent == incoming.root_path else current.root_path
-        return _source_identity(root, root_key, source)
-
+    identity = _row_identity(current.root_path, incoming.root_path)
     return replace(
         current,
         scan=replace(
