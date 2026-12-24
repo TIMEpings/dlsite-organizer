@@ -1,10 +1,15 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from sqlalchemy import event
 
-from dlsite_organizer.domain.rename_execution import TransactionStatus
-from dlsite_organizer.persistence.database import Database, RenameTransactionRecord
+from dlsite_organizer.domain.rename_execution import TransactionStatus, pending_undo_count
+from dlsite_organizer.persistence.database import (
+    Database,
+    RenameOperationRecord,
+    RenameTransactionRecord,
+)
 from dlsite_organizer.persistence.rename_journal import TransactionJournal
 
 
@@ -114,3 +119,64 @@ def test_list_transactions_rejects_unbounded_or_invalid_pages(
         TransactionJournal(database).list_transactions(limit=limit, offset=offset)
 
     database.dispose()
+
+
+def test_latest_undoable_uses_history_order_and_only_loads_matching_batch(tmp_path: Path):
+    database = Database(tmp_path / "journal.sqlite3")
+    database.initialize()
+    journal = TransactionJournal(database)
+    now = datetime(2026, 1, 2, tzinfo=UTC)
+    with database.session() as session:
+        engine = session.get_bind()
+        # The first two entries have the same time. Keep NULL for the older
+        # schema. The remaining, newer entries have no safe pending undo.
+        batches = [
+            ("a", 0, "completed", None, [("success", "pending")]),
+            ("b", 0, "undo_partial", "partial", [("success", "success"), ("success", "conflict")]),
+            ("c", 1, "completed", "in_progress", [("success", "pending")]),
+            ("d", 2, "partial", "recovery_required", [("success", "pending")]),
+            ("e", 3, "partial", None, [("failed", "pending")]),
+            ("f", 4, "undo_partial", "partial", [("success", "success")]),
+        ]
+        for key, age, status, undo, operations in batches:
+            session.add(RenameTransactionRecord(
+                id=key, root=str(tmp_path), created_at=now + timedelta(seconds=age),
+                status=status, undo_state=undo,
+            ))
+            for sequence, (forward, reverse) in enumerate(operations, 1):
+                session.add(RenameOperationRecord(
+                    transaction_id=key, sequence=sequence, status=forward, undo_status=reverse,
+                    source_path=str(tmp_path / f"old-{sequence}"),
+                    target_path=str(tmp_path / f"new-{sequence}"),
+                ))
+        session.commit()
+
+    reads = []
+
+    def query(_connection, _cursor, statement, *_args):
+        if statement.lstrip().upper().startswith("SELECT"):
+            reads.append(statement)
+
+    try:
+        event.listen(engine, "before_cursor_execute", query)
+        transaction = journal.latest_undoable()
+        assert transaction is not None and transaction.transaction_id == "b"
+        assert [op.sequence for op in transaction.operations] == [1, 2]
+        assert pending_undo_count(transaction.operations) == 1
+        assert len(reads) <= 2
+        reads.clear()
+        summary = journal.latest_undoable_summary()
+        assert summary is not None and summary.transaction_id == "b"
+        assert summary.root == tmp_path and summary.created_at == now
+        assert summary.pending_count == 1
+        assert len(reads) == 1
+
+        journal.mark_undo_success("b", 2, now)
+        legacy = journal.latest_undoable()
+        assert legacy is not None and legacy.transaction_id == "a"
+        journal.mark_undo_success("a", 1, now)
+        assert journal.latest_undoable() is None
+        assert journal.latest_undoable_summary() is None
+    finally:
+        event.remove(engine, "before_cursor_execute", query)
+        database.dispose()

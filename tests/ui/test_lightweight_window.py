@@ -837,6 +837,8 @@ def test_undo_icon_keeps_confirmation_and_recovery_navigation(qapp, tmp_path, mo
     confirmations = []
     try:
         monkeypatch.setattr(window._undo_service, "latest_transaction", lambda: transaction)
+        monkeypatch.setattr(window._undo_service, "latest_summary",
+                            lambda: SimpleNamespace(pending_count=1))
         window.refresh_mutation_state()
         assert window.undo_button.isEnabled()
 

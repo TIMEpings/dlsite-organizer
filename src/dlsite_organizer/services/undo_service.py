@@ -15,6 +15,7 @@ from dlsite_organizer.domain.rename_execution import (
     TransactionStatus,
     UndoResult,
     UndoStatus,
+    UndoSummary,
     UndoTransactionState,
 )
 from dlsite_organizer.persistence.rename_journal import RenameJournal
@@ -63,11 +64,16 @@ class UndoService:
         """Return the gate protecting this service's complete undo transaction."""
         return self._mutation_gate
 
+    def latest_summary(self) -> UndoSummary | None:
+        """Project the same undo candidate without the per-operation data."""
+        if self._journal is None or not self._journal.available:
+            return None
+        return self._journal.latest_undoable_summary()
+
     def latest_transaction(self) -> RenameTransaction | None:
         """Return the most recent transaction with at least one undoable op."""
         if self._journal is None or not self._journal.available:
             return None
-        assert self._journal is not None
         return self._journal.latest_undoable()
 
     def unresolved_transaction(self) -> RenameTransaction | None:

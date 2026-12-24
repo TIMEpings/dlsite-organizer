@@ -118,6 +118,16 @@ class RenameTransaction:
 
 
 @dataclass(frozen=True, slots=True)
+class UndoSummary:
+    """The latest undo candidate, without materializing individual file paths."""
+
+    transaction_id: str
+    root: Path
+    created_at: datetime
+    pending_count: int
+
+
+@dataclass(frozen=True, slots=True)
 class RenameTransactionSummary:
     """Small journal header for bounded history lists without loading operation rows."""
 

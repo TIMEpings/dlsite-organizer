@@ -115,6 +115,12 @@ class Database:
                     connection.execute(
                         text(f"ALTER TABLE rename_transactions ADD COLUMN {name} {definition}")
                     )
+            # Both fresh and upgraded databases need the same lookup path. A
+            # status-only index can scan all successful operations per batch.
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_rename_operations_undoable "
+                "ON rename_operations (transaction_id, status, undo_status)"
+            ))
         self._initialized = True
 
     def initialize_metadata(self) -> None:

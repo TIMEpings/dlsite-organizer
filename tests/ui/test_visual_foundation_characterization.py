@@ -395,7 +395,7 @@ def test_shared_buttons_render_one_visible_keyboard_focus_border(qapp: QApplicat
             def unresolved_transaction(self):
                 return None
 
-            def latest_transaction(self):
+            def latest_summary(self):
                 return None
 
         lightweight = LightweightWindow(

@@ -486,7 +486,7 @@ class LightweightWindow(QMainWindow):
                     self.status_label.setText("上次重命名需要恢复，请在完整模式下查看历史。")
                     self._refresh_status_style()
                 return
-            transaction = self._undo_service.latest_transaction()
+            summary = self._undo_service.latest_summary()
         except Exception:
             self.drop_zone.set_drop_enabled(False)
             self.undo_button.setEnabled(False)
@@ -498,13 +498,8 @@ class LightweightWindow(QMainWindow):
             self.drop_zone.set_drop_enabled(False, busy=True)
             self.undo_button.setEnabled(False)
             return
-        if transaction is None:
-            self.drop_zone.set_drop_enabled(True)
-            self.undo_button.setEnabled(False)
-            return
-        pending = pending_undo_count(transaction.operations)
         self.drop_zone.set_drop_enabled(True)
-        self.undo_button.setEnabled(pending > 0)
+        self.undo_button.setEnabled(summary is not None and summary.pending_count > 0)
 
     def is_busy(self) -> bool:
         return self._thread is not None or (

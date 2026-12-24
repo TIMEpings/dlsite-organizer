@@ -1278,7 +1278,7 @@ class OrganizerPage(QWidget):
             if unresolved is not None:
                 self.state.unresolved_transaction_id = unresolved.transaction_id
             elif self._undo_service is not None and not self._journal_unavailable:
-                transaction = self._undo_service.latest_transaction()
+                transaction = self._undo_service.latest_summary()
         except Exception as exc:
             self._journal_unavailable = True
             self._journal_error_message = f"读取重命名记录失败：{exc}。"
@@ -1294,7 +1294,7 @@ class OrganizerPage(QWidget):
                 f"{unresolved.transaction_id} · {unresolved.display_status.value}"
             )
         elif transaction is not None:
-            pending = pending_undo_count(transaction.operations)
+            pending = transaction.pending_count
             self._undo_pending = pending > 0
             self.recent_transaction_label.setText(
                 f"最近一次：{local_datetime(transaction.created_at):%Y-%m-%d %H:%M} · "

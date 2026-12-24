@@ -147,7 +147,7 @@ def test_production_quick_completion_routing_uses_terminal_surface_once(
         def unresolved_transaction(self):
             return None
 
-        def latest_transaction(self):
+        def latest_summary(self):
             return None
 
     def forbidden_dialog(*_args, **_kwargs):

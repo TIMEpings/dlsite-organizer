@@ -19,6 +19,7 @@ from dlsite_organizer.domain.rename_execution import (
     RenameTransactionSummary,
     TransactionStatus,
     UndoStatus,
+    UndoSummary,
     UndoTransactionState,
 )
 from dlsite_organizer.persistence.database import (
@@ -28,6 +29,8 @@ from dlsite_organizer.persistence.database import (
 )
 
 logger = logging.getLogger(__name__)
+
+_UNRESOLVED_UNDO_STATES = tuple(state.value for state in UndoTransactionState if state.unresolved)
 
 
 class JournalError(RuntimeError):
@@ -57,6 +60,9 @@ class RenameJournal(Protocol):
         self, *, limit: int, offset: int = 0
     ) -> tuple[RenameTransactionSummary, ...]:
         """Return a bounded page ordered newest first, with a stable tie-breaker."""
+        ...
+
+    def latest_undoable_summary(self) -> UndoSummary | None:
         ...
 
     def latest_undoable(self) -> RenameTransaction | None:
@@ -136,6 +142,10 @@ class UnavailableRenameJournal:
         self._raise()
         raise AssertionError('unreachable')
 
+    def latest_undoable_summary(self) -> UndoSummary | None:
+        self._raise()
+        raise AssertionError('unreachable')
+
     def latest_undoable(self) -> RenameTransaction | None:
         self._raise()
         raise AssertionError('unreachable')
@@ -211,16 +221,12 @@ class TransactionJournal:
                 record = session.scalar(
                     select(RenameTransactionRecord)
                     .where(_unresolved_condition())
-                    .order_by(RenameTransactionRecord.created_at.asc())
+                    .order_by(RenameTransactionRecord.created_at.asc(), RenameTransactionRecord.id)
+                    .limit(1)
                 )
                 if record is None:
                     return None
-                operations = session.scalars(
-                    select(RenameOperationRecord)
-                    .where(RenameOperationRecord.transaction_id == record.id)
-                    .order_by(RenameOperationRecord.sequence)
-                ).all()
-                return _to_transaction(record, operations)
+                return _read_transaction(session, record)
         except Exception as exc:
             raise JournalError('journal health check failed') from exc
 
@@ -289,12 +295,7 @@ class TransactionJournal:
                 record = session.get(RenameTransactionRecord, transaction_id)
                 if record is None:
                     raise JournalError(f'找不到重命名事务日志：{transaction_id}')
-                operations = session.scalars(
-                    select(RenameOperationRecord)
-                    .where(RenameOperationRecord.transaction_id == transaction_id)
-                    .order_by(RenameOperationRecord.sequence)
-                ).all()
-                return _to_transaction(record, operations)
+                return _read_transaction(session, record)
         except JournalError:
             raise
         except Exception as exc:
@@ -347,34 +348,29 @@ class TransactionJournal:
             logger.exception('Could not list rename transaction journal history')
             raise JournalError('无法读取重命名历史。') from exc
 
-    def latest_undoable(self) -> RenameTransaction | None:
+    def latest_undoable_summary(self) -> UndoSummary | None:
+        """Read only the values needed by the two windows' undo controls."""
         self._ensure_available()
-        eligible = {
-            TransactionStatus.COMPLETED.value,
-            TransactionStatus.PARTIAL.value,
-            TransactionStatus.UNDO_PARTIAL.value,
-        }
         try:
             with self._database.session() as session:
-                records = session.scalars(
-                    select(RenameTransactionRecord)
-                    .where(RenameTransactionRecord.status.in_(eligible))
-                    .order_by(RenameTransactionRecord.created_at.desc())
-                ).all()
-                for record in records:
-                    operations = session.scalars(
-                        select(RenameOperationRecord)
-                        .where(RenameOperationRecord.transaction_id == record.id)
-                        .order_by(RenameOperationRecord.sequence)
-                    ).all()
-                    transaction = _to_transaction(record, operations)
-                    if not transaction.unresolved and any(
-                        operation.status is ExecutionStatus.SUCCESS
-                        and operation.undo_status is not UndoStatus.SUCCESS
-                        for operation in transaction.operations
-                    ):
-                        return transaction
-                return None
+                batch = _latest_undoable().subquery()
+                pending = select(func.count()).where(*_pending_operations(batch.c.id))
+                result = session.execute(
+                    select(batch.c.id, batch.c.root, batch.c.created_at, pending.scalar_subquery())
+                ).first()
+                if result is None:
+                    return None
+                key, root, created_at, count = result
+                return UndoSummary(key, Path(root), _as_utc(created_at), int(count))
+        except Exception as exc:
+            raise JournalError('无法读取最近可撤销的重命名记录。') from exc
+
+    def latest_undoable(self) -> RenameTransaction | None:
+        self._ensure_available()
+        try:
+            with self._database.session() as session:
+                record = session.scalar(_latest_undoable())
+                return _read_transaction(session, record) if record is not None else None
         except Exception as exc:
             logger.exception('Could not find latest undoable rename transaction')
             raise JournalError('无法读取最近一次可撤销的重命名事务。') from exc
@@ -620,15 +616,42 @@ class TransactionJournal:
             raise JournalUnavailableError('事务日志不可用，已禁止文件系统重命名。')
 
 
+def _pending_operations(transaction_id):
+    return (
+        RenameOperationRecord.transaction_id == transaction_id,
+        RenameOperationRecord.status == ExecutionStatus.SUCCESS.value,
+        RenameOperationRecord.undo_status != UndoStatus.SUCCESS.value,
+    )
+
+
+def _latest_undoable():
+    # Match history's tie-breaker. Older journals have a NULL undo_state,
+    # which NOT IN alone would silently omit.
+    header = RenameTransactionRecord
+    pending = select(1).where(*_pending_operations(header.id)).exists()
+    return (
+        select(header)
+        .where(
+            header.status.in_((
+                TransactionStatus.COMPLETED.value,
+                TransactionStatus.PARTIAL.value,
+                TransactionStatus.UNDO_PARTIAL.value,
+            )),
+            or_(header.undo_state.is_(None), header.undo_state.not_in(_UNRESOLVED_UNDO_STATES)),
+            pending,
+        )
+        .order_by(header.created_at.desc(), header.id.desc())
+        .limit(1)
+    )
+
+
 def _unresolved_condition():
     """Shared durable mutation guard for forward creation and undo reservation."""
     return or_(
         RenameTransactionRecord.status.in_(
             [TransactionStatus.PENDING.value, TransactionStatus.RECOVERY_REQUIRED.value]
         ),
-        RenameTransactionRecord.undo_state.in_(
-            [UndoTransactionState.IN_PROGRESS.value, UndoTransactionState.RECOVERY_REQUIRED.value]
-        ),
+        RenameTransactionRecord.undo_state.in_(_UNRESOLVED_UNDO_STATES),
     )
 
 
@@ -646,9 +669,12 @@ def _operation_or_raise(
     return operation
 
 
-def _to_transaction(
-    record: RenameTransactionRecord, operations: Sequence[RenameOperationRecord]
-) -> RenameTransaction:
+def _read_transaction(session: Session, record: RenameTransactionRecord) -> RenameTransaction:
+    operations = session.scalars(
+        select(RenameOperationRecord)
+        .where(RenameOperationRecord.transaction_id == record.id)
+        .order_by(RenameOperationRecord.sequence)
+    )
     return RenameTransaction(
         transaction_id=record.id,
         root=Path(record.root),
