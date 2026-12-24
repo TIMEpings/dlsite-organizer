@@ -179,9 +179,46 @@ class OrganizerPage(QWidget):
             QSizePolicy.Policy.Fixed,
         )
         layout.addWidget(self.page_header)
+        self._build_directory_input()
+        layout.addWidget(self.input_panel)
+        self._build_preview_context()
+        layout.addWidget(self.preview_context)
 
+        self.status_banner = StatusBanner(self)
+        layout.addWidget(self.status_banner)
+        self.retry_refresh_button = QPushButton("重试刷新")
+        set_button_role(self.retry_refresh_button, ButtonRole.SECONDARY)
+        self.retry_refresh_button.setAccessibleName("重新刷新当前预览目录")
+        self.retry_refresh_button.clicked.connect(self.retry_refresh)
+        self.retry_refresh_button.hide()
+        layout.addWidget(self.retry_refresh_button, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self._build_empty_state()
+        layout.addWidget(self.empty_state, 1)
+        self._build_preview_table()
+        layout.addWidget(self.table, 1)
+        self._build_details()
+        layout.addWidget(self.detail_panel)
+        self._build_footer()
+        layout.addWidget(self.footer)
+
+        self._feedback_timer = QTimer(self)
+        self._feedback_timer.setSingleShot(True)
+        self._feedback_timer.setInterval(6500)
+        self._feedback_timer.timeout.connect(self._clear_feedback)
+        self._detail_user_touched = False
+        self._compact_layout = False
+        self._journal_unavailable = False
+        self._undo_pending = False
+        self._undo_successes_before_attempt: frozenset[int] = frozenset()
+        self._journal_error_message = ""
+        self._resize_table_columns()
+        self._update_preview_context()
+        self._update_empty_state()
+        self._update_detail_expanded(self.detail_toggle.isChecked())
+
+    def _build_directory_input(self) -> None:
         self.input_panel = CompactDirectoryDropArea(self)
-        # Keep the established page attribute as a public drop-target hook for callers.
         self.drop_zone = self.input_panel
         self.drop_zone.paths_dropped.connect(self._handle_drop_paths)
         input_layout = QVBoxLayout(self.input_panel)
@@ -225,8 +262,7 @@ class OrganizerPage(QWidget):
         root_row.addWidget(self.cancel_button)
         input_layout.addLayout(root_row)
 
-        layout.addWidget(self.input_panel)
-
+    def _build_preview_context(self) -> None:
         self.preview_context = QWidget(self)
         self.preview_context.setObjectName("organizerPreviewContext")
         context_layout = QVBoxLayout(self.preview_context)
@@ -257,6 +293,15 @@ class OrganizerPage(QWidget):
         self.issue_button.setFixedHeight(32)
         self.issue_button.hide()
         summary_row.addWidget(self.issue_button)
+        self._build_bulk_menu()
+        summary_row.addWidget(self.bulk_toolbar)
+        context_layout.addLayout(summary_row)
+        self.input_root_difference_label = ElidedLabel()
+        self.input_root_difference_label.setObjectName("organizerRootDifference")
+        self.input_root_difference_label.hide()
+        root_context_row.addWidget(self.input_root_difference_label)
+
+    def _build_bulk_menu(self) -> None:
         self.bulk_toolbar = QWidget(self.preview_context)
         bulk_layout = QHBoxLayout(self.bulk_toolbar)
         bulk_layout.setContentsMargins(0, 0, 0, 0)
@@ -290,23 +335,8 @@ class OrganizerPage(QWidget):
             self.bulk_actions[action] = menu_action
         self.bulk_menu_button.setMenu(self.bulk_menu)
         bulk_layout.addWidget(self.bulk_menu_button)
-        summary_row.addWidget(self.bulk_toolbar)
-        context_layout.addLayout(summary_row)
-        self.input_root_difference_label = ElidedLabel()
-        self.input_root_difference_label.setObjectName("organizerRootDifference")
-        self.input_root_difference_label.hide()
-        root_context_row.addWidget(self.input_root_difference_label)
-        layout.addWidget(self.preview_context)
 
-        self.status_banner = StatusBanner(self)
-        layout.addWidget(self.status_banner)
-        self.retry_refresh_button = QPushButton("重试刷新")
-        set_button_role(self.retry_refresh_button, ButtonRole.SECONDARY)
-        self.retry_refresh_button.setAccessibleName("重新刷新当前预览目录")
-        self.retry_refresh_button.clicked.connect(self.retry_refresh)
-        self.retry_refresh_button.hide()
-        layout.addWidget(self.retry_refresh_button, 0, Qt.AlignmentFlag.AlignLeft)
-
+    def _build_empty_state(self) -> None:
         self.empty_state = QFrame(self)
         self.empty_state.setObjectName("organizerEmptyState")
         self.empty_state.setStyleSheet(f"""
@@ -346,8 +376,8 @@ class OrganizerPage(QWidget):
         start.addWidget(self.enter_path_button)
         empty_layout.addWidget(self.empty_actions, 0, Qt.AlignmentFlag.AlignHCenter)
         empty_layout.addStretch(10)
-        layout.addWidget(self.empty_state, 1)
 
+    def _build_preview_table(self) -> None:
         self.table = QTableView()
         self._column_layout_timer = QTimer(self)
         self._column_layout_timer.setSingleShot(True)
@@ -428,8 +458,8 @@ class OrganizerPage(QWidget):
             }}
             """
         )
-        layout.addWidget(self.table, 1)
 
+    def _build_details(self) -> None:
         self.detail_panel = QFrame(self)
         self.detail_panel.setObjectName("organizerDetailPane")
         self.detail_panel.setStyleSheet(
@@ -444,6 +474,47 @@ class OrganizerPage(QWidget):
         detail_layout = QVBoxLayout(self.detail_panel)
         detail_layout.setContentsMargins(12, 6, 12, 8)
         detail_layout.setSpacing(1)
+        self._build_detail_header(detail_layout)
+        self.detail_content = QWidget(self.detail_panel)
+        detail_content_layout = QVBoxLayout(self.detail_content)
+        detail_content_layout.setContentsMargins(2, 0, 2, 0)
+        detail_content_layout.setSpacing(1)
+        self.detail_title_label = ElidedLabel()
+        self.detail_title_label.setObjectName("sectionLabel")
+        self.detail_metadata_label = ElidedLabel()
+        self.detail_metadata_label.setObjectName("pageDescription")
+        detail_content_layout.addWidget(self.detail_title_label)
+        detail_content_layout.addWidget(self.detail_metadata_label)
+
+        self.detail_source_path = self._add_detail_path(detail_content_layout, "来源路径")
+        self.detail_target_path = self._add_detail_path(detail_content_layout, "目标路径")
+
+        self.detail_diagnostics = QPlainTextEdit()
+        self.detail_diagnostics.setObjectName("organizerDetailDiagnostics")
+        self.detail_diagnostics.setReadOnly(True)
+        self.detail_diagnostics.document().setDocumentMargin(0)
+        self.detail_diagnostics.setFixedHeight(
+            self.detail_diagnostics.fontMetrics().height() * 2 + 6
+        )
+        self.detail_diagnostics.setStyleSheet(
+            f"""
+            QPlainTextEdit#organizerDetailDiagnostics {{
+              background: transparent;
+              border: 0;
+              color: {LIGHT_COLORS.text_secondary};
+              min-height: 20px;
+              padding: 1px 0;
+            }}
+            """
+        )
+        self.detail_diagnostics.hide()
+        self.detail_diagnostics.setAccessibleName("当前行警告与错误")
+        self.detail_diagnostics.setTabChangesFocus(True)
+        detail_layout.addWidget(self.detail_content)
+        detail_layout.addWidget(self.detail_diagnostics)
+        self.detail_panel.hide()
+
+    def _build_detail_header(self, detail_layout: QVBoxLayout) -> None:
         detail_header = QHBoxLayout()
         detail_header.setContentsMargins(0, 0, 0, 0)
         detail_header.setSpacing(7)
@@ -490,65 +561,21 @@ class OrganizerPage(QWidget):
         detail_header.addWidget(self.detail_lookup_button)
         detail_layout.addLayout(detail_header)
 
-        self.detail_content = QWidget(self.detail_panel)
-        detail_content_layout = QVBoxLayout(self.detail_content)
-        detail_content_layout.setContentsMargins(2, 0, 2, 0)
-        detail_content_layout.setSpacing(1)
-        self.detail_title_label = ElidedLabel()
-        self.detail_title_label.setObjectName("sectionLabel")
-        self.detail_metadata_label = ElidedLabel()
-        self.detail_metadata_label.setObjectName("pageDescription")
-        detail_content_layout.addWidget(self.detail_title_label)
-        detail_content_layout.addWidget(self.detail_metadata_label)
+    @staticmethod
+    def _add_detail_path(layout: QVBoxLayout, caption: str) -> OrganizerPathDisplay:
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        label = QLabel(caption)
+        label.setObjectName("pageDescription")
+        display = OrganizerPathDisplay()
+        label.setBuddy(display.path_input)
+        row.addWidget(label)
+        row.addWidget(display, 1)
+        layout.addLayout(row)
+        return display
 
-        source_row = QHBoxLayout()
-        source_row.setContentsMargins(0, 0, 0, 0)
-        source_row.setSpacing(6)
-        source_label = QLabel("来源路径")
-        source_label.setObjectName("pageDescription")
-        self.detail_source_path = OrganizerPathDisplay()
-        source_label.setBuddy(self.detail_source_path.path_input)
-        source_row.addWidget(source_label)
-        source_row.addWidget(self.detail_source_path, 1)
-        detail_content_layout.addLayout(source_row)
-
-        target_row = QHBoxLayout()
-        target_row.setContentsMargins(0, 0, 0, 0)
-        target_row.setSpacing(6)
-        target_label = QLabel("目标路径")
-        target_label.setObjectName("pageDescription")
-        self.detail_target_path = OrganizerPathDisplay()
-        target_label.setBuddy(self.detail_target_path.path_input)
-        target_row.addWidget(target_label)
-        target_row.addWidget(self.detail_target_path, 1)
-        detail_content_layout.addLayout(target_row)
-
-        self.detail_diagnostics = QPlainTextEdit()
-        self.detail_diagnostics.setObjectName("organizerDetailDiagnostics")
-        self.detail_diagnostics.setReadOnly(True)
-        self.detail_diagnostics.document().setDocumentMargin(0)
-        self.detail_diagnostics.setFixedHeight(
-            self.detail_diagnostics.fontMetrics().height() * 2 + 6
-        )
-        self.detail_diagnostics.setStyleSheet(
-            f"""
-            QPlainTextEdit#organizerDetailDiagnostics {{
-              background: transparent;
-              border: 0;
-              color: {LIGHT_COLORS.text_secondary};
-              min-height: 20px;
-              padding: 1px 0;
-            }}
-            """
-        )
-        self.detail_diagnostics.hide()
-        self.detail_diagnostics.setAccessibleName("当前行警告与错误")
-        self.detail_diagnostics.setTabChangesFocus(True)
-        detail_layout.addWidget(self.detail_content)
-        detail_layout.addWidget(self.detail_diagnostics)
-        self.detail_panel.hide()
-        layout.addWidget(self.detail_panel)
-
+    def _build_footer(self) -> None:
         self.footer = QWidget()
         self.footer.setObjectName("organizerFooter")
         footer_layout = QVBoxLayout(self.footer)
@@ -609,6 +636,10 @@ class OrganizerPage(QWidget):
         feedback.addWidget(self.result_details_button)
         footer_layout.addLayout(feedback)
 
+        self._build_undo_region()
+        footer_layout.addWidget(self.undo_region)
+
+    def _build_undo_region(self) -> None:
         self.undo_region = QWidget(self.footer)
         undo_layout = QVBoxLayout(self.undo_region)
         undo_layout.setContentsMargins(0, 0, 0, 0)
@@ -641,23 +672,6 @@ class OrganizerPage(QWidget):
         recent_row.addWidget(self.view_transaction_button)
         recent_row.addWidget(self.undo_button)
         undo_layout.addLayout(recent_row)
-        footer_layout.addWidget(self.undo_region)
-        layout.addWidget(self.footer)
-
-        self._feedback_timer = QTimer(self)
-        self._feedback_timer.setSingleShot(True)
-        self._feedback_timer.setInterval(6500)
-        self._feedback_timer.timeout.connect(self._clear_feedback)
-        self._detail_user_touched = False
-        self._compact_layout = False
-        self._journal_unavailable = False
-        self._undo_pending = False
-        self._undo_successes_before_attempt: frozenset[int] = frozenset()
-        self._journal_error_message = ""
-        self._resize_table_columns()
-        self._update_preview_context()
-        self._update_empty_state()
-        self._update_detail_expanded(self.detail_toggle.isChecked())
 
     @Slot()
     def focus_root_input(self) -> None:
