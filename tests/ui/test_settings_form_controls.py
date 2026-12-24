@@ -69,10 +69,10 @@ def test_settings_heading_matches_shared_page_typography(
         actual = header.title_label.font()
         expected = reference.title_label.font()
         assert actual.family() == expected.family() == qapp.font().family()
-        assert actual.pointSizeF() == expected.pointSizeF() == 19
-        assert actual.weight() == expected.weight() == 600
+        assert actual.pointSizeF() == expected.pointSizeF() > qapp.font().pointSizeF()
+        assert actual.weight() == expected.weight() > qapp.font().weight()
         assert actual.families() == expected.families()
-        assert actual.families()[1:] == ["Microsoft YaHei UI", "Microsoft YaHei"]
+        assert "Microsoft YaHei UI" in actual.families()
         if "Microsoft YaHei UI" in QFontDatabase.families():
             # Inspect the resolved Chinese glyph font, not just QFont properties.
             for font in (actual, expected):

@@ -55,6 +55,8 @@ class CaptionButton(QAbstractButton):
         if self.action == "close" and (hovered or self.isDown()):
             foreground = colors.surface
         painter.fillRect(self.rect(), QColor(background))
+        if not hovered and not self.isDown():
+            painter.fillRect(0, self.height() - 1, self.width(), 1, QColor(colors.border))
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(QColor(foreground), 1.0))
         center = QRectF(self.rect()).center()

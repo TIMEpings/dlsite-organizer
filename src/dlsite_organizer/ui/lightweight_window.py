@@ -11,7 +11,6 @@ from PySide6.QtGui import QCloseEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
-    QLabel,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -31,7 +30,7 @@ from dlsite_organizer.app.quick_action_controller import (
 from dlsite_organizer.app.runtime import RuntimeSignals
 from dlsite_organizer.app.settings import SettingsService
 from dlsite_organizer.domain.organizer import RenamePlanStatus
-from dlsite_organizer.domain.rename_execution import UndoResult
+from dlsite_organizer.domain.rename_execution import ExecutionStatus, UndoResult, UndoStatus
 from dlsite_organizer.services.quick_rename import (
     QuickRenameResult,
     QuickRenameService,
@@ -95,7 +94,7 @@ class LightweightWindow(QMainWindow):
         # keeps the operation list and action row usable on resize.
         minimum_height = self.minimumSizeHint().height()
         self.setMinimumSize(460, max(280, minimum_height))
-        self.resize(540, max(minimum_height, self.sizeHint().height()))
+        self.resize(540, max(310, minimum_height))
         self.drop_zone.paths_dropped.connect(self._handle_drop)
         self.undo_button.clicked.connect(self.undo_recent)
         self.settings_button.clicked.connect(self.settings_requested.emit)
@@ -131,30 +130,31 @@ class LightweightWindow(QMainWindow):
         frame.addWidget(self.drop_body, 1)
 
         self.drop_zone = UnifiedDropZone(
-            "将 DLsite 作品文件夹拖到这里",
-            "拖入后立即按当前设置重命名",
+            "拖入作品文件夹",
+            "松开后立即按当前规则重命名",
         )
         layout.addWidget(self.drop_zone)
 
-        self.status_label = QLabel("等待拖入作品文件夹。")
-        self.status_label.setObjectName("statusLabel")
-        self.status_label.setWordWrap(True)
-        surface_layout = cast(QVBoxLayout, self.drop_zone.layout())
-        surface_layout.addWidget(self.status_label)
-
-        # Keep the historical attribute for callers/tests while the unified
-        # surface owns the one authoritative recent-operation list.
+        self.status_label = self.drop_zone.status_label
         self.operation_list = self.drop_zone.operation_list
 
         actions = QHBoxLayout()
         self.undo_button = self._action_button("undo", "撤销最近一次")
         self.settings_button = self._action_button("settings", "设置")
         self.full_mode_button = self._action_button("full", "切换到完整模式")
+        self.undo_button.setText("撤销上次")
+        self.full_mode_button.setText("完整模式")
+        self.full_mode_button.setProperty("modeSwitch", True)
+        self.undo_button.setShortcut("Ctrl+Z")
+        self.undo_button.setToolTip("撤销最近一次重命名  Ctrl+Z")
+        self.settings_button.setShortcut("Ctrl+,")
+        self.settings_button.setToolTip("设置  Ctrl+,")
+        self.full_mode_button.setToolTip("先预览再重命名，也可以查询作品和查看历史")
         actions.addWidget(self.undo_button)
         actions.addStretch(1)
         actions.addWidget(self.settings_button)
         actions.addWidget(self.full_mode_button)
-        surface_layout.addLayout(actions)
+        self.drop_zone.surface.addLayout(actions)
         self.drop_zone.configure_drop_descendants()
         self.setCentralWidget(central)
         self.setStyleSheet(light_stylesheet() + _LIGHTWEIGHT_STYLES)
@@ -166,14 +166,17 @@ class LightweightWindow(QMainWindow):
         use_custom_focus_border(button)
         button.setIcon(lightweight_action_icon(icon))
         button.setIconSize(QSize(18, 18))
-        button.setFixedSize(34, 34)
+        button.setFixedHeight(36)
+        if icon == "settings":
+            button.setFixedWidth(36)
         button.setToolTip(name)
         button.setAccessibleName(name)
         button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         return button
 
     def focus_quick_rename(self) -> None:
-        self.operation_list.setFocus(Qt.FocusReason.OtherFocusReason)
+        target = self.operation_list if self.operation_list.count() else self.full_mode_button
+        target.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def start_quick_rename(
         self,
@@ -199,7 +202,7 @@ class LightweightWindow(QMainWindow):
             ):
                 self.status_label.setProperty("state", "loading")
                 self.status_label.setText(
-                    f"已加入队列；前方还有 {admission.queue_depth} 个 Quick Rename 操作。"
+                    f"已排队，前面还有 {admission.queue_depth} 批。"
                 )
                 self._refresh_status_style()
             return
@@ -207,7 +210,7 @@ class LightweightWindow(QMainWindow):
             return
         self.operation_list.clear()
         self.status_label.setProperty("state", "loading")
-        self.status_label.setText("正在查询 metadata 并准备安全重命名…")
+        self.status_label.setText("正在查询作品信息…")
         self._refresh_status_style()
         thread = QThread()
         worker = QuickRenameWorker(self._quick_rename_service, paths)
@@ -236,9 +239,8 @@ class LightweightWindow(QMainWindow):
         request = cast(QuickActionRequest, value)
         self._quick_action_active_request_id = request.request_id
         self.operation_list.clear()
-        self.operation_list.add_full_text("正在处理最近的 Quick Rename 操作…")
         self.status_label.setProperty("state", "loading")
-        self.status_label.setText("正在查询 metadata 并准备安全重命名…")
+        self.status_label.setText("正在查询作品信息…")
         self._refresh_status_style()
         self._set_busy()
 
@@ -279,40 +281,44 @@ class LightweightWindow(QMainWindow):
         result = cast(QuickRenameResult, value)
         self._last_result = result
         self.operation_list.clear()
+        operations = (
+            {op.source_path: op for op in result.execution.operations} if result.execution else {}
+        )
         for plan in result.plans:
-            code = plan.work_code or "、".join(plan.work_codes) or "—"
-            target = plan.proposed_name or "—"
-            if result.status is QuickRenameStatus.SUCCESS and plan.status is RenamePlanStatus.READY:
-                outcome = "✓ 已重命名"
+            operation = operations.get(plan.source_path)
+            target = plan.proposed_name
+            if operation and operation.status is ExecutionStatus.SUCCESS:
+                outcome = "已重命名"
+                summary = f"{plan.current_name}  →  {operation.target_path.name}"
             elif plan.status is RenamePlanStatus.UNCHANGED:
-                outcome = "无需重命名"
+                outcome = "无需改动"
+                summary = f"{plan.current_name}  ·  {outcome}"
             else:
-                outcome = plan.error or "未执行"
-            self.operation_list.add_full_text(
-                f"{code}  {outcome}\n{plan.current_name} → {target}"
-            )
-        if self.operation_list.count() == 0:
-            self.operation_list.add_full_text("暂无最近操作")
+                outcome = plan.error or (operation.error if operation else None) or "未执行"
+                summary = f"{plan.current_name}  ·  {outcome}"
+            details = f"{outcome}\n{plan.current_name}"
+            if target:
+                details += f"  →  {target}"
+            self.operation_list.add_full_text(details, summary=summary)
 
         if result.status is QuickRenameStatus.SUCCESS:
             self.status_label.setProperty("state", "success")
             self.status_label.setText(
-                f"✓ 已重命名 {result.execution.success_count if result.execution else 0} 个目录。"
+                f"已重命名 {result.execution.success_count if result.execution else 0} 个文件夹"
             )
         elif result.status is QuickRenameStatus.NO_CHANGE:
             self.status_label.setProperty("state", "success")
-            self.status_label.setText("无需重命名：目录已经是目标名称。")
+            self.status_label.setText("名称已符合规则，无需改动")
         elif result.status is QuickRenameStatus.RECOVERY_REQUIRED:
             self.status_label.setProperty("state", "error")
-            self.status_label.setText("需要恢复：最近一次重命名需要恢复，请先处理该事务。")
+            self.status_label.setText("上次重命名需要恢复，请在完整模式下查看历史。")
         elif result.mutated:
             self.status_label.setProperty("state", "error")
-            self.status_label.setText("部分操作已完成；可以撤销最近一次已记录的事务。")
+            count = result.execution.success_count if result.execution else 0
+            self.status_label.setText(f"已重命名 {count} 项，遇到错误后停止")
         else:
             self.status_label.setProperty("state", "error")
-            self.status_label.setText(
-                "未修改任何文件。" + (f" {result.error}" if result.error else "")
-            )
+            self.status_label.setText(result.error or "未执行重命名")
         self._refresh_status_style()
         self._refresh_recent_transaction()
         self.quick_action_finished.emit(result)
@@ -336,7 +342,7 @@ class LightweightWindow(QMainWindow):
         answer = QMessageBox.question(
             self,
             "确认撤销重命名",
-            f"将撤销最近一次重命名。 {count} 个目录将恢复到执行前的名称。",
+            f"将 {count} 个文件夹恢复原名？\n{transaction.root}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -380,32 +386,31 @@ class LightweightWindow(QMainWindow):
     def _show_undo_result(self, value: object) -> None:
         result = cast(UndoResult, value)
         self._last_undo_result = result
+        self.operation_list.clear()
+        for operation in result.operations:
+            if operation.status is not ExecutionStatus.SUCCESS:
+                continue
+            if operation.undo_status is UndoStatus.SUCCESS:
+                text = f"{operation.target_path.name}  →  {operation.source_path.name}"
+            else:
+                text = f"{operation.target_path.name}  ·  {operation.undo_error or '尚未撤销'}"
+            self.operation_list.add_full_text(text)
         if result.status.name == "UNDONE":
             self.status_label.setProperty("state", "success")
-            self.status_label.setText(f"撤销完成：恢复 {result.success_count} 个目录。")
-            # The surface presents the latest operation only.  Appending the
-            # undo result to the previous rename row can exceed the compact
-            # viewport and make Qt show an unnecessary vertical scrollbar.
-            self.operation_list.clear()
-            self.operation_list.add_full_text(f"撤销  ✓ 已恢复 {result.success_count} 个目录")
+            self.status_label.setText(f"已恢复 {result.success_count} 个文件夹的原名")
         elif result.status.name == "UNDO_PARTIAL":
             summary = (
-                f"撤销部分完成（累计）：已恢复 {result.success_count} 个目录；"
-                f"失败 {result.failed_count} 个；仍有 {result.pending_count} 个目录尚未撤销"
-                "（含失败项）。"
+                f"已恢复 {result.success_count} 项，尚未撤销 {result.pending_count} 项"
+                f"（其中 {result.failed_count} 项失败）。"
             )
             self.status_label.setProperty("state", "error")
             detail = f" {result.error}" if result.error else ""
             self.status_label.setText(summary + detail)
-            self.operation_list.clear()
-            self.operation_list.add_full_text(summary)
         elif result.status.name == "RECOVERY_REQUIRED":
             self._show_error(
-                "需要恢复：撤销状态需要恢复，请先处理该事务。"
+                "撤销中断，需要恢复。"
                 + (f" {result.error}" if result.error else "")
             )
-            self.operation_list.clear()
-            self.operation_list.add_full_text("撤销需要恢复：请先处理该事务。")
         else:
             self._show_error(result.error or "撤销未执行。")
         self._refresh_status_style()
@@ -476,7 +481,7 @@ class LightweightWindow(QMainWindow):
                 self.undo_button.setEnabled(False)
                 if not self.is_busy():
                     self.status_label.setProperty("state", "error")
-                    self.status_label.setText("最近一次重命名需要恢复，请先处理该事务。")
+                    self.status_label.setText("上次重命名需要恢复，请在完整模式下查看历史。")
                     self._refresh_status_style()
                 return
             transaction = self._undo_service.latest_transaction()
@@ -484,11 +489,11 @@ class LightweightWindow(QMainWindow):
             self.drop_zone.set_drop_enabled(False)
             self.undo_button.setEnabled(False)
             self.status_label.setProperty("state", "error")
-            self.status_label.setText("事务日志不可用，已禁用轻量模式重命名。")
+            self.status_label.setText("无法读取重命名记录。")
             self._refresh_status_style()
             return
         if self.is_busy():
-            self.drop_zone.set_drop_enabled(False)
+            self.drop_zone.set_drop_enabled(False, busy=True)
             self.undo_button.setEnabled(False)
             return
         if transaction is None:
@@ -509,6 +514,7 @@ class LightweightWindow(QMainWindow):
         )
 
     def _refresh_status_style(self) -> None:
+        self.status_label.setVisible(bool(self.status_label.text()))
         self.status_label.style().unpolish(self.status_label)
         self.status_label.style().polish(self.status_label)
 
@@ -528,23 +534,26 @@ class LightweightWindow(QMainWindow):
 
 
 _LIGHTWEIGHT_STYLES = f"""
+#applicationSurface {{ background: {LIGHT_COLORS.surface}; }}
 #unifiedDropZone {{ background: transparent; border: 0; }}
 QPushButton#lightweightAction {{
-  background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 0;
+  background: transparent; color: {LIGHT_COLORS.text_secondary};
+  border: 1px solid transparent; border-radius: 8px; padding: 0 10px;
 }}
 QPushButton#lightweightAction:hover {{ background: {LIGHT_COLORS.selection}; }}
 QPushButton#lightweightAction:pressed {{ background: {LIGHT_COLORS.border}; }}
-QPushButton#lightweightAction:focus {{ border: 1px solid {LIGHT_COLORS.focus}; }}
-QPushButton#lightweightAction:disabled {{ background: transparent; }}
-#dropMainArea, #recentOperationArea {{ background: transparent; }}
-#recentOperationLabel {{
-  color: {LIGHT_COLORS.text_secondary};
-  font-size: 9.5pt;
-  font-weight: 600;
+QPushButton#lightweightAction:focus {{ border-color: {LIGHT_COLORS.focus}; }}
+QPushButton#lightweightAction[modeSwitch="true"]:enabled {{
+  color: {LIGHT_COLORS.text_primary}; background: {LIGHT_COLORS.background};
+  border-color: {LIGHT_COLORS.border};
 }}
-#recentOperationSeparator {{ background: transparent; color: {LIGHT_COLORS.border}; }}
-#quickOperationList {{ background: transparent; border: 0; border-radius: 0; padding: 0; }}
-#quickOperationList::item {{ padding: 2px 0; color: {LIGHT_COLORS.text_secondary}; }}
+QPushButton#lightweightAction[modeSwitch="true"]:hover {{
+  color: {LIGHT_COLORS.accent}; background: {LIGHT_COLORS.selection};
+}}
+QPushButton#lightweightAction[modeSwitch="true"]:focus {{ border-color: {LIGHT_COLORS.focus}; }}
+QPushButton#lightweightAction:disabled {{ color: #9099AD; }}
+#quickOperationList {{ background: {LIGHT_COLORS.background}; border: 0; border-radius: 8px; }}
+#quickOperationList::item {{ padding: 3px 7px; color: {LIGHT_COLORS.text_secondary}; }}
 #quickOperationList::item:selected {{
   background: {LIGHT_COLORS.selection};
   color: {LIGHT_COLORS.text_primary};

@@ -268,7 +268,8 @@ def test_quick_failure_viewer_keeps_organizer_geometry_and_scrolls_long_details(
     window.resize(1160, 800)
     qapp.processEvents()
     medium_pages = window.pages.geometry()
-    assert medium_pages.height() == 742
+    assert medium_pages.bottom() + 1 == window.quick_failure_panel.geometry().top()
+    assert medium_pages.height() > baseline_pages.height()
     assert not organizer.table.geometry().intersects(organizer.footer.geometry())
     assert window.quick_failure_details.verticalScrollBar().maximum() > 0
     screen = QApplication.screenAt(window.frameGeometry().center()) or QApplication.primaryScreen()

@@ -31,12 +31,26 @@ def light_stylesheet() -> str:
     section_title = FONT_ROLES[FontRole.SECTION_TITLE]
 
     return f"""
+QToolTip {{
+  background: {colors.text_primary};
+  color: {colors.surface};
+  padding: 5px 8px;
+  border: 0;
+}}
+QMenu {{
+  background: {colors.surface};
+  border: 1px solid {colors.border};
+  padding: 4px;
+}}
+QMenu::item {{ border-radius: 5px; padding: 6px 18px; }}
+QMenu::item:selected {{ color: {colors.accent}; background: {colors.selection}; }}
+QMenu::separator {{ height: 1px; background: {colors.border}; margin: 4px; }}
 QMainWindow, QStackedWidget {{ background: {colors.background}; }}
 #navigation {{
   background: {colors.sidebar};
   border-right: 1px solid {colors.border};
 }}
-#windowTitle {{ color: {colors.text_secondary}; font-size: 10pt; font-weight: 400; }}
+#windowTitle {{ color: {colors.text_primary}; font-size: 10.5pt; font-weight: 600; }}
 #systemMenuIcon {{ background: transparent; border: 0; padding: 0; }}
 #systemMenuIcon:hover {{ background: {colors.surface_secondary}; }}
 #navigationList {{ background: transparent; border: 0; }}
@@ -49,15 +63,13 @@ QMainWindow, QStackedWidget {{ background: {colors.background}; }}
 #navigationList::item:hover {{ background: {colors.sidebar_hover}; color: {colors.text_primary}; }}
 #navigationList::item:selected {{
   background: {colors.selection};
-  border-left: 2px solid {colors.accent};
-  padding-left: {Spacing.MD - 2}px;
   color: {colors.accent};
   font-weight: 600;
 }}
 #settingsButton, #aboutButton, #modeButton {{
-  min-height: {Geometry.CONTROL_HEIGHT}px;
+  min-height: {Geometry.NAVIGATION_ITEM_HEIGHT - 2}px;
   border-radius: {Shape.CONTROL_RADIUS}px;
-  padding: 5px {Spacing.MD}px;
+  padding: 0 {Spacing.MD}px;
   text-align: left;
 }}
 #settingsButton, #aboutButton {{
@@ -150,20 +162,20 @@ QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
   background: {colors.surface};
   border: 1px solid {colors.border_strong};
   border-radius: {Shape.CONTROL_RADIUS}px;
-  padding: 5px 8px;
-  min-height: {Geometry.CONTROL_HEIGHT}px;
+  padding: 0 10px;
+  min-height: {Geometry.CONTROL_HEIGHT - 2}px;
   selection-background-color: {colors.accent};
   selection-color: {colors.surface};
 }}
 QLineEdit:read-only {{ background: {colors.surface_secondary}; }}
-QLineEdit:hover:enabled {{ background: {colors.surface_secondary}; }}
+QLineEdit:hover:enabled:!focus {{ border-color: {colors.text_muted}; }}
 QLineEdit:disabled {{ background: {colors.surface_secondary}; color: {colors.text_muted}; }}
 QPushButton {{
-  min-height: {Geometry.CONTROL_HEIGHT}px;
+  min-height: {Geometry.CONTROL_HEIGHT - 2}px;
   background: {colors.surface};
   border: 1px solid {colors.border};
   border-radius: {Shape.CONTROL_RADIUS}px;
-  padding: 5px {Spacing.MD}px;
+  padding: 0 {Spacing.MD}px;
 }}
 QPushButton:hover {{ background: {colors.surface_secondary}; }}
 QPushButton:pressed {{ background: {colors.selection}; }}
@@ -186,8 +198,9 @@ QPushButton[visualRole="primary"]:focus, #primaryButton:focus {{
   border: 1px solid {colors.focus};
 }}
 QPushButton[visualRole="primary"]:disabled, #primaryButton:disabled {{
-  background: {colors.border_strong};
-  color: {colors.surface};
+  background: {colors.surface_secondary};
+  color: {colors.text_muted};
+  border-color: {colors.border};
 }}
 QPushButton[visualRole="secondary"] {{
   background: {colors.surface};
@@ -217,6 +230,12 @@ QPushButton[visualRole="quiet"]:hover {{
   background: {colors.sidebar_hover};
   color: {colors.text_primary};
 }}
+QPushButton[visualRole="quiet"]:disabled {{
+  color: {colors.text_muted};
+  background: transparent;
+  border-color: transparent;
+}}
+QPushButton[visualRole="quiet"][customFocusBorder="true"]:focus {{ border-color: {colors.focus}; }}
 QPushButton[visualRole="danger"] {{
   background: {colors.surface};
   color: {colors.error};
@@ -276,7 +295,6 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 #statusLabel[state="error"] {{ color: {colors.error}; }}
 #statusLabel[state="blocked"] {{ color: {colors.blocked}; }}
 #statusLabel[state="stale"] {{ color: {colors.stale}; }}
-#dropZone {{ background: transparent; border: 0; }}
-#dropZoneTitle {{ color: {colors.accent}; font-size: 12pt; font-weight: 600; }}
-#dropZoneDescription {{ color: {colors.text_secondary}; }}
+#emptyTitle, #dropZoneTitle {{ color: {colors.text_primary}; font-size: 14pt; font-weight: 600; }}
+#emptyCaption, #dropZoneDescription {{ color: {colors.text_secondary}; font-size: 10pt; }}
 """

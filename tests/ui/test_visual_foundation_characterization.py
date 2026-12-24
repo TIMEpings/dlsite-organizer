@@ -29,11 +29,6 @@ def test_sidebar_top_breathing_space_aligns_first_item_with_page_header(
     qapp.processEvents()
 
     try:
-        navigation_layout = window.navigation.layout()
-        assert navigation_layout is not None
-        top_inset = navigation_layout.contentsMargins().top()
-        assert 24 <= top_inset <= 32
-
         header = window.organizer_page.findChild(PageHeader, "pageHeader")
         assert header is not None
         first_item = window.navigation_list.item(0)

@@ -188,7 +188,7 @@ class LookupPage(QWidget):
         self.query_button = QPushButton("查询")
         self.query_button.setObjectName("primaryButton")
         for button in (self.query_button, self.refresh_button):
-            button.setFixedSize(104, 40)
+            button.setFixedSize(90, 40)
         query_row.addWidget(self.code_input, 1)
         query_row.addWidget(self.query_button)
         query_row.addWidget(self.refresh_button)
@@ -444,7 +444,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         for widget, name in ((self.bonus_start, "起始 RJ 偏移"), (self.bonus_end, "结束 RJ 偏移")):
             widget.setAccessibleName(name)
             widget.setToolTip(name)
-            widget.setFixedWidth(widget.fontMetrics().horizontalAdvance("-9999999999") + 24)
+            widget.setMinimumWidth(76)
+            widget.setMaximumWidth(max(96, widget.fontMetrics().horizontalAdvance("-9999999999") + 24))
             widget.editingFinished.connect(self._update_bonus_range_hint)
         self.bonus_end.textChanged.connect(self._sync_bonus_slider)
         self.bonus_search_button = QPushButton("查找特典 RJ")

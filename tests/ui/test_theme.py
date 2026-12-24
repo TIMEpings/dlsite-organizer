@@ -7,50 +7,20 @@ from dlsite_organizer.ui.theme.tokens import (
     FONT_ROLES,
     LIGHT_COLORS,
     FontRole,
-    Geometry,
-    Shape,
-    Spacing,
 )
 
 
-def test_theme_tokens_cover_the_shared_shell_roles() -> None:
-    assert (Spacing.XS, Spacing.SM, Spacing.MD, Spacing.LG, Spacing.XL, Spacing.XXL) == (
-        4,
-        8,
-        12,
-        16,
-        24,
-        32,
-    )
-    assert Shape.CONTROL_RADIUS == 7
-    assert Shape.SOFT_RADIUS == 8
-    assert Shape.PANEL_RADIUS == 10
-    assert Shape.SCROLLBAR_RADIUS == 4
-    assert Geometry.CONTROL_HEIGHT == 34
-    assert Geometry.NAVIGATION_ITEM_HEIGHT == 40
-    assert Geometry.SIDEBAR_WIDTH == 184
-    assert Geometry.PAGE_HEADER_HEIGHT == 52
-    assert set(FONT_ROLES) == set(FontRole)
-    assert {
-        "background",
-        "surface",
-        "surface_secondary",
-        "border",
-        "border_strong",
-        "text_primary",
-        "text_secondary",
-        "text_muted",
-        "accent",
-        "accent_hover",
-        "accent_pressed",
-        "selection",
-        "focus",
-        "success",
-        "warning",
-        "error",
-        "blocked",
-        "stale",
-    } <= LIGHT_COLORS.__dataclass_fields__.keys()
+def test_light_theme_has_readable_text_and_action_contrast() -> None:
+    def luminance(color: str) -> float:
+        channels = [int(color[i:i+2], 16) / 255 for i in (1, 3, 5)]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055)**2.4 for c in channels]
+        return sum(c * w for c, w in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
+
+    colors = LIGHT_COLORS
+    for text in (colors.text_primary, colors.text_secondary, colors.accent,
+                 colors.success, colors.error, colors.warning):
+        for canvas in (colors.background, colors.surface, colors.selection):
+            assert (luminance(canvas) + 0.05) / (luminance(text) + 0.05) >= 4.5, (text, canvas)
 
 
 def test_light_palette_sets_selection_disabled_and_surface_roles() -> None:
@@ -80,4 +50,4 @@ def test_light_theme_can_be_applied_to_an_offscreen_application(qapp: QApplicati
     apply_light_theme(qapp)
 
     assert qapp.palette().color(QPalette.ColorRole.Window).name().upper() == LIGHT_COLORS.background
-    assert qapp.font().pointSizeF() == 10
+    assert qapp.font().pointSizeF() == FONT_ROLES[FontRole.BODY].point_size

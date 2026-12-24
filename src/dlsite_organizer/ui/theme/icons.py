@@ -11,7 +11,7 @@ from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
 
 _ICON_LOGICAL_SIZE = 18
 _ICON_SCALE = 2
-_NAVIGATION_ICONS = {"organizer", "lookup", "history", "settings", "about"}
+_NAVIGATION_ICONS = {"organizer", "lookup", "history", "settings", "about", "compact"}
 
 
 @lru_cache(maxsize=len(_NAVIGATION_ICONS))
@@ -40,8 +40,25 @@ def _draw_icon(name: str, color: str) -> QPixmap:
     painter.setBrush(Qt.BrushStyle.NoBrush)
 
     if name == "organizer":
-        for x, y in ((3, 3), (10, 3), (3, 10), (10, 10)):
-            painter.drawRoundedRect(QRectF(x, y, 5, 5), 1, 1)
+        path = QPainterPath(QPointF(3, 3))
+        path.lineTo(7, 3)
+        path.lineTo(9.2, 5.4)
+        path.lineTo(14.5, 5.4)
+        path.quadTo(16, 5.4, 16, 7)
+        path.lineTo(16, 13.5)
+        path.quadTo(16, 15, 14.5, 15)
+        path.lineTo(3.5, 15)
+        path.quadTo(2, 15, 2, 13.5)
+        path.lineTo(2, 4.5)
+        path.quadTo(2, 3, 3, 3)
+        painter.drawPath(path)
+        painter.drawLine(QPointF(2.5, 7.5), QPointF(15.5, 7.5))
+    elif name == "compact":
+        painter.drawRoundedRect(QRectF(2, 3, 14, 12), 1.8, 1.8)
+        painter.drawLine(QPointF(2, 6), QPointF(16, 6))
+        painter.drawLine(QPointF(12.5, 9), QPointF(7.5, 12))
+        painter.drawLine(QPointF(7.5, 9.2), QPointF(7.5, 12))
+        painter.drawLine(QPointF(10.3, 12), QPointF(7.5, 12))
     elif name == "lookup":
         painter.drawEllipse(QRectF(2.5, 2.5, 9.5, 9.5))
         painter.drawLine(QPointF(10, 10), QPointF(15.4, 15.4))

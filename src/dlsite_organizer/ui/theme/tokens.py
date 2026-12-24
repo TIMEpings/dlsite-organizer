@@ -29,12 +29,12 @@ class Shape:
 class Geometry:
     """Shared control and navigation dimensions in logical pixels."""
 
-    CONTROL_HEIGHT = 34
-    NAVIGATION_ITEM_HEIGHT = 40
+    CONTROL_HEIGHT = 36
+    NAVIGATION_ITEM_HEIGHT = 42
     SIDEBAR_WIDTH = 184
     TITLE_BAR_HEIGHT = 40
     CAPTION_WIDTH = 46
-    PAGE_HEADER_HEIGHT = 52
+    PAGE_HEADER_HEIGHT = 36
 
 
 class FontRole(StrEnum):
@@ -65,14 +65,14 @@ class FontSpec:
 
 
 FONT_ROLES: dict[FontRole, FontSpec] = {
-    FontRole.PAGE_TITLE: FontSpec(19, 600),
+    FontRole.PAGE_TITLE: FontSpec(18, 600),
     FontRole.PAGE_DESCRIPTION: FontSpec(9.5),
-    FontRole.SECTION_TITLE: FontSpec(10, 600),
-    FontRole.BODY: FontSpec(10),
-    FontRole.BODY_STRONG: FontSpec(10, 600),
+    FontRole.SECTION_TITLE: FontSpec(11, 600),
+    FontRole.BODY: FontSpec(10.5),
+    FontRole.BODY_STRONG: FontSpec(10.5, 600),
     FontRole.SECONDARY: FontSpec(9.5),
     FontRole.CAPTION: FontSpec(9),
-    FontRole.TABLE: FontSpec(9.5),
+    FontRole.TABLE: FontSpec(10),
     FontRole.STATUS: FontSpec(9.5),
 }
 
@@ -102,24 +102,24 @@ class SemanticColors:
 
 
 LIGHT_COLORS = SemanticColors(
-    background="#F5F7FA",
+    background="#F6F7FB",
     surface="#FFFFFF",
-    surface_secondary="#EEF2F7",
-    sidebar="#F1F4F8",
-    sidebar_hover="#E8EDF4",
-    border="#E1E6EE",
-    border_strong="#C9D2DF",
-    text_primary="#202A38",
-    text_secondary="#536174",
-    text_muted="#7A8797",
-    accent="#315FDB",
-    accent_hover="#284FBF",
-    accent_pressed="#2245A9",
-    selection="#E6EDFF",
-    focus="#6D91F2",
-    success="#287354",
-    warning="#805111",
-    error="#A33D48",
-    blocked="#8F3340",
-    stale="#76521E",
+    surface_secondary="#F0F2F8",
+    sidebar="#FFFFFF",
+    sidebar_hover="#F3F4FA",
+    border="#E1E5F0",
+    border_strong="#C9D0E2",
+    text_primary="#1B2240",
+    text_secondary="#53607B",
+    text_muted="#6D7890",
+    accent="#4A50CB",
+    accent_hover="#3E42B8",
+    accent_pressed="#34369F",
+    selection="#EAEDFF",
+    focus="#7178E9",
+    success="#107653",
+    warning="#92530E",
+    error="#B63749",
+    blocked="#9C2C43",
+    stale="#85500F",
 )

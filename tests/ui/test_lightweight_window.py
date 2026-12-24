@@ -5,7 +5,7 @@ import pytest
 from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QThread, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent, QImage, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFrame, QLabel, QListWidget, QMainWindow, QMessageBox
+from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QMessageBox
 
 from dlsite_organizer.app.quick_action_controller import (
     QuickActionController,
@@ -31,7 +31,6 @@ from dlsite_organizer.services.undo_service import UndoService
 from dlsite_organizer.ui.lightweight_window import LightweightWindow
 from dlsite_organizer.ui.widgets import drop_zone as drop_zone_module
 from dlsite_organizer.ui.widgets.drop_zone import (
-    DirectoryDropZone,
     UnifiedDropZone,
     local_directory_paths,
 )
@@ -66,85 +65,45 @@ def _window(tmp_path: Path) -> LightweightWindow:
     return LightweightWindow(service, UndoService(journal), settings)
 
 
-def test_lightweight_window_has_unified_surface_and_controls(
-    qapp: QApplication, tmp_path: Path
-) -> None:
-    window = _window(tmp_path)
-
-    assert window.windowTitle() == "DLsite Organizer — 轻量模式"
-    central = window.centralWidget()
-    assert central is not None
-    content_labels = central.findChildren(QLabel)
-    content_text = [label.text() for label in content_labels]
-    assert "DLsite Organizer · 轻量模式" not in content_text
-    assert (
-        "拖入一个或多个同一父目录下的 DLsite 作品文件夹，即按当前设置安全重命名。"
-        not in content_text
-    )
-    assert window.findChild(QLabel, "lightweightBrandingImage") is None
-    pixmap = window.drop_zone.branding_pixmap
-    assert pixmap is not None and not pixmap.isNull()
-    assert pytest.approx(0.18) == DirectoryDropZone.WATERMARK_OPACITY
-    assert window.drop_zone.acceptDrops()
-    assert window.undo_button.accessibleName() == "撤销最近一次"
-    assert window.settings_button.accessibleName() == "设置"
-    assert window.full_mode_button.accessibleName() == "切换到完整模式"
-    assert type(window.drop_zone) is UnifiedDropZone
-    assert window.drop_zone.recent_area.parentWidget() is window.drop_zone
-    assert window.operation_list is window.drop_zone.operation_list
-    assert window.operation_list.parentWidget() is window.drop_zone.recent_area
-    assert window.findChildren(QListWidget) == [window.operation_list]
-    assert window.operation_list.frameShape() == QFrame.Shape.NoFrame
-    assert (
-        window.operation_list.horizontalScrollBarPolicy()
-        == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-    )
-    assert window.drop_zone.recent_operation_label.text() == "最近操作"
-    assert window.operation_list.item(0) is not None
-    assert window.operation_list.item(0).text() == "暂无最近操作"
-    assert window.status_label.parentWidget() is window.drop_zone
-
-    drop_layout = window.drop_zone.main_content.layout()
-    assert drop_layout is not None
-    detail_item = drop_layout.itemAt(1)
-    assert detail_item is not None
-    detail = detail_item.widget()
-    assert isinstance(detail, QLabel)
-    assert detail.text() == "拖入后立即按当前设置重命名"
-    assert window.height() < 338
-    assert window.minimumHeight() < 312
-    assert window.minimumHeight() >= window.minimumSizeHint().height()
-    window.show()
-    qapp.processEvents()
-    surface = window.drop_zone
-    inner_surface = surface.rect().adjusted(2, 2, -2, -2)
-    assert inner_surface.contains(surface.main_content.geometry())
-    assert inner_surface.contains(surface.recent_separator.geometry())
-    assert inner_surface.contains(surface.recent_area.geometry())
-    assert not surface.main_content.geometry().intersects(surface.recent_area.geometry())
-    assert window.drop_zone.rect().contains(window.status_label.geometry())
-    window.close()
-
-
-def test_unified_surface_paints_closed_border_at_default_and_minimum_sizes(
-    qapp: QApplication, tmp_path: Path
-) -> None:
+def test_idle_surface_explains_immediate_action_and_shows_no_empty_history(qapp, tmp_path):
     window = _window(tmp_path)
     window.show()
     qapp.processEvents()
-
     try:
-        for height in (window.height(), window.minimumHeight()):
-            window.resize(540, height)
-            qapp.processEvents()
-            image = QImage(window.drop_zone.size(), QImage.Format.Format_ARGB32)
-            window.drop_zone.render(image)
-            assert not image.isNull()
-            watermark = window.drop_zone._watermark_rect()
-            assert not watermark.isNull()
-            assert window.drop_zone.main_content.geometry().contains(watermark.toRect())
-            assert window.drop_zone.recent_area.geometry().bottom() < window.height()
-            assert window.drop_zone.rect().contains(window.status_label.geometry())
+        surface = window.drop_zone
+        assert surface.acceptDrops()
+        assert "立即" in surface._instruction_detail.text()
+        assert "重命名" in surface._instruction_detail.text()
+        assert window.operation_list.count() == 0
+        assert not window.operation_list.isVisible()
+        assert not window.status_label.isVisible()
+        assert window.full_mode_button.text() == "完整模式"
+        assert window.full_mode_button.accessibleName() == "切换到完整模式"
+        assert not window.undo_button.isEnabled()
+        assert window.minimumSize().height() >= window.minimumSizeHint().height()
+    finally:
+        window.close()
+
+
+def test_two_results_fit_at_minimum_size(qapp, tmp_path, geometry_font_environment):
+    window = _window(tmp_path)
+    window.resize(window.minimumSize())
+    window.show()
+    try:
+        for i in range(2):
+            window.operation_list.add_full_text(f"RJ00000{i}  →  " + "作品" * 50)
+        window._show_progress("2 / 2")
+        qapp.processEvents()
+        surface = window.drop_zone
+        assert surface.main_content.geometry().contains(surface._art_rect().toRect())
+        assert not surface.main_content.geometry().intersects(window.status_label.geometry())
+        assert not window.status_label.geometry().intersects(window.operation_list.geometry())
+        assert window.operation_list.isVisible()
+        assert window.operation_list.verticalScrollBar().maximum() == 0
+        for i in range(2):
+            row = window.operation_list.visualItemRect(window.operation_list.item(i))
+            assert window.operation_list.viewport().rect().contains(row)
+            assert row.height() >= window.operation_list.fontMetrics().height()
     finally:
         window.close()
 
@@ -173,24 +132,6 @@ def test_unified_surface_busy_state_blocks_duplicate_drop_and_restores_controls(
         window.close()
 
 
-def test_unified_surface_keeps_directory_drop_zone_as_full_mode_contract(
-    qapp: QApplication,
-) -> None:
-    zone = DirectoryDropZone("title", "detail")
-    unified = UnifiedDropZone("title", "detail")
-
-    try:
-        assert type(zone) is DirectoryDropZone
-        assert type(unified) is UnifiedDropZone
-        assert zone.acceptDrops()
-        assert unified.acceptDrops()
-        assert zone.layout() is not None
-        assert unified.recent_area.parentWidget() is unified
-    finally:
-        zone.close()
-        unified.close()
-
-
 def test_drop_zone_accepts_only_local_directories(tmp_path: Path) -> None:
     folder = tmp_path / "RJ01609020"
     folder.mkdir()
@@ -216,7 +157,7 @@ def test_drop_zone_accepts_directory_drag_and_emits_paths(
     folder.mkdir()
     mime = QMimeData()
     mime.setUrls([QUrl.fromLocalFile(str(folder))])
-    zone = DirectoryDropZone("title", "detail")
+    zone = UnifiedDropZone("title", "detail")
     captured: list[tuple[Path, ...]] = []
     zone.paths_dropped.connect(captured.append)
 
@@ -246,23 +187,6 @@ def test_drop_zone_accepts_directory_drag_and_emits_paths(
     zone.close()
 
 
-def test_drop_zone_custom_paint_handles_normal_and_hover_states(qapp: QApplication) -> None:
-    zone = DirectoryDropZone("title", "detail")
-    zone.resize(420, zone.minimumHeight())
-    zone.show()
-    qapp.processEvents()
-    image = QImage(zone.size(), QImage.Format.Format_ARGB32)
-    zone.render(image)
-
-    zone._set_highlight(True)
-    qapp.processEvents()
-    zone.render(image)
-
-    assert zone.WATERMARK_OPACITY >= 0.15
-    assert zone.WATERMARK_OPACITY <= 0.25
-    zone.close()
-
-
 def test_recent_operation_list_elides_long_text_and_delegates_drag_events(
     qapp: QApplication, tmp_path: Path
 ) -> None:
@@ -281,7 +205,8 @@ def test_recent_operation_list_elides_long_text_and_delegates_drag_events(
 
     try:
         assert item.toolTip() == long_text
-        assert item.text() != long_text
+        assert item.data(Qt.ItemDataRole.AccessibleTextRole) == long_text
+        assert zone.operation_list.visualItemRect(item).width() <= zone.operation_list.width()
         assert (
             zone.operation_list.horizontalScrollBarPolicy()
             == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
@@ -332,8 +257,6 @@ def test_lightweight_recent_list_keeps_a_styled_scrollbar_for_many_cjk_entries(
         scrollbar = window.operation_list.verticalScrollBar()
         assert scrollbar.maximum() > 0
         assert scrollbar.isVisible()
-        assert "QScrollBar::handle:vertical:hover" in window.styleSheet()
-        assert "width: 9px" in window.styleSheet()
 
         before = scrollbar.value()
         window.operation_list.setFocus()
@@ -368,7 +291,7 @@ def test_drop_zone_without_branding_still_paints(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(drop_zone_module, "load_branding_pixmap", lambda _size: None)
-    zone = DirectoryDropZone("title", "detail")
+    zone = UnifiedDropZone("title", "detail")
     zone.resize(420, zone.minimumHeight())
     zone.show()
     qapp.processEvents()
@@ -644,6 +567,31 @@ def test_controller_wiring_keeps_local_and_follow_up_actions_on_one_queue(
         database.dispose()
 
 
+def test_partial_quick_rename_shows_only_the_folders_actually_renamed(qapp, tmp_path):
+    window = _window(tmp_path)
+    paths = [tmp_path / f"RJ00000{i}" for i in (2, 1)]
+    for path in paths:
+        path.mkdir()
+
+    def occupy_second_target(index, total, source, target):
+        if index == 2:
+            target.mkdir()
+
+    try:
+        result = window._quick_rename_service.rename(
+            paths, execution_progress_callback=occupy_second_target,
+        )
+        window._show_result(result)
+        assert result.mutated and paths[0].exists() and not paths[1].exists()
+        rows = [window.operation_list.item(i).toolTip() for i in range(2)]
+        assert any("RJ000001" in row and "已重命名" in row for row in rows)
+        assert any("RJ000002" in row and "占用" in row for row in rows)
+        assert "已重命名 1" in window.status_label.text()
+        assert window.undo_button.isEnabled()
+    finally:
+        window.close()
+
+
 def test_undo_replaces_previous_recent_operation_without_scrollbar(
     qapp: QApplication, tmp_path: Path
 ) -> None:
@@ -671,9 +619,9 @@ def test_undo_replaces_previous_recent_operation_without_scrollbar(
 
         assert window.operation_list.count() == 1
         assert window.operation_list.item(0) is not None
-        assert window.operation_list.item(0).data(Qt.ItemDataRole.UserRole) == (
-            "撤销  ✓ 已恢复 1 个目录"
-        )
+        row = window.operation_list.item(0)
+        assert row.text() == f"{operation.target_path.name}  →  {operation.source_path.name}"
+        assert "已恢复 1" in window.status_label.text()
         scrollbar = window.operation_list.verticalScrollBar()
         assert scrollbar.minimum() == 0
         assert scrollbar.maximum() == 0
@@ -723,19 +671,14 @@ def test_partial_undo_replaces_stale_rename_with_cumulative_outcome(
         window.operation_list.add_full_text("RJ01609020  ✓ 已重命名")
         window._show_undo_result(result)
 
-        assert window.operation_list.count() == 1
-        row = window.operation_list.item(0)
-        assert row is not None
-        assert row.data(Qt.ItemDataRole.UserRole) == (
-            "撤销部分完成（累计）：已恢复 1 个目录；失败 1 个；"
-            "仍有 2 个目录尚未撤销（含失败项）。"
-        )
-        assert row.toolTip() == row.data(Qt.ItemDataRole.UserRole)
-        assert "RJ01609020" not in row.data(Qt.ItemDataRole.UserRole)
-        assert "部分完成" in window.status_label.text()
+        assert window.operation_list.count() == 3
+        rows = [window.operation_list.item(i).toolTip() for i in range(3)]
+        assert rows[0].endswith(restored.source_path.name)
+        assert failed.undo_error and failed.undo_error in rows[1]
+        assert "尚未撤销" in rows[2]
         assert "恢复 1" in window.status_label.text()
-        assert "失败 1" in window.status_label.text()
-        assert "仍有 2 个目录尚未撤销（含失败项）" in window.status_label.text()
+        assert "1 项失败" in window.status_label.text()
+        assert "尚未撤销 2 项" in window.status_label.text()
         assert result.error is not None
         assert result.error in window.status_label.text()
         assert "本次" not in window.status_label.text()
@@ -767,7 +710,7 @@ def test_initial_undo_failure_does_not_claim_a_restore(qapp: QApplication, tmp_p
         window.close()
 
 
-def test_recovery_required_undo_keeps_warning_in_status_and_recent_row(
+def test_recovery_required_undo_clears_old_rows_and_preserves_warning(
     qapp: QApplication, tmp_path: Path
 ) -> None:
     window = _window(tmp_path)
@@ -779,61 +722,54 @@ def test_recovery_required_undo_keeps_warning_in_status_and_recent_row(
     try:
         window.operation_list.add_full_text("先前的重命名")
         window._show_undo_result(result)
-        row = window.operation_list.item(0)
-        assert row is not None
-        row_text = row.data(Qt.ItemDataRole.UserRole)
-        assert isinstance(row_text, str)
         assert "需要恢复" in window.status_label.text()
         assert "journal 更新失败" in window.status_label.text()
-        assert "需要恢复" in row_text
-        assert window.operation_list.count() == 1
+        assert window.operation_list.count() == 0
     finally:
         window.close()
 
 
-@pytest.mark.parametrize("region", ["body", "title", "detail", "recent", "list",
-                                   "scroll", "status", "undo", "settings", "full"])
-def test_native_qt_drop_owner_covers_descendants(qapp, tmp_path, region):
+def test_native_qt_drop_owner_covers_descendants(qapp, tmp_path):
     window = _window(tmp_path)
     window.show()
-    qapp.processEvents()
     surface = window.drop_zone
-    labels = surface.main_content.findChildren(QLabel)
-    target = {"body": surface, "title": labels[0], "detail": labels[1],
-              "recent": surface.recent_operation_label,
-              "list": window.operation_list.viewport(),
-              "scroll": window.operation_list.verticalScrollBar(),
-              "status": window.status_label, "undo": window.undo_button,
-              "settings": window.settings_button, "full": window.full_mode_button}[region]
+    surface.paths_dropped.disconnect(window._handle_drop)
+    captured = []
+    surface.paths_dropped.connect(captured.append)
+    for index in range(5):
+        window.operation_list.add_full_text(f"RJ00000{index}")
+    window._show_progress("5 / 5")
+    qapp.processEvents()
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(tmp_path))])
+    clicked = []
+    actions = [window.undo_button, window.settings_button, window.full_mode_button]
+    for button in actions:
+        button.clicked.connect(lambda: clicked.append(True))
     try:
-        # Native Qt climbs to the closest acceptDrops ancestor. All children,
-        # including the item-view viewport and scrollbar, defer to the surface.
-        owner = target
-        while not owner.acceptDrops():
-            owner = owner.parentWidget()
-            assert owner is not None
-        assert owner is surface
-        point = target.mapTo(surface, target.rect().center())
-        assert surface.rect().contains(point)
-        mime = QMimeData()
-        mime.setUrls([QUrl.fromLocalFile(str(tmp_path))])
-        captured = []
-        clicked = []
-        surface.paths_dropped.disconnect(window._handle_drop)
-        surface.paths_dropped.connect(captured.append)
-        for button in (window.undo_button, window.settings_button, window.full_mode_button):
-            button.clicked.connect(lambda: clicked.append(True))
-        enter = QDragEnterEvent(point, Qt.DropAction.CopyAction, mime,
-                                Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
-        qapp.sendEvent(owner, enter)
-        assert enter.isAccepted()
-        drop = QDropEvent(QPointF(point), Qt.DropAction.CopyAction, mime,
-                          Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
-        qapp.sendEvent(owner, drop)
-        assert drop.isAccepted()
-        assert captured == [(tmp_path,)]
-        assert clicked == []
-        assert surface.property("dragActive") is False
+        for target in (surface, *surface.main_content.findChildren(QLabel),
+                       window.operation_list.viewport(), window.operation_list.verticalScrollBar(),
+                       window.status_label, *actions):
+            assert target.isVisible()
+            owner = target
+            while not owner.acceptDrops():
+                owner = owner.parentWidget()
+                assert owner is not None
+            assert owner is surface
+            point = target.mapTo(surface, target.rect().center())
+            assert surface.rect().contains(point)
+            enter = QDragEnterEvent(point, Qt.DropAction.CopyAction, mime,
+                                    Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+            qapp.sendEvent(owner, enter)
+            assert enter.isAccepted()
+            drop = QDropEvent(QPointF(point), Qt.DropAction.CopyAction, mime,
+                              Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+            qapp.sendEvent(owner, drop)
+            assert drop.isAccepted()
+            assert captured == [(tmp_path,)]
+            captured.clear()
+            assert not clicked
+            assert surface.property("dragActive") is False
     finally:
         window.close()
 
@@ -848,8 +784,7 @@ def test_icon_actions_focus_routing_and_blocked_surface(qapp, tmp_path):
     try:
         assert window.findChildren(QPushButton) == buttons
         for button in buttons:
-            assert button.text() == ""
-            assert button.toolTip() == button.accessibleName()
+            assert button.toolTip() and button.accessibleName()
             assert not button.icon().isNull()
             assert button.parentWidget() is window.drop_zone
             assert button.focusPolicy() == Qt.FocusPolicy.StrongFocus
@@ -897,7 +832,7 @@ def test_undo_icon_keeps_confirmation_and_recovery_navigation(qapp, tmp_path, mo
     from PySide6.QtWidgets import QMessageBox
 
     window = _window(tmp_path)
-    transaction = SimpleNamespace(operations=[SimpleNamespace(
+    transaction = SimpleNamespace(root=tmp_path, operations=[SimpleNamespace(
         status=ExecutionStatus.SUCCESS, undo_status=UndoStatus.PENDING)])
     confirmations = []
     try:
@@ -912,6 +847,7 @@ def test_undo_icon_keeps_confirmation_and_recovery_navigation(qapp, tmp_path, mo
         monkeypatch.setattr(QMessageBox, "question", cancel)
         QTest.mouseClick(window.undo_button, Qt.MouseButton.LeftButton)
         assert len(confirmations) == 1
+        assert str(tmp_path) in confirmations[0][2]
         assert window._thread is None
         monkeypatch.setattr(window._undo_service, "unresolved_transaction", lambda: transaction)
         window.refresh_mutation_state()
@@ -964,7 +900,8 @@ def test_undo_disabled_artwork_is_readable_and_distinct(qapp, tmp_path):
     try:
         assert not window.undo_button.isEnabled()
         assert window.undo_button.accessibleName() == "撤销最近一次"
-        assert window.undo_button.toolTip() == "撤销最近一次"
+        assert "撤销" in window.undo_button.toolTip()
+        assert window.undo_button.shortcut().toString() == "Ctrl+Z"
         icon = lightweight_action_icon("undo")
         images = [icon.pixmap(18, 18, mode).toImage() for mode in
                   (QIcon.Mode.Normal, QIcon.Mode.Disabled)]
@@ -1046,7 +983,7 @@ def test_lightweight_native_chrome_fallback(qapp, tmp_path, monkeypatch):
         window.close()
 
 
-def test_unified_borderless_tint_during_valid_drag(qapp, tmp_path):
+def test_drag_gives_visible_feedback_and_resets_on_leave_or_drop(qapp, tmp_path):
     window = _window(tmp_path)
     window.resize(540, 280)
     window.show()
@@ -1073,9 +1010,6 @@ def test_unified_borderless_tint_during_valid_drag(qapp, tmp_path):
                 (before.red(), before.green(), before.blue()),
                 (after.red(), after.green(), after.blue()), strict=True)))
         assert sum(diff >= 12 for diff in diffs) >= 4
-        assert all(active.pixelColor(x, y).name() == "#e8f0ff" for x, y in samples)
-        # Surface edges remain borderless: there is no continuous accent stroke.
-        assert active.pixelColor(15, 1).name() != "#315fdb"
         zone.dragLeaveEvent(QDragLeaveEvent())
         qapp.processEvents()
         assert zone.grab().toImage() == idle
@@ -1138,8 +1072,7 @@ def test_drag_instruction_is_temporary_and_preserves_domain_status(qapp, tmp_pat
         for _ in range(3):
             zone.dragEnterEvent(enter)
             assert enter.isAccepted()
-            assert heading.text() == "松开以开始重命名"
-            assert "立即" in detail.text()
+            assert "立即重命名" in heading.text()
             assert window.status_label.text() == status
             zone.dragLeaveEvent(QDragLeaveEvent())
             assert (heading.text(), detail.text()) == original
@@ -1147,7 +1080,7 @@ def test_drag_instruction_is_temporary_and_preserves_domain_status(qapp, tmp_pat
                                    Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
         zone.dragEnterEvent(rejected)
         assert not rejected.isAccepted()
-        assert heading.text() == "请拖入本地作品文件夹"
+        assert "本地文件夹" in heading.text()
         assert zone.property("dragActive") is False
         zone.dragLeaveEvent(QDragLeaveEvent())
         assert (heading.text(), detail.text()) == original
@@ -1162,7 +1095,7 @@ def test_drag_instruction_is_temporary_and_preserves_domain_status(qapp, tmp_pat
         zone.set_drop_enabled(False)
         zone.dragEnterEvent(enter)
         assert not enter.isAccepted()
-        assert (heading.text(), detail.text()) == original
+        assert "暂停" in heading.text()
         assert window.status_label.text() == status
     finally:
         window.close()

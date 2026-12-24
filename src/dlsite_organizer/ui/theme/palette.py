@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtGui import QColor, QFont, QPainter, QPalette
 from PySide6.QtWidgets import QApplication, QProxyStyle, QPushButton, QStyle, QStyleOption
 
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
+from dlsite_organizer.ui.theme.tokens import FONT_ROLES, LIGHT_COLORS, FontRole
 
 
 def use_custom_focus_border(button: QPushButton) -> None:
@@ -81,6 +81,11 @@ def apply_light_theme(application: QApplication) -> None:
     if not isinstance(application.style(), _SingleButtonFocusStyle):
         application.setStyle(_SingleButtonFocusStyle(application.style()))
     application.setPalette(create_light_palette())
-    font = QFont("Segoe UI")
-    font.setPointSizeF(10)
+    # Keep Latin, Chinese and Japanese typography consistent on multilingual Windows.
+    font = QFont()
+    font.setFamilies(["Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Yu Gothic UI"])
+    font.setPointSizeF(FONT_ROLES[FontRole.BODY].point_size)
+    font.setStyleStrategy(
+        QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.NoSubpixelAntialias
+    )
     application.setFont(font)
