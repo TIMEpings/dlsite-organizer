@@ -399,7 +399,7 @@ class MainWindow(QMainWindow):
                 self.organizer_page.mark_filesystem_changed
             )
             self._runtime_signals.mutation_history_changed.connect(
-                self.rename_history_page.refresh_after_mutation
+                self._refresh_visible_history
             )
 
     def present_quick_action_failure(self, value: QuickActionFinished) -> None:
@@ -502,7 +502,15 @@ class MainWindow(QMainWindow):
 
     def navigate_to(self, page: MainPage) -> None:
         """Select a public destination by stable identity, preserving its instance."""
-        previous_page = self._current_page
+        if self._current_page is page:
+            return
+        self._select_page(page)
+        if page is MainPage.HISTORY:
+            self.rename_history_page.refresh_history()
+
+    def _select_page(self, page: MainPage) -> None:
+        if self._current_page is MainPage.HISTORY and page is not MainPage.HISTORY:
+            self.rename_history_page.cancel_inspection()
         page_widget = self._pages_by_identity[page]
         self._current_page = page
         self.pages.setCurrentWidget(page_widget)
@@ -528,12 +536,11 @@ class MainWindow(QMainWindow):
 
         self.settings_button.setChecked(page is MainPage.SETTINGS)
         self.about_button.setChecked(page is MainPage.ABOUT)
-        if previous_page is not page:
-            self._navigation_changed(page)
 
-    def _navigation_changed(self, page: MainPage) -> None:
-        if page is MainPage.HISTORY:
-            self.rename_history_page.refresh_history()
+    @Slot()
+    def _refresh_visible_history(self) -> None:
+        if self._current_page is MainPage.HISTORY and self.isVisible():
+            self.rename_history_page.refresh_after_mutation()
 
     @Slot(str)
     def _lookup_work(self, code: str) -> None:
@@ -543,12 +550,8 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def show_transaction_history(self, transaction_id: str) -> None:
         """Open the history page on a journal transaction selected by Organizer."""
-        already_on_history = self.current_page is MainPage.HISTORY
-        self.navigate_to(MainPage.HISTORY)
-        self.rename_history_page.open_transaction(
-            transaction_id,
-            refresh=already_on_history,
-        )
+        self._select_page(MainPage.HISTORY)
+        self.rename_history_page.open_transaction(transaction_id)
 
     @Slot()
     def refresh_mutation_state(self) -> None:
@@ -559,6 +562,8 @@ class MainWindow(QMainWindow):
         """Re-read mutation state whenever a hidden full-mode window is activated."""
         super().showEvent(event)
         self.refresh_mutation_state()
+        if not event.spontaneous():
+            self._refresh_visible_history()
         self._update_minimum_size_from_layout()
         if self._native_chrome is not None:
             self._native_chrome.attach()
@@ -569,6 +574,8 @@ class MainWindow(QMainWindow):
     def hideEvent(self, event: QHideEvent) -> None:
         """Keep the owned details viewer hidden with Full Mode."""
         self.quick_failure_dialog.hide()
+        if not event.spontaneous():
+            self.rename_history_page.cancel_inspection()
         super().hideEvent(event)
 
     @Slot()

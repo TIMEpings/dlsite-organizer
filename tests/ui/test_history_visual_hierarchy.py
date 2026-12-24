@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QImage, QKeyEvent, QPainter
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QStyle, QStyleOptionViewItem
+from tests.ui.qt_wait import wait_for_paths
 
 from dlsite_organizer.persistence.database import Database
 from dlsite_organizer.persistence.rename_journal import TransactionJournal
@@ -41,6 +42,7 @@ def test_observation_layout_and_compact_facts(history, count: int) -> None:
     try:
         page.resize(960, 640)
         page.refresh_history()
+        wait_for_paths(page)
         page.show()
         app.processEvents()
         assert " · 0 项" not in page.journal_facts_label.text()

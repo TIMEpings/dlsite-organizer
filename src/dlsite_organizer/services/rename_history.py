@@ -70,15 +70,20 @@ class RenameHistoryService:
         return self._journal.get_transaction(transaction_id)
 
     def observe_paths(
-        self, transaction: RenameTransaction
+        self, transaction: RenameTransaction, *, cancelled: Callable[[], bool] | None = None
     ) -> tuple[OperationPathObservations, ...]:
-        """Observe recorded source and target paths without following link-like entries."""
+        """Read only filesystem metadata. Discard partial results on cancellation."""
         observations: list[OperationPathObservations] = []
         for operation in transaction.operations:
+            if cancelled and cancelled():
+                return ()
+            source = self._safe_observe(operation.source_path)
+            if cancelled and cancelled():
+                return ()
             observations.append(
                 OperationPathObservations(
                     sequence=operation.sequence,
-                    source=self._safe_observe(operation.source_path),
+                    source=source,
                     target=self._safe_observe(operation.target_path),
                 )
             )
@@ -101,15 +106,10 @@ def _observe_current_path(path: Path) -> CurrentPathObservation:
     except OSError as exc:
         return CurrentPathObservation(path, CurrentPathState.ERROR, str(exc))
 
-    if stat.S_ISLNK(metadata.st_mode):
+    if stat.S_ISLNK(metadata.st_mode) or (
+        getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
         return CurrentPathObservation(path, CurrentPathState.LINK_LIKE)
-    is_junction = getattr(path, "is_junction", None)
-    if is_junction is not None:
-        try:
-            if is_junction():
-                return CurrentPathObservation(path, CurrentPathState.LINK_LIKE)
-        except OSError as exc:
-            return CurrentPathObservation(path, CurrentPathState.ERROR, str(exc))
     if stat.S_ISDIR(metadata.st_mode):
         state = CurrentPathState.DIRECTORY
     elif stat.S_ISREG(metadata.st_mode):

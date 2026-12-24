@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import threading
-import time
 
 import pytest
 from PySide6.QtCore import Qt, QUrl
@@ -13,6 +12,7 @@ from PySide6.QtWidgets import (
     QStyleOptionButton,
     QWidget,
 )
+from tests.ui.qt_wait import wait_until
 
 from dlsite_organizer import __version__
 from dlsite_organizer.services.update_checker import (
@@ -42,17 +42,6 @@ class FakeUpdateService:
         if self.block:
             self.release.wait(timeout=2)
         return self._results.pop(0)
-
-
-def _wait_until(qapp: QApplication, predicate, timeout_seconds: float = 2.0) -> None:
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        qapp.processEvents()
-        if predicate():
-            return
-        time.sleep(0.005)
-    qapp.processEvents()
-    assert predicate(), "timed out waiting for Qt state"
 
 
 def _result(
@@ -185,7 +174,7 @@ def test_about_update_check_runs_in_worker_and_blocks_duplicate_clicks(
 
     try:
         page.check_update_button.click()
-        _wait_until(qapp, service.started.is_set)
+        wait_until(qapp, service.started.is_set)
 
         assert page.is_busy()
         assert not page.check_update_button.isEnabled()
@@ -197,7 +186,7 @@ def test_about_update_check_runs_in_worker_and_blocks_duplicate_clicks(
         assert service.call_thread_ids[0] != threading.get_ident()
 
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert page.check_update_button.isEnabled()
         assert page.check_update_button.text() == "重新检查"
         assert page.check_update_button.property("visualRole") == "secondary"
@@ -206,7 +195,7 @@ def test_about_update_check_runs_in_worker_and_blocks_duplicate_clicks(
         assert not page.release_page_button.isEnabled()
     finally:
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
 
 
@@ -234,7 +223,7 @@ def test_about_update_available_shows_and_opens_exact_validated_release_url(
 
     try:
         page.check_update_button.click()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
 
         assert page.update_status_label.text() == "发现新版本 v1.1.0"
         assert page.release_page_button.isVisible()
@@ -260,7 +249,7 @@ def test_about_update_check_failure_hides_release_action_and_detail(
 
     try:
         page.check_update_button.click()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
 
         assert page.update_status_label.text() == "检查失败，请稍后重试"
         assert "SECRET" not in page.update_status_label.text()
@@ -286,13 +275,13 @@ def test_about_update_check_retry_clears_stale_release_action(qapp: QApplication
 
     try:
         page.check_update_button.click()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert page.release_page_button.isVisible()
 
         page.check_update_button.click()
         assert page.release_page_button.isHidden()
         assert not page.release_page_button.isEnabled()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
 
         assert page.update_status_label.text() == "检查失败，请稍后重试"
         assert page.release_page_button.isHidden()
@@ -311,11 +300,11 @@ def test_about_update_check_can_retry_failure_to_success(qapp: QApplication) -> 
 
     try:
         page.check_update_button.click()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert page.update_status_label.text() == "检查失败，请稍后重试"
 
         page.check_update_button.click()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert page.update_status_label.text() == "已是最新版本"
         assert page.check_update_button.isEnabled()
         assert service.calls == 2
@@ -483,7 +472,7 @@ def test_about_update_keyboard_retry_is_secondary(qapp: QApplication) -> None:
     page.show()
     page.check_update_button.setFocus(Qt.FocusReason.TabFocusReason)
     QTest.keyClick(page.check_update_button, Qt.Key.Key_Space)
-    _wait_until(qapp, lambda: not page.is_busy())
+    wait_until(qapp, lambda: not page.is_busy())
     assert service.calls == 1
     assert page.check_update_button.text() == "重新检查"
     assert page.check_update_button.property("visualRole") == "secondary"
@@ -719,13 +708,13 @@ def test_about_mouse_update_focus_stays_with_update_section(
         page.check_update_button.click()
         assert service.calls == 1
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert qapp.focusWidget() is page.update_section
 
         QTest.mouseClick(page.check_update_button, Qt.MouseButton.LeftButton)
-        _wait_until(qapp, lambda: service.calls == 2)
+        wait_until(qapp, lambda: service.calls == 2)
         assert service.calls == 2
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert page.check_update_button.text() == "重新检查"
         assert qapp.focusWidget() is page.update_section
         assert page.license_button not in [widget for widget, _reason in focus_events]
@@ -737,7 +726,7 @@ def test_about_mouse_update_focus_stays_with_update_section(
         assert ("licenseButton", "TabFocusReason") in focus_events
     finally:
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
 
 
@@ -757,7 +746,7 @@ def test_about_keyboard_update_focus_returns_to_action(qapp: QApplication, key: 
     assert service.started.wait(1)
     assert page.is_busy()
     assert qapp.focusWidget() is page.update_section
-    _wait_until(qapp, lambda: not page.is_busy())
+    wait_until(qapp, lambda: not page.is_busy())
     assert qapp.focusWidget() is page.check_update_button
     page.close()
 
@@ -788,14 +777,14 @@ def test_about_keyboard_update_preserves_deliberate_license_focus(
         assert qapp.focusWidget() is page.license_button
 
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert qapp.focusWidget() is page.license_button
         assert page.check_update_button.isEnabled()
         assert page.update_status_label.text() == "检查失败，请稍后重试"
         assert service.calls == 1
     finally:
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
 
 
@@ -814,11 +803,11 @@ def test_about_programmatic_update_does_not_restore_keyboard_focus(qapp: QApplic
         assert page.is_busy()
         assert qapp.focusWidget() is page.update_section
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert qapp.focusWidget() is page.update_section
     finally:
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
 
 
@@ -841,13 +830,13 @@ def test_about_keyboard_retry_respects_new_focus_choice(qapp: QApplication, key:
         QTest.keyClick(page.check_update_button, key)
         assert service.started.wait(1)
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert qapp.focusWidget() is page.check_update_button
 
         service.release.clear()
         page.check_update_button.setFocus(Qt.FocusReason.TabFocusReason)
         QTest.keyClick(page.check_update_button, key)
-        _wait_until(qapp, lambda: service.calls == 2)
+        wait_until(qapp, lambda: service.calls == 2)
         assert page.is_busy()
         assert qapp.focusWidget() is page.update_section
         page.license_button.setFocus(Qt.FocusReason.TabFocusReason)
@@ -855,14 +844,14 @@ def test_about_keyboard_retry_respects_new_focus_choice(qapp: QApplication, key:
         assert qapp.focusWidget() is page.license_button
 
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert qapp.focusWidget() is page.license_button
         assert page.check_update_button.isEnabled()
         assert page.update_status_label.text() == "检查失败，请稍后重试"
         assert service.calls == 2
     finally:
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
 
 
@@ -908,14 +897,14 @@ def test_about_keyboard_update_does_not_restore_focus_after_navigation(
         assert qapp.focusWidget() is window.settings_button
 
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert window.pages.currentWidget() is window.lookup_page
         assert window.lookup_page.isVisible()
         assert not page.isVisible()
         assert qapp.focusWidget() is window.settings_button
     finally:
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         window.close()
 
 
@@ -950,7 +939,7 @@ def test_about_return_activates_once_on_press_and_retry(qapp: QApplication, key:
             QTest.keyPress(button, key)
             assert clicks.count() == count
             assert service.started.wait(1)
-            _wait_until(qapp, lambda expected=count: service.calls == expected)
+            wait_until(qapp, lambda expected=count: service.calls == expected)
             assert page.is_busy()
             assert not button.isEnabled()
             assert qapp.focusWidget() is page.update_section
@@ -961,7 +950,7 @@ def test_about_return_activates_once_on_press_and_retry(qapp: QApplication, key:
             assert service.calls == count
 
             service.release.set()
-            _wait_until(qapp, lambda: not page.is_busy())
+            wait_until(qapp, lambda: not page.is_busy())
             assert qapp.focusWidget() is button
             assert page.update_status_label.text() == "检查失败，请稍后重试"
             # A held Return must not restart work after asynchronous re-enabling.
@@ -978,15 +967,15 @@ def test_about_return_activates_once_on_press_and_retry(qapp: QApplication, key:
         # A later programmatic click must not inherit a rejected repeat's origin.
         service.release.clear()
         button.click()
-        _wait_until(qapp, lambda: service.calls == 3)
+        wait_until(qapp, lambda: service.calls == 3)
         assert qapp.focusWidget() is page.update_section
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert qapp.focusWidget() is page.update_section
         assert clicks.count() == service.calls == 3
     finally:
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
 
 
@@ -1028,5 +1017,5 @@ def test_about_return_rejects_ineligible_activation(
         assert button.consume_activation_source() == "other"
     finally:
         service.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()

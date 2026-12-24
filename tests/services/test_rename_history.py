@@ -9,6 +9,7 @@ from dlsite_organizer.services.rename_history import (
     CurrentPathState,
     RenameHistoryService,
 )
+from tests.services.directory_links import make_directory_link
 
 
 def test_observations_classify_paths_without_inferencing_identity(tmp_path: Path) -> None:
@@ -98,3 +99,21 @@ def test_observation_error_is_separate_and_does_not_hide_journal_data(tmp_path: 
     assert observations[0].target.state is CurrentPathState.ERROR
     assert observations[0].source.error == "access denied"
     database.dispose()
+
+
+def test_inspection_classifies_a_dangling_directory_link(tmp_path: Path) -> None:
+    db = Database(tmp_path / "journal.sqlite3")
+    db.initialize()
+    journal = TransactionJournal(db)
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    link = tmp_path / "link"
+    make_directory_link(link, target)
+    target.rmdir()
+    try:
+        transaction = journal.create_transaction(tmp_path, ((link, tmp_path / "new"),))
+        (observation,) = RenameHistoryService(journal).observe_paths(transaction)
+        assert observation.source.state is CurrentPathState.LINK_LIKE
+        assert observation.target.state is CurrentPathState.ABSENT
+    finally:
+        db.dispose()

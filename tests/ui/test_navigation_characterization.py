@@ -9,6 +9,7 @@ from PySide6.QtGui import QCloseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 from tests.services.test_lookup import FakeProvider
+from tests.ui.qt_wait import wait_until
 
 from dlsite_organizer.domain.work import Work
 from dlsite_organizer.services.cover import CoverService
@@ -16,17 +17,6 @@ from dlsite_organizer.services.lookup import LookupService
 from dlsite_organizer.services.naming import NamingService
 from dlsite_organizer.ui.main_window import MainWindow
 from dlsite_organizer.ui.pages.lookup_page import LookupPage
-
-
-def _wait_until(qapp: QApplication, predicate, timeout_seconds: float = 2.0) -> None:
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        qapp.processEvents()
-        if predicate():
-            return
-        time.sleep(0.005)
-    qapp.processEvents()
-    assert predicate(), "timed out waiting for Qt state"
 
 
 def _select_navigation_label(window: MainWindow, label: str) -> None:
@@ -81,7 +71,7 @@ def test_lookup_busy_guard_and_loading_feedback(
         assert not page.refresh_button.isEnabled()
     finally:
         provider.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
 
 
@@ -99,7 +89,7 @@ def test_lookup_restores_input_focus_only_when_focus_was_not_moved(
         page.start_lookup()
         assert provider.started.wait(timeout=2)
         provider.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert qapp.focusWidget() is page.code_input
 
         provider.release.clear()
@@ -115,11 +105,11 @@ def test_lookup_restores_input_focus_only_when_focus_was_not_moved(
         qapp.processEvents()
 
         provider.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert qapp.focusWidget() is other_control
     finally:
         provider.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
 
 
@@ -136,7 +126,7 @@ def test_lookup_history_walks_branches_and_only_records_success(
     def query(code: str, *, refresh: bool = False) -> None:
         page.code_input.setText(code)
         (page.force_refresh if refresh else page.start_lookup)()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
 
     def check(code: str, *, back: bool, forward: bool) -> None:
         assert page.code_input.text() == page.workno_value.text() == code
@@ -185,7 +175,7 @@ def test_lookup_history_walks_branches_and_only_records_success(
                    for left, right in pairwise(controls))
         assert page._scroll_area.horizontalScrollBar().maximum() == 0
     finally:
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
 
 
@@ -199,7 +189,7 @@ def test_lookup_history_rejects_late_metadata_when_navigating(qapp: QApplication
         for code in (a, b):
             page.code_input.setText(code)
             page.start_lookup()
-            _wait_until(qapp, lambda: not page.is_busy())
+            wait_until(qapp, lambda: not page.is_busy())
         provider.started.clear()
         provider.release.clear()
         page.code_input.setText(c)
@@ -220,7 +210,7 @@ def test_lookup_history_rejects_late_metadata_when_navigating(qapp: QApplication
             lambda _: stale_projections.append(page.workno_value.text())
         )
         provider.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert stale_projections == [b]
         assert page.code_input.text() == page.workno_value.text() == d
         assert provider.calls == [a, b, c, d]
@@ -228,7 +218,7 @@ def test_lookup_history_rejects_late_metadata_when_navigating(qapp: QApplication
         assert page.workno_value.text() == b
     finally:
         provider.release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
 
 
@@ -313,7 +303,7 @@ def test_lookup_worker_continues_while_another_page_is_selected(
         assert not close_event.isAccepted()
 
         provider.release.set()
-        _wait_until(qapp, lambda: not window.lookup_page.is_busy())
+        wait_until(qapp, lambda: not window.lookup_page.is_busy())
         assert provider.calls == ["RJ01609020"]
         assert window.lookup_page.workno_value.text() == "RJ01609020"
 
@@ -322,5 +312,5 @@ def test_lookup_worker_continues_while_another_page_is_selected(
         assert window.lookup_page.workno_value.text() == "RJ01609020"
     finally:
         provider.release.set()
-        _wait_until(qapp, lambda: not window.lookup_page.is_busy())
+        wait_until(qapp, lambda: not window.lookup_page.is_busy())
         window.close()

@@ -11,12 +11,14 @@ from PySide6.QtCore import (
     QPersistentModelIndex,
     QPointF,
     QRectF,
+    QSignalBlocker,
     QSize,
     Qt,
     Slot,
 )
 from PySide6.QtGui import (
     QBrush,
+    QCloseEvent,
     QColor,
     QFont,
     QFontMetricsF,
@@ -69,6 +71,7 @@ from dlsite_organizer.ui.formatting import local_datetime
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
 from dlsite_organizer.ui.widgets.page_header import PageHeader
 from dlsite_organizer.ui.widgets.status_banner import BannerState, StatusBanner
+from dlsite_organizer.ui.workers.history_worker import PathInspection
 
 
 class RenameHistoryPage(QWidget):
@@ -85,6 +88,7 @@ class RenameHistoryPage(QWidget):
     ) -> None:
         super().__init__(parent)
         self._history_service = history_service
+        self._inspection: PathInspection | None = None
         self._offset = 0
         self._selected_id: str | None = None
         self._selected_transaction: RenameTransaction | None = None
@@ -495,7 +499,15 @@ class RenameHistoryPage(QWidget):
     @Slot()
     def refresh_history(self) -> None:
         """Reload the visible journal page while keeping a still-valid selection."""
-        preserved_id = self._selected_id
+        self._load_page(self._offset, self._selected_id)
+
+    def open_transaction(self, transaction_id: str) -> None:
+        """Jump directly to a batch, even when it is outside the first page."""
+        self._load_page(0, transaction_id, explicit=True)
+
+    def _load_page(
+        self, offset: int, preserved_id: str | None = None, *, explicit: bool = False
+    ) -> None:
         if self._history_service is None:
             self.page_label.setText("无法加载")
             self._show_empty_detail("历史暂不可用", "事务日志未初始化。")
@@ -503,19 +515,25 @@ class RenameHistoryPage(QWidget):
         try:
             transactions = self._history_service.list_recent(
                 limit=self.PAGE_SIZE + 1,
-                offset=self._offset,
+                offset=offset,
             )
         except Exception as exc:
-            self.page_label.setText("读取失败")
             if self._selected_transaction is None:
+                self.page_label.setText("读取失败")
                 self._show_empty_detail("无法读取重命名历史", _short_error(str(exc)))
             else:
                 self.query_status_label.setText(f"无法读取重命名历史：{_short_error(str(exc))}")
                 self.query_status_label.show()
+                if not self.checking_paths() and not self.observe_button.isEnabled():
+                    self.refresh_observations()
             return
 
+        if not transactions and offset:
+            self._load_page(0, preserved_id)
+            return
         self.query_status_label.clear()
         self.query_status_label.hide()
+        self._offset = offset
         has_older_page = len(transactions) > self.PAGE_SIZE
         transactions = transactions[: self.PAGE_SIZE]
         was_blocked = self.transaction_list.blockSignals(True)
@@ -534,7 +552,7 @@ class RenameHistoryPage(QWidget):
         self.page_label.setText(f"第 {page_number} 页 · {len(transactions)} 条")
         self.newer_button.setEnabled(self._offset > 0)
         self.older_button.setEnabled(has_older_page)
-        if not transactions:
+        if not transactions and not explicit:
             self._selected_id = None
             self._selected_transaction = None
             self._show_empty_detail(
@@ -551,7 +569,10 @@ class RenameHistoryPage(QWidget):
         if preserved_id is not None:
             try:
                 transaction = self._history_service.get_transaction(preserved_id)
-            except Exception:
+            except Exception as exc:
+                if explicit:
+                    self._show_transaction_error(preserved_id, exc)
+                    return
                 self._selected_id = None
                 self._selected_transaction = None
             else:
@@ -567,83 +588,68 @@ class RenameHistoryPage(QWidget):
         """Refresh journal facts without treating the signal as filesystem truth."""
         self.refresh_history()
 
-    def open_transaction(self, transaction_id: str, *, refresh: bool = True) -> None:
-        """Open a journal transaction directly, including one outside page one."""
-        self._offset = 0
-        if refresh:
-            self.refresh_history()
-        if self._history_service is None:
-            return
-        item = self._find_item(transaction_id)
-        if item is not None:
-            self.transaction_list.setCurrentItem(item)
-            return
-        try:
-            transaction = self._history_service.get_transaction(transaction_id)
-        except Exception as exc:
-            self._show_transaction_error(transaction_id, exc)
-            return
-        self.transaction_list.setCurrentRow(-1)
-        self._show_transaction(transaction)
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self.cancel_inspection()
+        super().closeEvent(event)
+
+    def checking_paths(self) -> bool:
+        return self._inspection is not None
+
+    def cancel_inspection(self) -> None:
+        if self._inspection is not None:
+            self._inspection.cancel()
+            self._inspection = None
 
     @Slot()
     def refresh_observations(self) -> None:
-        """Recheck the selected transaction's recorded paths without changing facts."""
+        """Keep journal facts and row selection usable while checking slow drives."""
         transaction = self._selected_transaction
         if transaction is None or self._history_service is None:
             return
-        try:
-            observations = self._history_service.observe_paths(transaction)
-        except Exception as exc:
-            error = _short_error(str(exc))
-            observations = tuple(
-                OperationPathObservations(
-                    sequence=operation.sequence,
-                    source=CurrentPathObservation(
-                        operation.source_path,
-                        CurrentPathState.ERROR,
-                        error,
-                    ),
-                    target=CurrentPathObservation(
-                        operation.target_path,
-                        CurrentPathState.ERROR,
-                        error,
-                    ),
-                )
-                for operation in transaction.operations
-            )
+        self.cancel_inspection()
+        request = PathInspection(self._history_service, transaction)
+        self._inspection = request
+        request.finished.connect(self._observations_ready, Qt.ConnectionType.QueuedConnection)
+        self.observe_button.setEnabled(False)
+        self.observation_status_banner.clear_status()
+        self.observation_summary.hide()
+        self.observation_updated_label.setText("正在检查路径…")
+        self.observation_updated_label.setAccessibleDescription("")
+        if self._observations_by_sequence:
+            self._observations_by_sequence = {}
+            self.operations_model.set_observations({})
+            self._show_operation_detail(self.operations_table.currentIndex().row())
+        request.start()
 
-        by_sequence = {item.sequence: item for item in observations}
-        completed: dict[int, OperationPathObservations] = {}
-        for operation in transaction.operations:
-            observation = by_sequence.get(operation.sequence)
-            if observation is None:
-                error_observation = CurrentPathObservation(
-                    operation.source_path,
-                    CurrentPathState.ERROR,
-                    "当前观察没有返回此操作的结果",
-                )
-                observation = OperationPathObservations(
-                    sequence=operation.sequence,
-                    source=error_observation,
-                    target=CurrentPathObservation(
-                        operation.target_path,
-                        CurrentPathState.ERROR,
-                        "当前观察没有返回此操作的结果",
-                    ),
-                )
-            completed[operation.sequence] = observation
-        self._observations_by_sequence = completed
-        self.operations_model.set_observations(completed)
-
+    @Slot(object)
+    def _observations_ready(self, request: PathInspection) -> None:
+        transaction = request.transaction
+        if request is not self._inspection or transaction is not self._selected_transaction:
+            return
+        self._inspection = None
+        self.observe_button.setEnabled(True)
+        by_sequence = {item.sequence: item for item in request.observations}
+        missing = _short_error(request.error) if request.error else "未收到路径检查结果"
         error_details: list[str] = []
         target_present = 0
         target_absent = 0
         target_unknown = 0
-        for observation in completed.values():
-            for path_observation in (observation.source, observation.target):
-                if path_observation.state is CurrentPathState.ERROR:
-                    error_details.append(path_observation.error or "访问失败")
+        for operation in transaction.operations:
+            observation = by_sequence.get(operation.sequence)
+            if observation is None:
+                observation = OperationPathObservations(
+                    sequence=operation.sequence,
+                    source=CurrentPathObservation(
+                        operation.source_path, CurrentPathState.ERROR, missing
+                    ),
+                    target=CurrentPathObservation(
+                        operation.target_path, CurrentPathState.ERROR, missing
+                    ),
+                )
+                by_sequence[operation.sequence] = observation
+            for path in (observation.source, observation.target):
+                if path.state is CurrentPathState.ERROR:
+                    error_details.append(path.error or "访问失败")
             if observation.target.state is CurrentPathState.ABSENT:
                 target_absent += 1
             elif observation.target.state is CurrentPathState.ERROR:
@@ -651,6 +657,8 @@ class RenameHistoryPage(QWidget):
             else:
                 target_present += 1
 
+        self._observations_by_sequence = by_sequence
+        self.operations_model.set_observations(by_sequence)
         observed_at = datetime.now().astimezone()
         self.observation_updated_label.setText(
             f"最近观察：{_format_local_wall_time(observed_at)}"
@@ -867,7 +875,7 @@ class RenameHistoryPage(QWidget):
     ) -> None:
         self._operations = transaction.operations
         table = self.operations_table
-        table.blockSignals(True)
+        blocker = QSignalBlocker(table.selectionModel())
         self.operations_model.set_operations(self._operations)
         self._resize_operations_table()
         preserved_row = 0
@@ -884,7 +892,7 @@ class RenameHistoryPage(QWidget):
             table.selectRow(preserved_row)
         else:
             table.clearSelection()
-        table.blockSignals(False)
+        blocker.unblock()
         if self._operations:
             self._show_operation_detail_for(self._operations[preserved_row])
         else:
@@ -940,7 +948,7 @@ class RenameHistoryPage(QWidget):
         diagnostic: QLabel,
         observation: CurrentPathObservation | None,
     ) -> None:
-        label.setText(_observation_text(observation) if observation else "当前：无法观察")
+        label.setText(_observation_text(observation))
         detail = (
             observation.error
             if observation and observation.state is CurrentPathState.ERROR
@@ -1037,6 +1045,8 @@ class RenameHistoryPage(QWidget):
         self.technical_toggle.setAccessibleDescription(f"{action}事务 ID、原始状态和精确时间")
 
     def _show_transaction_error(self, transaction_id: str, error: Exception) -> None:
+        self.cancel_inspection()
+        self.observe_button.setEnabled(False)
         self._selected_id = None
         self._selected_transaction = None
         self.transaction_list.setCurrentRow(-1)
@@ -1094,6 +1104,8 @@ class RenameHistoryPage(QWidget):
         return None
 
     def _show_empty_detail(self, title: str, description: str) -> None:
+        self.cancel_inspection()
+        self.observe_button.setEnabled(False)
         self._selected_id = None
         self._selected_transaction = None
         self.empty_title.setText(title)
@@ -1124,15 +1136,11 @@ class RenameHistoryPage(QWidget):
 
     @Slot()
     def _show_older_page(self) -> None:
-        self._offset += self.PAGE_SIZE
-        self._selected_id = None
-        self.refresh_history()
+        self._load_page(self._offset + self.PAGE_SIZE)
 
     @Slot()
     def _show_newer_page(self) -> None:
-        self._offset = max(0, self._offset - self.PAGE_SIZE)
-        self._selected_id = None
-        self.refresh_history()
+        self._load_page(max(0, self._offset - self.PAGE_SIZE))
 
 
 def _section_title(text: str) -> QLabel:
@@ -1244,7 +1252,7 @@ def _undo_overview_text(operation: RenameOperation) -> str:
 
 def _observation_text(observation: CurrentPathObservation | None) -> str:
     if observation is None:
-        return "当前：无法观察"
+        return "正在检查…"
     label = {
         CurrentPathState.DIRECTORY: "存在 · 目录",
         CurrentPathState.FILE: "存在 · 文件",

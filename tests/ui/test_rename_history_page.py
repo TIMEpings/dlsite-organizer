@@ -5,6 +5,7 @@ import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QHeaderView, QSplitter, QWidget
+from tests.ui.qt_wait import wait_for_paths
 
 from dlsite_organizer.domain.rename_execution import RenameTransaction, TransactionStatus
 from dlsite_organizer.persistence.database import Database
@@ -60,6 +61,7 @@ def test_unfinished_undo_shows_recovery_without_rewriting_forward_history(
     page = RenameHistoryPage(RenameHistoryService(journal))
     try:
         page.refresh_history()
+        wait_for_paths(page)
         item = page.transaction_list.item(0)
         assert item is not None
         assert "需要检查" in item.text()
@@ -120,6 +122,7 @@ def test_successful_history_can_be_opened_without_mutating_files_or_journal(
 
     page = RenameHistoryPage(RenameHistoryService(journal))
     page.refresh_history()
+    wait_for_paths(page)
 
     assert page.transaction_list.count() == 1
     item = page.transaction_list.item(0)
@@ -176,12 +179,14 @@ def test_current_path_observation_never_rewrites_a_successful_journal_fact(
 
     page = RenameHistoryPage(RenameHistoryService(journal))
     page.refresh_history()
+    wait_for_paths(page)
     assert "事务状态：已完成" in page.journal_facts_label.text()
     assert _cell_text(page, "operations_table", 0, 1) == "成功"
     assert "当前：存在 · 目录" in _cell_text(page, "operations_table", 0, 4)
 
     target.rename(root / "moved-externally")
     page.refresh_observations()
+    wait_for_paths(page)
 
     assert "当前：不存在" in _cell_text(page, "operations_table", 0, 4)
     assert page.observation_summary.isHidden()
@@ -216,6 +221,7 @@ def test_undone_history_keeps_forward_success_and_current_paths_separate(
 
     page = RenameHistoryPage(RenameHistoryService(journal))
     page.refresh_history()
+    wait_for_paths(page)
 
     assert before.status is TransactionStatus.UNDONE
     assert before.operations[0].status.value == "success"
@@ -706,6 +712,7 @@ def test_unresolved_detail_shows_recovery_facts_and_separate_observations(
 
     page = RenameHistoryPage(RenameHistoryService(journal))
     page.refresh_history()
+    wait_for_paths(page)
 
     assert page.detail_heading.text() == "事务详情"
     assert page.transaction_id_value.text() == transaction.transaction_id
@@ -761,6 +768,7 @@ def test_filesystem_observation_failure_does_not_hide_transaction_facts(
         RenameHistoryService(journal, path_observer=failed_observer),
     )
     page.refresh_history()
+    wait_for_paths(page)
 
     assert page.transaction_id_value.text() == transaction.transaction_id
     assert "recovery record" in page.recovery_label.text()
@@ -784,11 +792,11 @@ def test_filesystem_observation_failure_does_not_hide_transaction_facts(
     [
         (0, 0, 0, False),
         (1, 1, 0, False),
-        (49, 49, 0, False),
-        (50, 50, 0, False),
-        (51, 50, 1, False),
-        (100, 50, 50, False),
-        (101, 50, 50, True),
+        (2, 2, 0, False),
+        (3, 3, 0, False),
+        (4, 3, 1, False),
+        (6, 3, 3, False),
+        (7, 3, 3, True),
     ],
 )
 def test_pagination_handles_exact_and_partial_last_pages(
@@ -798,6 +806,7 @@ def test_pagination_handles_exact_and_partial_last_pages(
     expected_first_page_count: int,
     expected_older_page_count: int,
     has_third_page: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database = Database(tmp_path / "journal.sqlite3")
     database.initialize()
@@ -807,6 +816,8 @@ def test_pagination_handles_exact_and_partial_last_pages(
     _create_completed_transactions(journal, root, transaction_count)
 
     page = RenameHistoryPage(RenameHistoryService(journal))
+    # Exercise each boundary with small real pages. Direct-open covers the full 50 rows.
+    monkeypatch.setattr(page, "PAGE_SIZE", 3)
     page.refresh_history()
 
     assert page.transaction_list.count() == expected_first_page_count

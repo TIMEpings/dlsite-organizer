@@ -1,5 +1,4 @@
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -8,6 +7,7 @@ from PySide6.QtGui import QCloseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from tests.services.test_lookup import FakeProvider
+from tests.ui.qt_wait import wait_until
 
 from dlsite_organizer import __version__
 from dlsite_organizer.app.quick_action_controller import QuickActionFinished, QuickActionRequest
@@ -50,17 +50,6 @@ class BlockingUpdateService:
         self.started.set()
         self.release.wait(timeout=2)
         return self.result
-
-
-def _wait_until(qapp: QApplication, predicate, timeout_seconds: float = 2.0) -> None:
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        qapp.processEvents()
-        if predicate():
-            return
-        time.sleep(0.005)
-    qapp.processEvents()
-    assert predicate(), "timed out waiting for Qt state"
 
 
 def _select_navigation_label(window: MainWindow, label: str) -> None:
@@ -354,7 +343,7 @@ def test_lookup_selected_work_and_return_to_the_same_preview(qapp, tmp_path):
         assert organizer.selected_ready_count() == 2
         organizer.table.selectRow(1)
         organizer.lookup_action.trigger()
-        _wait_until(qapp, lambda: not window.lookup_page.is_busy())
+        wait_until(qapp, lambda: not window.lookup_page.is_busy())
         assert provider.received_workno == "RJ000001"
         assert window.current_page is MainPage.LOOKUP
         assert window.lookup_page.code_input.text() == "RJ000001"
@@ -550,6 +539,7 @@ def test_history_selection_survives_navigation_and_hidden_journal_refresh(
         )
         journal.mark_transaction_completed(newest.transaction_id, newest.created_at)
         signals.notify_mutation_history_changed()
+        assert history.transaction_list.count() == 3
         assert history._selected_transaction is not None
         assert history._selected_transaction.transaction_id == selected_id
 
@@ -690,7 +680,7 @@ def test_main_window_close_guard_includes_about_update_worker(
     try:
         window.show_about_page()
         window.about_page.check_update_button.click()
-        _wait_until(qapp, service.started.is_set)
+        wait_until(qapp, service.started.is_set)
 
         close_while_busy = QCloseEvent()
         window.closeEvent(close_while_busy)
@@ -698,13 +688,13 @@ def test_main_window_close_guard_includes_about_update_worker(
         assert window.is_busy()
 
         service.release.set()
-        _wait_until(qapp, lambda: not window.about_page.is_busy())
+        wait_until(qapp, lambda: not window.about_page.is_busy())
         close_after_finish = QCloseEvent()
         window.closeEvent(close_after_finish)
         assert close_after_finish.isAccepted()
     finally:
         service.release.set()
-        _wait_until(qapp, lambda: not window.about_page.is_busy())
+        wait_until(qapp, lambda: not window.about_page.is_busy())
         window.close()
 
 
@@ -725,13 +715,13 @@ def test_about_update_survives_navigation_away_and_back(qapp: QApplication) -> N
     try:
         window.show_about_page()
         window.about_page.check_update_button.click()
-        _wait_until(qapp, service.started.is_set)
+        wait_until(qapp, service.started.is_set)
         _select_navigation_label(window, "整理")
         service.release.set()
-        _wait_until(qapp, lambda: not window.about_page.is_busy())
+        wait_until(qapp, lambda: not window.about_page.is_busy())
         window.show_about_page()
         assert window.about_page.update_status_label.text() == "已是最新版本"
     finally:
         service.release.set()
-        _wait_until(qapp, lambda: not window.about_page.is_busy())
+        wait_until(qapp, lambda: not window.about_page.is_busy())
         window.close()

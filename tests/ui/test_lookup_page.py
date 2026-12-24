@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 from sqlalchemy import delete
 from tests.services.test_lookup import FakeProvider
-from tests.ui.test_navigation_characterization import _wait_until
+from tests.ui.qt_wait import wait_until
 
 from dlsite_organizer.domain.bonus import BonusMatch
 from dlsite_organizer.domain.manual_review import CandidateReviewOutcome
@@ -111,7 +111,7 @@ def test_local_bonus_lookup_uses_the_normal_cover_pipeline(qapp, monkeypatch, tm
     def query(code: str) -> None:
         page.code_input.setText(code)
         page.start_lookup()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
 
     def freshness() -> LookupFreshness:
         result = page._current_result
@@ -144,7 +144,7 @@ def test_local_bonus_lookup_uses_the_normal_cover_pipeline(qapp, monkeypatch, tm
         link = next(label for label in page.bonus_review_widget.findChildren(QLabel)
                     if f'href="{bonus}"' in label.text())
         link.linkActivated.emit(bonus)
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert page._cover_content == images[bonus]
         assert freshness() is LookupFreshness.LIVE
         assert len(requests) == 3
@@ -173,7 +173,7 @@ def test_local_bonus_lookup_uses_the_normal_cover_pipeline(qapp, monkeypatch, tm
         requests.clear()
         offline = False
         page.force_refresh()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert freshness() is LookupFreshness.LIVE
         assert page._cover_content == images[main]
         assert len(requests) == 3 and requests[-1] == f"{cover_host}/{main}.png"
@@ -194,7 +194,7 @@ def test_local_bonus_lookup_uses_the_normal_cover_pipeline(qapp, monkeypatch, tm
         assert page._cover_content == images[main]
         assert store.list_limited_bonus_matches(main) == match
     finally:
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
         database.dispose()
 
@@ -261,15 +261,15 @@ def test_history_ignores_abandoned_cover_translation_and_bonus_callbacks(
     try:
         page.code_input.setText(a)
         page.start_lookup()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.code_input.setText(b)
         page.start_lookup()
         assert started.wait(timeout=2)
-        _wait_until(qapp, lambda: page.workno_value.text() == b)
+        wait_until(qapp, lambda: page.workno_value.text() == b)
         assert page.cover_label.isVisible() and "读取" in page.cover_label.text()
         page.back_button.click()
         release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert background_writes == [b]
         assert page.workno_value.text() == a
         assert page._cover_content == covers[a]
@@ -285,7 +285,7 @@ def test_history_ignores_abandoned_cover_translation_and_bonus_callbacks(
         page.forward_button.click()
         page.back_button.click()
         release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert page.workno_value.text() == a
         assert page.bonus_status.isHidden()
         assert "旧页面结果" not in page.bonus_output.text()
@@ -296,7 +296,7 @@ def test_history_ignores_abandoned_cover_translation_and_bonus_callbacks(
         assert page.bonus_search_button.text() == "继续搜索剩余范围"
     finally:
         release.set()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         page.close()
 
 
@@ -354,7 +354,7 @@ def test_paste_lookup_uses_only_the_code_and_keeps_ambiguous_input_offline(qapp)
         assert provider.received_workno is None and not page.is_busy()
         qapp.clipboard().setText(f"https://www.dlsite.com/books/work/=/product_id/{code}.html")
         page.paste_button.click()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert provider.received_workno == code
         assert page.code_input.text() == code
         assert page.empty_state.isHidden() and page.identity_frame.isVisible()
@@ -366,7 +366,7 @@ def test_paste_lookup_uses_only_the_code_and_keeps_ambiguous_input_offline(qapp)
         assert page.code_choices.isVisible()
         provider.received_workno = None
         page.code_choices.textActivated.emit(code)
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert provider.received_workno == code and not page.code_choices.isVisible()
     finally:
         qapp.clipboard().setText(previous)
@@ -941,7 +941,7 @@ def test_copy_acknowledgement_does_not_replace_freshness(qapp: QApplication) -> 
     assert page.freshness_label.text() == "旧缓存"
     assert page.copy_feedback.text() == "已复制"
     assert QApplication.clipboard().text() == "[RJ01609020] 标题"
-    _wait_until(qapp, lambda: page.copy_feedback.text() == "")
+    wait_until(qapp, lambda: page.copy_feedback.text() == "")
     page.name_output.clearFocus()
     assert icon.isVisible() and icon.text() == "⧉"
     assert page.freshness_label.text() == "旧缓存"
@@ -1040,10 +1040,10 @@ def test_f5_refresh_bypasses_fresh_cache_and_replaces_visit(qapp, tmp_path):
         qapp.processEvents()
         page.code_input.setText(code)
         page.start_lookup()
-        _wait_until(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         assert page.title_value.text() == "A" and provider.calls == [code]
         QTest.keyClick(page.code_input, Qt.Key.Key_F5)
-        _wait_until(qapp, lambda: page.title_value.text() == "B" and not page.is_busy())
+        wait_until(qapp, lambda: page.title_value.text() == "B" and not page.is_busy())
         assert provider.calls == [code, code]
         assert not page.back_button.isEnabled() and page.refresh_button.isEnabled()
     finally:
