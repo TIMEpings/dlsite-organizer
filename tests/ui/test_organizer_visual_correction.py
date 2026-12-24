@@ -1,4 +1,4 @@
-"""Phase 6.1 presentation regressions; model/state semantics stay authoritative."""
+"""Organizer layout, table interaction and keyboard regression tests."""
 
 from dataclasses import replace
 
@@ -62,6 +62,34 @@ def test_first_hidden_preview_fills_without_page_resize(qapp, tmp_path, count):
         page.set_preview(preview)
         settle(qapp)
         assert_fills_viewport(page)
+    finally:
+        page.close()
+
+
+@pytest.mark.usefixtures("geometry_font_environment")
+def test_preview_gives_more_space_to_longer_names_without_horizontal_scrolling(qapp, tmp_path):
+    from dlsite_organizer.ui.theme import apply_light_theme
+
+    apply_light_theme(qapp)
+    page = OrganizerPage(OrganizerService(FakeLookupService()))
+    page.resize(976, 760)
+    page.show()
+    preview = synthetic_preview(tmp_path, 1)
+    short = "RJ01234567"
+    long = "[RJ01234567][雨音レコード]海辺の図書室・夏の便り"
+    try:
+        for old, new in ((short, long), (long, short), (long * 3, long * 4)):
+            plan = replace(preview.plans[0], current_name=old, proposed_name=new)
+            page.set_preview(replace(preview, plans=(plan,)))
+            settle(qapp)
+            assert_fills_viewport(page)
+            assert page.table.horizontalScrollBar().maximum() == 0
+            for index, name in enumerate((old, new), start=3):
+                width = page.table.columnWidth(index)
+                metrics = page.table.fontMetrics()
+                assert width > metrics.horizontalAdvance(short)
+                if short in (old, new):
+                    assert width >= metrics.horizontalAdvance(name) + 16
     finally:
         page.close()
 

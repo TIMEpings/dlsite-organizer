@@ -352,6 +352,7 @@ class OrganizerPage(QWidget):
         self.preview_model.modelReset.connect(self._schedule_column_layout)
         self.preview_model.rowsInserted.connect(self._schedule_column_layout)
         self.preview_model.rowsRemoved.connect(self._schedule_column_layout)
+        self.preview_model.dataChanged.connect(self._preview_data_changed)
         # Keep a useful width hint while the empty state hides the table.
         self.table.setMinimumWidth(680)
         self.table.setSortingEnabled(False)
@@ -1555,6 +1556,10 @@ class OrganizerPage(QWidget):
         self.detail_toggle.blockSignals(False)
         self._update_detail_expanded(expanded)
 
+    def _preview_data_changed(self, _first, last, roles) -> None:
+        if last.column() >= 3 and (not roles or Qt.ItemDataRole.DisplayRole in roles):
+            self._schedule_column_layout()
+
     def _resize_table_columns(self) -> None:
         if not hasattr(self, "table"):
             return
@@ -1563,8 +1568,19 @@ class OrganizerPage(QWidget):
         status_width = min(164, max(144, round(width * 0.15)))
         work_width = min(250, max(180, round(width * 0.22)))
         remaining = max(2, width - check_width - status_width - work_width)
-        current_width = max(1, round(remaining * 0.46))
-        target_width = max(1, remaining - current_width)
+        # Measure a bounded sample once per layout pass. A folder named only by
+        # its code can give space to a longer title, or vice versa.
+        metrics = self.table.fontMetrics()
+        current = target = 96
+        for plan in self.state.plans[:32]:
+            current = max(current, metrics.horizontalAdvance(plan.current_name) + 20)
+            target = max(target, metrics.horizontalAdvance(plan.proposed_name or "") + 20)
+        minimum = min(remaining // 2, max(116, round(remaining * 0.28)))
+        current_width = min(
+            remaining - minimum,
+            max(minimum, round(remaining * current / (current + target))),
+        )
+        target_width = remaining - current_width
         for column, section_width in enumerate(
             (check_width, status_width, work_width, current_width, target_width)
         ):
