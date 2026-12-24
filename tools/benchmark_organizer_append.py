@@ -6,8 +6,8 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from statistics import median
+from tempfile import TemporaryDirectory
 from time import perf_counter
-from uuid import uuid4
 
 from dlsite_organizer.domain.organizer import ScanResult
 from dlsite_organizer.domain.work import Work
@@ -24,9 +24,12 @@ class NoLookup:
         raise AssertionError(f"Reconciliation must reuse metadata: {code}")
 
 
-def main():
-    output = Path.cwd() / "research" / f"phase652-perf-{uuid4().hex[:8]}"
-    output.mkdir(parents=True)
+def main() -> None:
+    with TemporaryDirectory(prefix="organizer-preview-") as sandbox:
+        benchmark(Path(sandbox))
+
+
+def benchmark(output: Path) -> None:
     lookup = NoLookup()
     service = OrganizerService(lookup)
     planner = RenamePlanner()
@@ -69,8 +72,7 @@ def main():
                 "samples_ms": [round(v, 3) for v in samples]}
     assert lookup.calls == 0
     evidence["lookup_calls"] = lookup.calls
-    (output / "evidence.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
-    print(json.dumps({"output": str(output), **evidence}, indent=2))
+    print(json.dumps(evidence, indent=2))
 
 
 if __name__ == "__main__":

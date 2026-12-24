@@ -86,7 +86,6 @@ def test_organizer_marks_stale_fallback_as_warning_but_fresh_cache_is_clean(tmp_
     clock.value = start + timedelta(hours=1)
     stale_preview = organizer.preview(tmp_path)
 
-    assert any("使用旧缓存 metadata" in warning for warning in stale_preview.plans[0].warnings)
-    assert "使用旧缓存 metadata" in (stale_preview.plans[0].warnings[0])
+    assert any("旧缓存" in warning for warning in stale_preview.plans[0].warnings)
     assert provider.calls == ["RJ01609020", "RJ01609020"]
     database.dispose()

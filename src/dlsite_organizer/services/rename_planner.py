@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import ntpath
+import stat
 from collections.abc import Callable, Iterable
 from copy import copy
 from dataclasses import dataclass, replace
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any
 
+from dlsite_organizer.domain.naming import sanitize_windows_name
 from dlsite_organizer.domain.organizer import (
     RenamePlan,
     RenamePlanStatus,
@@ -19,6 +21,7 @@ from dlsite_organizer.domain.organizer import (
 from dlsite_organizer.domain.work import Work
 from dlsite_organizer.domain.work_code import WorkCodeError, normalize_workno
 from dlsite_organizer.services.naming import NamingService
+from dlsite_organizer.services.rename_paths import path_key
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +39,7 @@ class RenamePlanningRequest:
     work_code: str
     work: Work
     formatted_name: str | None = None
+    warnings: tuple[str, ...] = ()
 
 
 class RenamePlanner:
@@ -77,73 +81,32 @@ class RenamePlanner:
         reuses the existing NamingService pipeline.  Direct callers can omit it
         and let this planner apply its configured NamingService.
         """
-        root = _resolved_path(root_path)
-        return self._plan(
-            root,
-            source_path,
-            work_code,
-            work,
-            formatted_name=formatted_name,
-            sibling_index_loader=lambda: _build_sibling_index(
-                root,
-                case_insensitive=self._case_insensitive,
-            ),
-        )
+        request = RenamePlanningRequest(source_path, work_code, work, formatted_name)
+        return self.plan_batch(root_path, (request,))[0]
 
     def plan_batch(
         self,
         root_path: Path | str,
         requests: Iterable[RenamePlanningRequest],
-    ) -> tuple[RenamePlan, ...]:
-        """Plan one logical batch under a shared root using one sibling snapshot.
-
-        The index is created lazily at the same point where ``plan`` would
-        inspect siblings and exists only for this call.  Organizer previews
-        and Quick Rename each operate under one root, so requests intentionally
-        share that root.  Call :meth:`finalize` with the complete set of rows
-        to retain same-target batch conflict handling.
-        """
-        root = _resolved_path(root_path)
-        sibling_index: dict[str, tuple[Path, ...]] | OSError | None = None
-
-        def load_sibling_index() -> dict[str, tuple[Path, ...]]:
-            nonlocal sibling_index
-            if sibling_index is None:
-                try:
-                    sibling_index = _build_sibling_index(
-                        root,
-                        case_insensitive=self._case_insensitive,
-                    )
-                except OSError as exc:
-                    sibling_index = exc
-            if isinstance(sibling_index, OSError):
-                raise sibling_index
-            assert sibling_index is not None
-            return sibling_index
-
-        return tuple(
-            self._plan(
-                root,
-                request.source_path,
-                request.work_code,
-                request.work,
-                formatted_name=request.formatted_name,
-                sibling_index_loader=load_sibling_index,
-            )
-            for request in requests
-        )
-
-    def _plan(
-        self,
-        root: Path,
-        source_path: Path | str,
-        work_code: str,
-        work: Work,
         *,
-        formatted_name: str | None,
-        sibling_index_loader: Callable[[], dict[str, tuple[Path, ...]]],
-    ) -> RenamePlan:
-        source = Path(source_path)
+        finalize: bool = False,
+    ) -> tuple[RenamePlan, ...]:
+        """Share one directory snapshot. Finalize here only for a complete batch."""
+        batch = _PlanningBatch(root_path, self._case_insensitive)
+        plans = tuple(self._plan(batch, request) for request in requests)
+        return self._finalize(plans, batch.key) if finalize else plans
+
+    def _plan(self, batch: _PlanningBatch, request: RenamePlanningRequest) -> RenamePlan:
+        plan = self._build_plan(batch, request)
+        if not request.warnings:
+            return plan
+        warnings = tuple(dict.fromkeys((*plan.warnings, *request.warnings)))
+        return replace(plan, warnings=warnings)
+
+    def _build_plan(self, batch: _PlanningBatch, request: RenamePlanningRequest) -> RenamePlan:
+        root = batch.root
+        source = Path(request.source_path)
+        work_code, work, formatted_name = request.work_code, request.work, request.formatted_name
         current_name = source.name
         try:
             normalized_code = normalize_workno(work_code)
@@ -172,7 +135,7 @@ class RenamePlanner:
                 work_codes=(normalized_code,),
             )
 
-        if not _is_within(source, root, case_insensitive=self._case_insensitive):
+        if not batch.contains(source):
             return self._invalid_target_plan(
                 source,
                 normalized_code,
@@ -201,7 +164,7 @@ class RenamePlanner:
             )
 
         target = root / proposed
-        if not _is_within(target, root, case_insensitive=self._case_insensitive):
+        if not batch.contains(target):
             return self._invalid_target_plan(
                 source,
                 normalized_code,
@@ -213,7 +176,7 @@ class RenamePlanner:
 
         warnings = _path_warnings(target, self._path_warning_threshold)
         try:
-            sibling_index = sibling_index_loader()
+            sibling_index = batch.siblings()
         except OSError as exc:
             logger.warning("Cannot inspect rename target under %s: %s", root, exc)
             return RenamePlan(
@@ -233,11 +196,11 @@ class RenamePlanner:
             _name_key(proposed, case_insensitive=self._case_insensitive),
             (),
         )
-        source_identity = any(
-            _same_path(child, source, case_insensitive=self._case_insensitive)
-            for child in matching_children
-        )
-        if matching_children and not source_identity:
+        # A differently named link to the source still occupies its own name.
+        unchanged = _same_name(current_name, proposed, case_insensitive=self._case_insensitive)
+        if matching_children and not (
+            unchanged and all(batch.key(child) == batch.key(source) for child in matching_children)
+        ):
             return RenamePlan(
                 source_path=source,
                 current_name=current_name,
@@ -251,11 +214,7 @@ class RenamePlanner:
                 work_codes=(normalized_code,),
             )
 
-        status = (
-            RenamePlanStatus.UNCHANGED
-            if _same_name(current_name, proposed, case_insensitive=self._case_insensitive)
-            else RenamePlanStatus.READY
-        )
+        status = RenamePlanStatus.UNCHANGED if unchanged else RenamePlanStatus.READY
         return RenamePlan(
             source_path=source,
             current_name=current_name,
@@ -289,6 +248,12 @@ class RenamePlanner:
 
     def finalize(self, plans: Iterable[RenamePlan]) -> tuple[RenamePlan, ...]:
         """Mark every plan involved in a same-target collision as CONFLICT."""
+        return self._finalize(plans, lambda path: path_key(path, self._case_insensitive))
+
+    @staticmethod
+    def _finalize(
+        plans: Iterable[RenamePlan], path_key: Callable[[Path], str],
+    ) -> tuple[RenamePlan, ...]:
         ordered = list(plans)
         by_target: dict[str, list[int]] = {}
         for index, plan in enumerate(ordered):
@@ -297,7 +262,7 @@ class RenamePlanner:
                 RenamePlanStatus.UNCHANGED,
             }:
                 continue
-            key = _path_key(plan.target_path, case_insensitive=self._case_insensitive)
+            key = path_key(plan.target_path)
             by_target.setdefault(key, []).append(index)
 
         for indexes in by_target.values():
@@ -327,25 +292,23 @@ class RenamePlanner:
         the complete selected batch independently.
         """
         ordered = list(plans)
-        slots = []
-        requests = []
+        batch = _PlanningBatch(root_path, self._case_insensitive)
         affected = {RenamePlanStatus.CONFLICT}
         if recheck_ready:
             affected.update({RenamePlanStatus.READY, RenamePlanStatus.UNCHANGED})
         for index, plan in enumerate(ordered):
-            if (plan.status in affected
-                    and plan.work is not None and plan.work_code and plan.proposed_name):
-                slots.append(index)
-                requests.append(RenamePlanningRequest(
-                    plan.source_path, plan.work_code, plan.work, plan.proposed_name))
-        for slot, replanned in zip(slots, self.plan_batch(root_path, requests), strict=True):
-            # Preserve metadata cautions; replace obsolete planner diagnostics.
-            warnings = tuple(w for w in ordered[slot].warnings if w not in {
+            if (plan.status not in affected or plan.work is None
+                    or not plan.work_code or not plan.proposed_name):
+                continue
+            # Keep metadata cautions, replacing obsolete planner diagnostics.
+            warnings = tuple(w for w in plan.warnings if w not in {
                 BATCH_CONFLICT_WARNING, TARGET_INSPECTION_WARNING,
             })
-            ordered[slot] = replace(replanned, warnings=tuple(dict.fromkeys(
-                (*replanned.warnings, *warnings))))
-        return self.finalize(ordered)
+            request = RenamePlanningRequest(
+                plan.source_path, plan.work_code, plan.work, plan.proposed_name, warnings,
+            )
+            ordered[index] = self._plan(batch, request)
+        return self._finalize(ordered, batch.key)
 
     @staticmethod
     def _invalid_target_plan(
@@ -370,34 +333,58 @@ class RenamePlanner:
         )
 
 
-def _resolved_path(path: Path | str) -> Path:
-    return Path(path).expanduser().resolve(strict=False)
+class _PlanningBatch:
+    """Resolve each spelling once per preview. Never reused by the executor."""
 
+    def __init__(self, root: Path | str, case_insensitive: bool) -> None:
+        self.root = Path(root).expanduser().resolve(strict=False)
+        self._case_insensitive = case_insensitive
+        self._root_key = _name_key(
+            ntpath.normpath(str(self.root)), case_insensitive=case_insensitive,
+        )
+        self._keys: dict[str, str] = {str(self.root): self._root_key}
+        self._siblings: dict[str, tuple[Path, ...]] | OSError | None = None
 
-def _path_key(path: Path, *, case_insensitive: bool) -> str:
-    value = os_path_absolute(path)
-    return value.casefold() if case_insensitive else value
+    def key(self, path: Path) -> str:
+        spelling = str(path)
+        if spelling not in self._keys:
+            self._keys[spelling] = self._resolve_key(path)
+        return self._keys[spelling]
 
+    def _resolve_key(self, path: Path) -> str:
+        # The root is canonical. Inspect the last component without following
+        # links. Keep the full resolver for aliases, reparse points and errors.
+        if (self._case_insensitive and str(path.parent) == str(self.root)
+                and "~" not in path.name and _is_safe_name_component(path.name)):
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                return ntpath.join(self._root_key, path.name.casefold())
+            except OSError:
+                pass
+            else:
+                reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                if not reparse and not stat.S_ISLNK(info.st_mode):
+                    return ntpath.join(self._root_key, path.name.casefold())
+        return path_key(path, self._case_insensitive)
 
-def os_path_absolute(path: Path) -> str:
-    """Return a normalized absolute string without touching filesystem state."""
-    return ntpath.normpath(str(path.resolve(strict=False)))
+    def contains(self, path: Path) -> bool:
+        try:
+            return ntpath.commonpath([self.key(path), self._root_key]) == self._root_key
+        except ValueError:
+            return False
 
-
-def _is_within(path: Path, root: Path, *, case_insensitive: bool) -> bool:
-    path_value = _path_key(path, case_insensitive=case_insensitive)
-    root_value = _path_key(root, case_insensitive=case_insensitive)
-    try:
-        return ntpath.commonpath([path_value, root_value]) == root_value
-    except ValueError:
-        return False
-
-
-def _same_path(left: Path, right: Path, *, case_insensitive: bool) -> bool:
-    return _path_key(left, case_insensitive=case_insensitive) == _path_key(
-        right,
-        case_insensitive=case_insensitive,
-    )
+    def siblings(self) -> dict[str, tuple[Path, ...]]:
+        if self._siblings is None:
+            try:
+                self._siblings = _build_sibling_index(
+                    self.root, case_insensitive=self._case_insensitive,
+                )
+            except OSError as exc:
+                self._siblings = exc
+        if isinstance(self._siblings, OSError):
+            raise self._siblings.with_traceback(None)
+        return self._siblings
 
 
 def _same_name(left: str, right: str, *, case_insensitive: bool) -> bool:
@@ -424,11 +411,7 @@ def _build_sibling_index(
 
 
 def _is_safe_name_component(value: str) -> bool:
-    if not isinstance(value, str) or not value or value in {".", ".."}:
-        return False
-    if "/" in value or "\\" in value:
-        return False
-    return not PureWindowsPath(value).is_absolute() and not ntpath.isabs(value)
+    return isinstance(value, str) and bool(value) and sanitize_windows_name(value) == value
 
 
 def _path_warnings(target_path: Path, threshold: int) -> tuple[str, ...]:

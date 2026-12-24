@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +22,7 @@ from dlsite_organizer.persistence.database import Database
 from dlsite_organizer.persistence.rename_journal import TransactionJournal
 from dlsite_organizer.services.rename_executor import LocalRenameFilesystem, RenameExecutor
 from dlsite_organizer.services.undo_service import UndoService
+from tests.services.directory_links import make_directory_link
 
 
 class RecordingFilesystem:
@@ -72,20 +72,6 @@ def prepared(tmp_path: Path) -> Iterator[tuple[Database, IntentHookJournal, Rena
         yield database, journal, result.transaction
     finally:
         database.dispose()
-
-
-def _directory_link(path: Path, target: Path) -> None:
-    if os.name == 'nt':
-        # cmd emits its console code page even when Python runs in UTF-8 mode.
-        result = subprocess.run(
-            ['cmd', '/c', 'mklink', '/J', str(path), str(target)],
-            capture_output=True, timeout=10,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert path.is_junction()
-    else:
-        path.symlink_to(target, target_is_directory=True)
-        assert path.is_symlink()
 
 
 def _assert_partial(
@@ -169,7 +155,7 @@ def test_late_change_never_moves_unsafe_object_and_stops_remaining_operations(
                 (conflict / 'sentinel').write_text('replacement', encoding='utf-8')
             else:
                 target = external if change == 'destination_link' else tmp_path / 'absent'
-                _directory_link(conflict, target)
+                make_directory_link(conflict, target)
         else:
             current.rename(displaced)
             if change == 'file':
@@ -178,7 +164,7 @@ def test_late_change_never_moves_unsafe_object_and_stops_remaining_operations(
                 current.mkdir()
                 (current / 'sentinel').write_text('replacement', encoding='utf-8')
             elif change == 'link':
-                _directory_link(current, external)
+                make_directory_link(current, external)
 
     if boundary == 'intent':
         journal.after_intent = inject
@@ -263,7 +249,7 @@ def test_root_replacement_after_preflight_is_rejected_without_traversal(
         elif change == 'file':
             before.root.write_text('replacement', encoding='utf-8')
         elif change == 'link':
-            _directory_link(before.root, external)
+            make_directory_link(before.root, external)
 
     journal.after_intent = inject
     filesystem = RecordingFilesystem()
@@ -321,7 +307,7 @@ def test_redirected_root_ancestor_cannot_bypass_identity_check(
 
     def inject() -> None:
         before.root.parent.rename(displaced)
-        _directory_link(before.root.parent, external)
+        make_directory_link(before.root.parent, external)
 
     journal.after_intent = inject
     filesystem = RecordingFilesystem()

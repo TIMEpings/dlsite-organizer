@@ -9,6 +9,7 @@ from dlsite_organizer.services.rename_planner import (
     RenamePlanner,
     RenamePlanningRequest,
 )
+from tests.services.directory_links import make_directory_link
 
 
 def make_work(workno: str = "RJ01609020", title: str = "Work Title") -> Work:
@@ -152,6 +153,18 @@ def test_planner_batch_preserves_directory_symlink_occupancy(tmp_path: Path) -> 
 
     assert planner.plan_batch(tmp_path, (request,)) == (independent,)
     assert independent.status is RenamePlanStatus.CONFLICT
+
+
+def test_new_directory_link_to_source_occupies_the_target_on_recheck(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    planner = RenamePlanner()
+    plan = planner.plan(tmp_path, source, "RJ01609020", make_work(), formatted_name="target")
+    assert plan.status is RenamePlanStatus.READY
+
+    make_directory_link(tmp_path / "target", source)
+    checked, = planner.reevaluate(tmp_path, [plan], recheck_ready=True)
+    assert checked.status is RenamePlanStatus.CONFLICT
 
 
 def test_planner_does_not_schedule_rename_into_another_batch_source(tmp_path: Path) -> None:
@@ -300,6 +313,15 @@ def test_planner_supports_unicode_metadata(tmp_path: Path) -> None:
     plan = RenamePlanner().plan(tmp_path, source, work.workno, work)
 
     assert plan.proposed_name == "[RJ01609020][Circle Name]雨音の夜・中文标题"
+
+
+@pytest.mark.parametrize("name", ["D:relative", "file:stream", "trailing.", "NUL.txt"])
+def test_unsafe_preformatted_windows_names_are_not_executable(tmp_path: Path, name: str) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    plan = RenamePlanner().plan(tmp_path, source, "RJ01609020", make_work(), formatted_name=name)
+    assert plan.status is RenamePlanStatus.INVALID_TARGET
+    assert plan.target_path is None
 
 
 def test_planner_warns_on_conservative_long_path_threshold(tmp_path: Path) -> None:

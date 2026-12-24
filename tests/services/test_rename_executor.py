@@ -15,6 +15,7 @@ from dlsite_organizer.persistence.database import Database
 from dlsite_organizer.persistence.rename_journal import TransactionJournal
 from dlsite_organizer.services.rename_executor import LocalRenameFilesystem, RenameExecutor
 from dlsite_organizer.services.undo_service import UndoService
+from tests.services.directory_links import make_directory_link
 
 
 def _plan(root: Path, source: str, target: str, status: RenamePlanStatus = RenamePlanStatus.READY):
@@ -264,6 +265,19 @@ def test_symlink_source_is_rejected_when_platform_supports_directory_links(
     assert not (root / 'renamed').exists()
 
 
+def test_dangling_link_pointing_at_new_target_still_blocks_rename(tmp_path: Path) -> None:
+    root = tmp_path / "library"
+    root.mkdir()
+    (root / "source").mkdir()
+    make_directory_link(root / "alias", root / "destination")
+    result = RenameExecutor(_journal(tmp_path)).execute(
+        root, [_plan(root, "source", "destination")], confirmed=True,
+    )
+    assert result.operations[0].status is ExecutionStatus.PRECONDITION_FAILED
+    assert (root / "source").is_dir()
+    assert not (root / "destination").exists()
+
+
 def test_existing_target_is_never_overwritten(tmp_path: Path) -> None:
     root = tmp_path / 'root'
     root.mkdir()
@@ -291,6 +305,38 @@ class RecordingFilesystem(LocalRenameFilesystem):
     def rename(self, source: Path, target: Path) -> None:
         self.calls.append((source.name, target.name))
         super().rename(source, target)
+
+
+@pytest.mark.parametrize('replace_root', [False, True], ids=['source', 'root'])
+def test_replaced_directory_stops_batch_before_touching_the_replacement(
+    tmp_path: Path, replace_root: bool,
+) -> None:
+    root = tmp_path / 'library'
+    root.mkdir()
+    for name in ('A', 'B', 'C'):
+        (root / name).mkdir()
+    filesystem = RecordingFilesystem()
+    journal = _journal(tmp_path)
+
+    def swap(index: int, total: int, source: Path, target: Path) -> None:
+        if index == 2:
+            replaced = root if replace_root else source
+            replaced.rename(tmp_path / 'original')
+            source.mkdir(parents=True)
+            (source / 'unrelated.txt').write_text('unrelated', encoding='utf-8')
+
+    result = RenameExecutor(journal, filesystem=filesystem).execute(
+        root, [_plan(root, name, name + '2') for name in ('A', 'B', 'C')],
+        confirmed=True, progress_callback=swap,
+    )
+
+    assert result.status is TransactionStatus.PARTIAL
+    assert filesystem.calls == [('A', 'A2')]
+    assert (root / 'B' / 'unrelated.txt').read_text(encoding='utf-8') == 'unrelated'
+    assert not (root / 'B2').exists()
+    assert result.operations[2].status is ExecutionStatus.NOT_EXECUTED
+    assert result.transaction is not None
+    assert journal.get_transaction(result.transaction.transaction_id) == result.transaction
 
 
 def test_execution_order_is_deterministic_by_source_path(tmp_path: Path) -> None:

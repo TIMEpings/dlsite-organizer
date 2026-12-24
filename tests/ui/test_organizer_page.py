@@ -479,7 +479,7 @@ def test_organizer_page_shows_stale_metadata_warning_but_not_fresh_cache_warning
     stale_details = stale_page.preview_model.index(0, 1)
     assert stale_page.preview is not None
     assert stale_page.preview.plans[0].status is RenamePlanStatus.READY
-    assert "使用旧缓存 metadata" in stale_details.data(Qt.ItemDataRole.ToolTipRole)
+    assert "旧缓存" in stale_details.data(Qt.ItemDataRole.ToolTipRole)
     stale_page.close()
 
     fresh_page = OrganizerPage(

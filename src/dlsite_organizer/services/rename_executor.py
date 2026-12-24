@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import logging
-import ntpath
 import os
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
+from dlsite_organizer.domain.naming import sanitize_windows_name
 from dlsite_organizer.domain.organizer import RenamePlan, RenamePlanStatus
 from dlsite_organizer.domain.rename_execution import (
     ExecutionStatus,
@@ -23,6 +23,14 @@ from dlsite_organizer.services.mutation_gate import MutationGate, shared_mutatio
 from dlsite_organizer.services.mutation_history import (
     MutationHistoryChanged,
     notify_mutation_history_changed,
+)
+from dlsite_organizer.services.rename_paths import (
+    DirectoryIdentity,
+    RenamePreconditionError,
+    absolute_path,
+    directory_identity,
+    entry_exists,
+    path_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -45,7 +53,7 @@ class LocalRenameFilesystem:
         # The preflight check is repeated at the mutation seam.  On Windows,
         # Path.rename maps to a non-replacing rename operation.  The explicit
         # check also gives test doubles and non-Windows runs the same policy.
-        if _lexists(target):
+        if os.path.lexists(target):
             raise FileExistsError(str(target))
         source.rename(target)
 
@@ -159,8 +167,9 @@ class RenameExecutor:
             return self._no_mutation_result(
                 ordered, ExecutionStatus.REJECTED, _unresolved_message(unresolved)
             )
-        root = _absolute_path(root_path)
-        issues = _preflight(root, ordered, case_insensitive=self._case_insensitive)
+        root = absolute_path(root_path)
+        checks = _preflight(root, ordered, case_insensitive=self._case_insensitive)
+        issues = checks.issues
         if issues:
             logger.warning(
                 'Rename batch preflight rejected: root=%s operations=%d issues=%s',
@@ -221,9 +230,7 @@ class RenameExecutor:
                     operation.target_path,
                 )
             try:
-                issue = _last_mile_issue(root, operation, case_insensitive=self._case_insensitive)
-                if issue is not None:
-                    raise _PreconditionError(issue)
+                _validate_before_rename(root, operation, checks, self._case_insensitive)
                 self._filesystem.rename(operation.source_path, operation.target_path)
             except Exception as exc:
                 error = _filesystem_error(exc, operation.source_path, operation.target_path)
@@ -238,7 +245,7 @@ class RenameExecutor:
                     operation,
                     status=(
                         ExecutionStatus.PRECONDITION_FAILED
-                        if isinstance(exc, _PreconditionError)
+                        if isinstance(exc, RenamePreconditionError)
                         else ExecutionStatus.FAILED
                     ),
                     error=error,
@@ -335,7 +342,7 @@ class RenameExecutor:
 
     def _plan_sort_key(self, plan: RenamePlan) -> tuple[str, str]:
         return (
-            _path_key(_absolute_path(plan.source_path), self._case_insensitive),
+            path_key(absolute_path(plan.source_path), self._case_insensitive),
             plan.current_name,
         )
 
@@ -416,22 +423,32 @@ class RenameExecutor:
         )
 
 
+@dataclass(frozen=True)
+class _RenamePreflight:
+    issues: dict[int, str]
+    root_identity: DirectoryIdentity | None
+    sources: dict[int, DirectoryIdentity]
+
+
 def _preflight(
     root: Path,
     plans: Sequence[RenamePlan],
     *,
     case_insensitive: bool,
-) -> dict[int, str]:
+) -> _RenamePreflight:
     issues: dict[int, list[str]] = {}
 
     def add(index: int, message: str) -> None:
         issues.setdefault(index, []).append(message)
 
-    if _link_like(root) or not root.exists() or not root.is_dir():
-        for index in range(1, len(plans) + 1):
-            add(index, 'Organizer root 不存在、不是目录或是 link-like entry。')
-        return {index: '；'.join(messages) for index, messages in issues.items()}
-
+    try:
+        root_identity = directory_identity(root, "根目录")
+        root_key = path_key(root, case_insensitive)
+    except (OSError, RuntimeError) as exc:
+        return _RenamePreflight(
+            {i: str(exc) for i in range(1, len(plans) + 1)}, None, {},
+        )
+    identities: dict[int, DirectoryIdentity] = {}
     source_keys: dict[str, list[int]] = {}
     target_keys: dict[str, list[int]] = {}
     for index, plan in enumerate(plans, start=1):
@@ -440,25 +457,27 @@ def _preflight(
         if plan.target_path is None:
             add(index, '计划缺少安全目标路径。')
             continue
-        source = _absolute_path(plan.source_path)
-        target = _absolute_path(plan.target_path)
-        source_keys.setdefault(_path_key(source, case_insensitive), []).append(index)
-        target_keys.setdefault(_path_key(target, case_insensitive), []).append(index)
-
-        if _path_key(source.parent, case_insensitive) != _path_key(root, case_insensitive):
-            add(index, 'source 不是 Organizer root 的直接子目录。')
-        if _path_key(target.parent, case_insensitive) != _path_key(root, case_insensitive):
-            add(index, 'target 不是 Organizer root 下的直接子目录。')
-        if _path_key(source, case_insensitive) == _path_key(target, case_insensitive):
-            add(index, '相同路径或仅大小写不同的目录名不执行重命名。')
-        if _link_like(source):
-            add(index, 'source 是 symlink/junction，已拒绝。')
-        elif not _lexists(source):
-            add(index, 'source 在执行前已不存在。')
-        elif not source.is_dir():
-            add(index, 'source 不再是目录。')
-        if _entry_exists(root, target, case_insensitive):
-            add(index, 'target 已存在，禁止覆盖。')
+        source = absolute_path(plan.source_path)
+        target = absolute_path(plan.target_path)
+        if not target.name or sanitize_windows_name(target.name) != target.name:
+            add(index, "目标名称不是有效的 Windows 文件夹名。")
+            continue
+        try:
+            source_key = path_key(source, case_insensitive)
+            target_key = path_key(target, case_insensitive)
+            source_keys.setdefault(source_key, []).append(index)
+            target_keys.setdefault(target_key, []).append(index)
+            if path_key(source.parent, case_insensitive) != root_key:
+                add(index, "源文件夹不在根目录下。")
+            if path_key(target.parent, case_insensitive) != root_key:
+                add(index, "目标文件夹不在根目录下。")
+            if source_key == target_key:
+                add(index, "名称相同或仅大小写不同。")
+            identities[index] = directory_identity(source, "源文件夹")
+            if entry_exists(root, target, case_insensitive):
+                add(index, "目标名称已被占用。")
+        except (OSError, RuntimeError) as exc:
+            add(index, f"无法检查源文件夹或目标路径：{exc}")
 
     for indexes in source_keys.values():
         if len(indexes) > 1:
@@ -476,7 +495,11 @@ def _preflight(
                     add(target_index, '检测到 source/target dependency chain 或 cycle。')
                     add(source_index, '检测到 source/target dependency chain 或 cycle。')
 
-    return {index: '；'.join(messages) for index, messages in issues.items()}
+    return _RenamePreflight(
+        {index: '；'.join(messages) for index, messages in issues.items()},
+        root_identity,
+        identities,
+    )
 
 
 def _uncommitted_operation(
@@ -489,8 +512,8 @@ def _uncommitted_operation(
     return RenameOperation(
         transaction_id='',
         sequence=sequence,
-        source_path=_absolute_path(plan.source_path),
-        target_path=_absolute_path(target),
+        source_path=absolute_path(plan.source_path),
+        target_path=absolute_path(target),
         status=status,
         error=error,
     )
@@ -499,7 +522,7 @@ def _uncommitted_operation(
 def _require_target(plan: RenamePlan) -> Path:
     if plan.target_path is None:
         raise ValueError('READY plan has no target path')
-    return _absolute_path(plan.target_path)
+    return absolute_path(plan.target_path)
 
 
 def _journal_available(journal: RenameJournal) -> bool:
@@ -510,46 +533,8 @@ def _journal_available(journal: RenameJournal) -> bool:
         return False
 
 
-def _entry_exists(root: Path, path: Path, case_insensitive: bool) -> bool:
-    if _lexists(path):
-        return True
-    try:
-        return any(
-            _path_key(child, case_insensitive) == _path_key(path, case_insensitive)
-            for child in root.iterdir()
-        )
-    except OSError:
-        return True
-
-
-def _link_like(path: Path) -> bool:
-    try:
-        if path.is_symlink():
-            return True
-        is_junction = getattr(path, 'is_junction', None)
-        return bool(is_junction is not None and is_junction())
-    except OSError:
-        return True
-
-
-def _lexists(path: Path) -> bool:
-    return os.path.lexists(path)
-
-
-def _absolute_path(path: Path | str) -> Path:
-    return Path(path).expanduser().absolute()
-
-
-def _path_key(path: Path, case_insensitive: bool) -> str:
-    # Windows may present the same directory as an 8.3 short path or a long
-    # path.  Resolve only for comparison; filesystem checks and mutations keep
-    # the original absolute path so symlink/junction validation is preserved.
-    value = ntpath.normpath(str(path.resolve(strict=False)))
-    return value.casefold() if case_insensitive else value
-
-
 def _filesystem_error(exc: Exception, source: Path, target: Path) -> str:
-    if isinstance(exc, _PreconditionError):
+    if isinstance(exc, RenamePreconditionError):
         return str(exc)
     if isinstance(exc, FileExistsError):
         return f'target 已存在，未覆盖：{target}'
@@ -568,29 +553,24 @@ def _now():
     return datetime.now(UTC)
 
 
-class _PreconditionError(RuntimeError):
-    pass
-
-
-def _last_mile_issue(
-    root: Path, operation: RenameOperation, *, case_insensitive: bool
-) -> str | None:
+def _validate_before_rename(
+    root: Path, operation: RenameOperation, checks: _RenamePreflight, case_insensitive: bool,
+) -> None:
+    """Detect replacement since preflight. The following OS rename is still path-based."""
     source, target = operation.source_path, operation.target_path
-    if _path_key(source.parent, case_insensitive) != _path_key(root, case_insensitive):
-        return 'source parent changed outside expected root'
-    if _path_key(target.parent, case_insensitive) != _path_key(root, case_insensitive):
-        return 'target parent changed outside expected root'
-    if source == target or _path_key(source, case_insensitive) == _path_key(
-        target, case_insensitive
-    ):
-        return 'source and target are identical or case-only'
-    if _link_like(source) or not _lexists(source) or not source.is_dir():
-        return 'source precondition changed before mutation'
-    if _entry_exists(root, target, case_insensitive):
-        return 'target appeared before mutation; refusing overwrite'
-    if target.name in ('.', '..') or any(sep in target.name for sep in ('\\', '/')):
-        return 'target is not a single safe filename component'
-    return None
+    if directory_identity(root, "根目录") != checks.root_identity:
+        raise RenamePreconditionError("根目录已被替换。")
+    root_key = path_key(root, case_insensitive)
+    if any(path_key(path.parent, case_insensitive) != root_key for path in (source, target)):
+        raise RenamePreconditionError("源文件夹或目标位置已离开根目录。")
+    if source == target or path_key(source, case_insensitive) == path_key(target, case_insensitive):
+        raise RenamePreconditionError("名称相同或仅大小写不同。")
+    if directory_identity(source, "源文件夹") != checks.sources[operation.sequence]:
+        raise RenamePreconditionError("源文件夹已被替换。")
+    if not target.name or sanitize_windows_name(target.name) != target.name:
+        raise RenamePreconditionError("目标名称不是有效的 Windows 文件夹名。")
+    if entry_exists(root, target, case_insensitive):
+        raise RenamePreconditionError("目标名称已被占用。")
 
 
 def _unresolved_message(transaction: RenameTransaction) -> str:
