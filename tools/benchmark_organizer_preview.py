@@ -1,4 +1,4 @@
-"""Offline Phase 5 Qt diagnostic: python tools/benchmark_organizer_preview.py.
+"""Time the organizer table and the full page using an offline Qt application.
 
 Run with --interactive 1000 (or 5000) for a real Windows MainWindow inspection.
 No provider, filesystem mutation, user library, settings persistence or timing
@@ -14,7 +14,7 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import QApplication, QTableView, QWidget
 
 from dlsite_organizer.domain.organizer import RenamePlan, RenamePlanStatus, ScanResult
@@ -90,6 +90,7 @@ def benchmark_page(app: QApplication, count: int) -> dict[str, object]:
     samples: dict[str, list[float]] = {
         "accepted_preview_ms": [], "first_presentation_ms": [],
         "single_check_ms": [], "detail_update_ms": [],
+        "select_all_ms": [], "move_in_selection_ms": [],
     }
     for _ in range(5):
         page = OrganizerPage(OrganizerService(LookupService(OfflineProvider(), NamingService())))
@@ -118,6 +119,20 @@ def benchmark_page(app: QApplication, count: int) -> dict[str, object]:
         started = perf_counter()
         page._refresh_detail(count // 2)
         samples["detail_update_ms"].append((perf_counter() - started) * 1000)
+        page.table.setCurrentIndex(index)
+        app.processEvents()
+        started = perf_counter()
+        page.table.selectAll()
+        samples["select_all_ms"].append((perf_counter() - started) * 1000)
+        assert len(page.state.highlighted_keys) == count
+        other = page.preview_model.index(count // 2 + 1, 0)
+        selection = page.table.selectionModel()
+        started = perf_counter()
+        selection.setCurrentIndex(other, QItemSelectionModel.SelectionFlag.NoUpdate)
+        samples["move_in_selection_ms"].append((perf_counter() - started) * 1000)
+        assert page.state.current_key == page.state.row_keys[other.row()]
+        assert len(page.state.highlighted_keys) == count
+        assert not page.state.checked(count // 2)
         page.close()
         page.deleteLater()
         app.processEvents()

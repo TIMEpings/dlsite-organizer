@@ -78,6 +78,36 @@ def test_production_view_has_no_cell_widgets_and_survives_navigation(qapp, tmp_p
         window.close()
 
 
+def test_multiselection_keeps_path_selection_and_follows_current_row(qapp, tmp_path):
+    page = OrganizerPage(OrganizerService(FakeLookupService()))
+    try:
+        page.set_preview(synthetic_preview(tmp_path, 200))
+        view = page.table
+        model = page.preview_model
+        selection = view.selectionModel()
+        flags = selection.SelectionFlag
+        view.selectRow(3)
+        path = page.detail_source_path.path_input
+        path.setSelection(len(path.text()) - 5, 5)
+        view.selectAll()
+        assert path.selectedText() == "old-3"
+        assert page.state.highlighted_keys == set(page.state.row_keys)
+
+        selection.select(model.index(42, 2), flags.Rows | flags.Deselect)
+        selection.setCurrentIndex(model.index(98, 3), flags.NoUpdate)
+        assert page.state.highlighted_keys == set(page.state.row_keys) - {page.state.row_keys[42]}
+        assert path.text() == str(tmp_path / "old-98")
+        # A single cell added programmatically is not a full selection for removal.
+        selection.select(model.index(42, 2), flags.Select)
+        assert page.state.row_keys[42] not in page.state.highlighted_keys
+        assert page.state.checked_ready_count == 200
+        page.remove_selected()
+        assert [item.current_name for item in page.state.plans] == ["old-42"]
+        assert page.state.checked(0)
+    finally:
+        page.close()
+
+
 def test_mouse_checkbox_space_and_selection_click_are_independent(qapp, tmp_path):
     page = OrganizerPage(OrganizerService(FakeLookupService()))
     page.resize(1160, 800)

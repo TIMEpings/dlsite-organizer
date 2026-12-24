@@ -165,7 +165,7 @@ class OrganizerPage(QWidget):
         self.root_input.textChanged.connect(self._input_root_changed)
         self.preview_model.checked_changed.connect(self._update_checks)
         self.table.selectionModel().selectionChanged.connect(self._table_selection_changed)
-        self.table.selectionModel().currentChanged.connect(self._current_row_changed)
+        self.table.selectionModel().currentRowChanged.connect(self._current_row_changed)
         self.remove_button.clicked.connect(self.remove_selected)
         self.clear_button.clicked.connect(self.clear_preview)
         self.detail_toggle.toggled.connect(self._detail_expanded_changed)
@@ -901,6 +901,7 @@ class OrganizerPage(QWidget):
                 return
             self.preview_model.append_preview(combined)
             self._table_selection_changed()
+            self._refresh_detail(self.table.currentIndex().row())
             preview = self.state.preview
             assert preview is not None
             self._update_summary(preview)
@@ -967,21 +968,27 @@ class OrganizerPage(QWidget):
 
     @Slot()
     def _current_row_changed(self) -> None:
-        self._table_selection_changed()
-        if self.table.currentIndex().isValid():
+        row = self.table.currentIndex().row()
+        self.search.set_current_row(row)
+        self.state.project_current(row)
+        self._refresh_detail(row)
+        if row >= 0:
             self._row_scroll_timer.start(0)
 
     @Slot()
     def _table_selection_changed(self) -> None:
+        # SelectRows gives us whole ranges. selectedRows() asks Python for
+        # every cell's flags, even when all 5,000 rows form one rectangle.
         selection = self.table.selectionModel()
-        current = self.table.currentIndex()
-        self.search.set_current_row(current.row())
-        self.state.project_highlight(
-            [index.row() for index in selection.selectedRows()],
-            current.row() if current.isValid() else None,
-        )
+        ranges = selection.selection().toList()
+        columns = self.preview_model.columnCount()
+        if all(span.width() == columns for span in ranges):
+            rows = (row for span in ranges for row in range(span.top(), span.bottom() + 1))
+        else:
+            # Programmatic cell selections may cover only part of a row.
+            rows = (index.row() for index in selection.selectedRows())
+        self.state.project_highlight(rows, self.table.currentIndex().row())
         self._update_preview_controls()
-        self._refresh_detail(current.row() if current.isValid() else None)
 
     def _clear_highlight(self) -> None:
         self.table.clearSelection()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ntpath
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -276,10 +276,13 @@ class OrganizerState:
             self._checked.discard(key)
         return True
 
-    def project_highlight(self, rows: Sequence[int], current: int | None) -> None:
+    def project_highlight(self, rows: Iterable[int], current: int | None) -> None:
         self.highlighted_keys = frozenset(
             self.row_keys[row] for row in rows if 0 <= row < len(self.row_keys)
         )
+        self.project_current(current)
+
+    def project_current(self, current: int | None) -> None:
         self.current_key = (
             self.row_keys[current] if current is not None and 0 <= current < len(self.row_keys)
             else None

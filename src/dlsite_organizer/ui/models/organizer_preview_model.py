@@ -20,6 +20,8 @@ from dlsite_organizer.ui.state.organizer_state import (
 )
 
 _ROOT_INDEX = QModelIndex()
+_ROW_FLAGS = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+_CHECK_FLAGS = _ROW_FLAGS | Qt.ItemFlag.ItemIsUserCheckable
 
 
 class StatusPresentation(StrEnum):
@@ -109,13 +111,12 @@ class OrganizerPreviewModel(QAbstractTableModel):
     def flags(self, index):
         if not self._valid(index):
             return Qt.ItemFlag.NoItemFlags
-        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
         if (
             index.column() == 0 and self.state.checks_editable
             and self.state.plans[index.row()].status is RenamePlanStatus.READY
         ):
-            flags |= Qt.ItemFlag.ItemIsUserCheckable
-        return flags
+            return _CHECK_FLAGS
+        return _ROW_FLAGS
 
     def setData(self, index, value, role: int = Qt.ItemDataRole.EditRole) -> bool:
         if (
@@ -248,8 +249,8 @@ class OrganizerPreviewModel(QAbstractTableModel):
     def _valid(self, index: QModelIndex | QPersistentModelIndex) -> bool:
         return (
             index.isValid() and index.model() is self
-            and 0 <= index.row() < self.rowCount()
-            and 0 <= index.column() < self.columnCount()
+            and 0 <= index.row() < len(self.state.plans)
+            and 0 <= index.column() < len(self.COLUMNS)
         )
 
 
