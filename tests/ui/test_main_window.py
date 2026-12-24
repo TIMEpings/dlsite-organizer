@@ -40,14 +40,6 @@ from dlsite_organizer.ui.main_window import MainPage, MainWindow
 from dlsite_organizer.ui.widgets.navigation import NavigationItemDelegate
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 class BlockingUpdateService:
     def __init__(self, result: UpdateCheckResult) -> None:
         self.result = result

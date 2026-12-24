@@ -16,14 +16,6 @@ from dlsite_organizer.ui.pages.rename_history_page import (
 )
 
 
-@pytest.fixture
-def qapp():
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 @pytest.mark.parametrize(
     "status,label",
     [

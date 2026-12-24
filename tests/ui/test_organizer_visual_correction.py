@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QMessageBox, QStyle, QStyleOptionViewItem
+from PySide6.QtWidgets import QMessageBox, QStyle, QStyleOptionViewItem
 from tests.ui.test_organizer_page import FakeLookupService, _wait_for_scan_idle
 from tests.ui.test_organizer_preview_model import synthetic_preview
 
@@ -21,12 +21,6 @@ from dlsite_organizer.ui.delegates.organizer_delegates import (
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage
 from dlsite_organizer.ui.state.organizer_state import BusyOperation
 from dlsite_organizer.ui.widgets.organizer_review import OrganizerPathDisplay
-
-
-@pytest.fixture
-def qapp():
-    app = QApplication.instance()
-    return app if isinstance(app, QApplication) else QApplication([])
 
 
 def settle(app):

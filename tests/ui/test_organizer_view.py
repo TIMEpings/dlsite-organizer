@@ -7,7 +7,6 @@ from PySide6.QtCore import QCoreApplication, QMimeData, QPoint, QPointF, Qt, QUr
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication,
     QStyleOptionViewItem,
     QTableView,
     QTableWidget,
@@ -27,12 +26,6 @@ from dlsite_organizer.ui.models.organizer_preview_model import OrganizerPreviewM
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage
 from dlsite_organizer.ui.state.organizer_state import PreviewStaleReason
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorkerResult
-
-
-@pytest.fixture
-def qapp() -> QApplication:
-    app = QApplication.instance()
-    return app if isinstance(app, QApplication) else QApplication([])
 
 
 @pytest.mark.parametrize("count", [1000, 5000])

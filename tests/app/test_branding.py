@@ -2,18 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from PySide6.QtWidgets import QApplication
 
 from dlsite_organizer.app import branding
-
-
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
 
 
 def test_application_branding_assets_load_for_qt(qapp: QApplication) -> None:

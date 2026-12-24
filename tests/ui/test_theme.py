@@ -1,4 +1,3 @@
-import pytest
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -12,14 +11,6 @@ from dlsite_organizer.ui.theme.tokens import (
     Shape,
     Spacing,
 )
-
-
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
 
 
 def test_theme_tokens_cover_the_shared_shell_roles() -> None:

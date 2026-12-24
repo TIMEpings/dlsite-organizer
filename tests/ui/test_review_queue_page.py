@@ -23,14 +23,6 @@ from dlsite_organizer.ui.pages.review_queue_page import ReviewQueuePage
 WHEN = datetime(2026, 8, 30, 10, 0, tzinfo=UTC)
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 def snapshot(
     workno: str,
     *,

@@ -5,7 +5,7 @@ from threading import Event
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
+from PySide6.QtWidgets import QMessageBox, QPushButton
 from tests.ui.test_organizer_page import FakeLookupService, _wait_for, _wait_for_scan_idle
 from tests.ui.test_organizer_preview_model import synthetic_preview
 
@@ -26,12 +26,6 @@ from dlsite_organizer.ui.models.organizer_preview_model import OrganizerPreviewM
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage
 from dlsite_organizer.ui.state.organizer_state import OrganizerState, ScanMode
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorkerResult
-
-
-@pytest.fixture
-def qapp():
-    app = QApplication.instance()
-    return app if isinstance(app, QApplication) else QApplication([])
 
 
 class ControlledOrganizer(OrganizerService):

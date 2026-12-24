@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import pytest
 from PySide6.QtCore import QPoint, Qt, qInstallMessageHandler
 from PySide6.QtGui import QFontInfo, QFontMetrics
 from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QSplitter
@@ -16,14 +15,6 @@ from dlsite_organizer.ui.widgets.constrained_content import (
     ContentAlignment,
 )
 from dlsite_organizer.ui.widgets.page_header import PageHeader
-
-
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
 
 
 def _window() -> MainWindow:

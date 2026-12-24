@@ -36,14 +36,6 @@ class FakeOrganizerLookup:
         return LookupResult(work=work, formatted_name=f"[{raw_workno}] Target")
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 def _wait_for(qapp: QApplication, predicate, *, timeout_seconds: float = 5.0) -> None:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:

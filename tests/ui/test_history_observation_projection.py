@@ -1,8 +1,8 @@
 """History rows project durable operation facts beside matching live observations."""
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-
-import pytest
+from unittest.mock import patch
 
 from dlsite_organizer.domain.rename_execution import TransactionStatus
 from dlsite_organizer.persistence.database import Database
@@ -13,13 +13,6 @@ from dlsite_organizer.services.rename_history import (
     RenameHistoryService,
 )
 from dlsite_organizer.ui.pages.rename_history_page import RenameHistoryPage
-
-
-@pytest.fixture
-def qapp():
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
 
 
 def _completed(journal: TransactionJournal, root: Path, names: tuple[str, ...]):
@@ -127,16 +120,24 @@ def test_reobserve_updates_row_and_selected_detail_without_selection_loss(qapp, 
 
     page = RenameHistoryPage(RenameHistoryService(journal, path_observer=observe))
     try:
-        page.open_transaction(transaction.transaction_id)
+        observed_at = datetime(2026, 11, 1, 5, 30, tzinfo=UTC)
+        with patch("dlsite_organizer.ui.pages.rename_history_page.datetime") as clock:
+            clock.now.return_value = observed_at
+            page.open_transaction(transaction.transaction_id)
         page.operations_table.selectRow(1)
         qapp.processEvents()
         selected_transaction = page._selected_id
         selected_sequence = page._operations[1].sequence
         before = journal.get_transaction(transaction.transaction_id)
-        before_time = page.observation_updated_label.accessibleDescription()
+        assert observed_at.astimezone().isoformat(timespec="microseconds") in (
+            page.observation_updated_label.accessibleDescription()
+        )
 
         states["second-source"] = CurrentPathState.ERROR
-        page.refresh_observations()
+        refreshed_at = observed_at + timedelta(seconds=1)
+        with patch("dlsite_organizer.ui.pages.rename_history_page.datetime") as clock:
+            clock.now.return_value = refreshed_at
+            page.refresh_observations()
         qapp.processEvents()
 
         assert page._selected_id == selected_transaction
@@ -144,7 +145,9 @@ def test_reobserve_updates_row_and_selected_detail_without_selection_loss(qapp, 
         assert page._operations[current_row].sequence == selected_sequence
         assert "当前：无法观察" in _projected_text(page, 1, 3)
         assert page.source_observation_value.text() == "当前：无法观察"
-        assert page.observation_updated_label.accessibleDescription() != before_time
+        assert refreshed_at.astimezone().isoformat(timespec="microseconds") in (
+            page.observation_updated_label.accessibleDescription()
+        )
         assert journal.get_transaction(transaction.transaction_id) == before
     finally:
         page.close()

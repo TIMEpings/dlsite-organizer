@@ -76,11 +76,10 @@ def prepared(tmp_path: Path) -> Iterator[tuple[Database, IntentHookJournal, Rena
 
 def _directory_link(path: Path, target: Path) -> None:
     if os.name == 'nt':
-        # Junctions need no symlink privilege. Failure here is a real test failure,
-        # not a skip or a weakened mock of the Windows policy.
+        # cmd emits its console code page even when Python runs in UTF-8 mode.
         result = subprocess.run(
             ['cmd', '/c', 'mklink', '/J', str(path), str(target)],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, timeout=10,
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert path.is_junction()

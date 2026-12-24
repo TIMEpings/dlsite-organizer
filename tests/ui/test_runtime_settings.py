@@ -19,12 +19,6 @@ from dlsite_organizer.ui.state.organizer_state import ScanMode, merge_previews
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorkerResult
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    return application if isinstance(application, QApplication) else QApplication([])
-
-
 def wait_idle(page: OrganizerPage) -> None:
     loop = QEventLoop()
     poll = QTimer()

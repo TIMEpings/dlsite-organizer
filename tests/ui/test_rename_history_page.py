@@ -20,14 +20,6 @@ from dlsite_organizer.ui.pages.rename_history_page import (
 )
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 def _cell_text(page: RenameHistoryPage, table_name: str, row: int, column: int) -> str:
     table = getattr(page, table_name)
     model = table.model() if hasattr(table, "model") else None

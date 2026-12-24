@@ -7,7 +7,6 @@ import pytest
 from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
 from tests.ui.test_organizer_page import FakeLookupService, _wait_for, _wait_for_scan_idle
 from tests.ui.test_organizer_reconciliation import ControlledOrganizer
 
@@ -22,12 +21,6 @@ from dlsite_organizer.services.rename_planner import BATCH_CONFLICT_WARNING
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage
 from dlsite_organizer.ui.state.organizer_state import ScanMode
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorkerResult
-
-
-@pytest.fixture
-def qapp():
-    app = QApplication.instance()
-    return app if isinstance(app, QApplication) else QApplication([])
 
 
 def test_individual_drop_detects_duplicate_before_execute(qapp, tmp_path):

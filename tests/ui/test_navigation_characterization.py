@@ -18,14 +18,6 @@ from dlsite_organizer.ui.main_window import MainWindow
 from dlsite_organizer.ui.pages.lookup_page import LookupPage
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 def _wait_until(qapp: QApplication, predicate, timeout_seconds: float = 2.0) -> None:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:

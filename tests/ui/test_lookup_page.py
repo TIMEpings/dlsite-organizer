@@ -317,15 +317,6 @@ def _render_button_state(
     return image
 
 
-@pytest.fixture(scope="module")
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
-
 def rendered_text(label: QLabel) -> str:
     doc = QTextDocument()
     doc.setHtml(label.text())

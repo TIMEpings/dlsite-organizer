@@ -75,14 +75,6 @@ class FlakyOrganizerService:
         return self._fallback.preview_paths(root_path, paths, **kwargs)
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 def _wait_for(qapp: QApplication, predicate, *, timeout_seconds: float = 3.0) -> None:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:

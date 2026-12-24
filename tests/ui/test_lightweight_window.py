@@ -54,14 +54,6 @@ class FakeQuickActionRunner:
         self._completion(None, None)
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 def _window(tmp_path: Path) -> LightweightWindow:
     database = Database(tmp_path / "journal.sqlite3")
     database.initialize()

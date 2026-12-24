@@ -21,12 +21,6 @@ from dlsite_organizer.ui.state.organizer_state import (
 )
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    app = QApplication.instance()
-    return app if isinstance(app, QApplication) else QApplication([])
-
-
 def synthetic_preview(root: Path, count: int) -> OrganizerPreview:
     work = Work(workno="RJ000001", title="中文作品・日本語 title", maker_name="社团")
     plans = tuple(RenamePlan(

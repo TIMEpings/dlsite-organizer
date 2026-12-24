@@ -22,14 +22,6 @@ from dlsite_organizer.services.update_checker import (
 from dlsite_organizer.ui.pages.about_page import AboutPage
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 class FakeUpdateService:
     def __init__(
         self,

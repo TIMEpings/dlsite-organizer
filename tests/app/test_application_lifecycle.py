@@ -41,14 +41,6 @@ from dlsite_organizer.ui.lightweight_window import LightweightWindow
 from dlsite_organizer.ui.main_window import MainWindow
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 class FakeWindow:
     def __init__(self, name: str) -> None:
         self.name = name

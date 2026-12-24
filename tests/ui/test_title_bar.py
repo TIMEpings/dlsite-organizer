@@ -6,7 +6,7 @@ These tests deliberately do not claim to prove Windows Snap or native move loops
 import pytest
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QLabel
 from tests.services.test_lookup import FakeProvider
 
 from dlsite_organizer.services.cover import CoverService
@@ -22,11 +22,6 @@ from dlsite_organizer.ui.windows.native_chrome import (
     screen_point,
     title_hit,
 )
-
-
-@pytest.fixture
-def qapp():
-    return QApplication.instance() or QApplication([])
 
 
 def test_offscreen_title_bar_requests_and_keyboard_access(qapp):

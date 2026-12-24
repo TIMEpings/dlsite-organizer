@@ -38,14 +38,6 @@ from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Shape
 from dlsite_organizer.ui.widgets.page_header import PageHeader
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 def _page(tmp_path: Path) -> SettingsPage:
     service = SettingsService(
         AppSettings(database_path=tmp_path / "metadata.sqlite3"),

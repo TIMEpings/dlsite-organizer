@@ -146,14 +146,6 @@ def _require_native_client() -> Path:
     return path
 
 
-@pytest.fixture
-def qcore() -> QCoreApplication:
-    application = QCoreApplication.instance()
-    if application is None:
-        application = QCoreApplication([])
-    return application
-
-
 def _run_native(
     qcore: QCoreApplication,
     client: Path,

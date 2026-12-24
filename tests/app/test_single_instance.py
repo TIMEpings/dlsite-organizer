@@ -479,14 +479,6 @@ def test_coordinator_rejects_double_start_and_preserves_error_state(tmp_path: Pa
         coordinator.start()
 
 
-@pytest.fixture
-def qcore() -> QCoreApplication:
-    application = QCoreApplication.instance()
-    if application is None:
-        application = QCoreApplication([])
-    return application
-
-
 def test_real_local_server_client_round_trip_and_two_connections(
     qcore: QCoreApplication, tmp_path: Path
 ) -> None:

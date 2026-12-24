@@ -25,12 +25,6 @@ from dlsite_organizer.ui.state.organizer_state import ScanMode
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorkerResult
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    app = QApplication.instance()
-    return app if isinstance(app, QApplication) else QApplication([])
-
-
 def check(page: OrganizerPage, row: int, checked: bool) -> None:
     assert page.preview_model.setData(
         page.preview_model.index(row, 0),

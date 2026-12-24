@@ -36,14 +36,6 @@ from dlsite_organizer.ui.pages.organizer_page import PreviewStaleReason
 from dlsite_organizer.ui.pages.settings_page import SettingsPage
 
 
-@pytest.fixture
-def qapp() -> QApplication:
-    application = QApplication.instance()
-    if isinstance(application, QApplication):
-        return application
-    return QApplication([])
-
-
 def test_settings_page_has_live_preview_and_rejects_invalid_template(
     qapp: QApplication, tmp_path: Path
 ) -> None:

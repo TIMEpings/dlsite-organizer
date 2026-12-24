@@ -15,7 +15,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent, QPainter, QPixmap
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem, QWidget
+from PySide6.QtWidgets import QStyle, QStyleOptionViewItem, QWidget
 from tests.ui.test_organizer_page import FakeLookupService, _wait_for, _wait_for_scan_idle
 from tests.ui.test_organizer_preview_model import synthetic_preview
 
@@ -28,12 +28,6 @@ from dlsite_organizer.services.undo_service import UndoService
 from dlsite_organizer.ui.delegates import organizer_delegates
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage
 from dlsite_organizer.ui.state.organizer_state import BusyOperation
-
-
-@pytest.fixture
-def qapp():
-    app = QApplication.instance()
-    return app if isinstance(app, QApplication) else QApplication([])
 
 
 def test_empty_preview_hides_populated_hierarchy_and_retains_real_undo(qapp, tmp_path):
