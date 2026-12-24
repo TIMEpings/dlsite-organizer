@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QTabBar,
@@ -50,6 +49,7 @@ from dlsite_organizer.services.naming import (
     NamingService,
     NamingTemplateError,
 )
+from dlsite_organizer.ui.confirmations import confirm_action
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 from dlsite_organizer.ui.widgets.constrained_content import (
     ConstrainedContent,
@@ -766,14 +766,13 @@ class SettingsPage(QWidget):
 
     @Slot()
     def reset_defaults(self) -> None:
-        answer = QMessageBox.question(
+        if confirm_action(
             self,
             "恢复默认设置",
-            "用默认值替换当前设置？保存后生效。",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if answer == QMessageBox.StandardButton.Yes:
+            "用默认值替换当前设置？",
+            action="恢复默认",
+            context="保存后生效。",
+        ):
             defaults = self._settings_service.defaults().model_copy(
                 update={"database_path": self._settings_service.settings.database_path}
             )

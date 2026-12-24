@@ -42,6 +42,7 @@ from dlsite_organizer.services.quick_rename import (
     QuickRenameStatus,
 )
 from dlsite_organizer.services.undo_service import UndoService
+from dlsite_organizer.ui.confirmations import confirm_undo
 from dlsite_organizer.ui.theme import apply_light_theme, light_stylesheet
 from dlsite_organizer.ui.theme.icons import lightweight_action_icon
 from dlsite_organizer.ui.theme.palette import use_custom_focus_border
@@ -335,20 +336,13 @@ class LightweightWindow(QMainWindow):
         try:
             transaction = self._undo_service.latest_transaction()
         except Exception as exc:
-            self._show_error(f"无法读取最近事务：{exc}")
+            self._show_error(f"无法读取上次重命名记录：{exc}")
             return
         if transaction is None:
             self._refresh_recent_transaction()
             return
         count = pending_undo_count(transaction.operations)
-        answer = QMessageBox.question(
-            self,
-            "确认撤销重命名",
-            f"将 {count} 个文件夹恢复原名？\n{transaction.root}",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not confirm_undo(self, transaction.root, count):
             return
         self._start_action(
             lambda callback: self._undo_service.undo(

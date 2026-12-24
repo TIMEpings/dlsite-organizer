@@ -408,7 +408,7 @@ def test_controller_busy_rejects_direct_undo_and_worker_admission(
         workers.append(args)
         raise AssertionError("conflicting Undo worker constructed")
 
-    monkeypatch.setattr(QMessageBox, "question", confirm)
+    monkeypatch.setattr(QMessageBox, "exec", confirm)
     monkeypatch.setattr(
         "dlsite_organizer.ui.lightweight_window.RenameActionWorker", unexpected_worker
     )
@@ -432,7 +432,7 @@ def test_controller_start_during_undo_confirmation_rejects_worker(
     def unexpected_worker(*args):
         raise AssertionError("Undo worker constructed after controller admission")
 
-    monkeypatch.setattr(QMessageBox, "question", confirm)
+    monkeypatch.setattr(QMessageBox, "exec", confirm)
     monkeypatch.setattr(
         "dlsite_organizer.ui.lightweight_window.RenameActionWorker", unexpected_worker
     )
@@ -842,14 +842,14 @@ def test_undo_icon_keeps_confirmation_and_recovery_navigation(qapp, tmp_path, mo
         window.refresh_mutation_state()
         assert window.undo_button.isEnabled()
 
-        def cancel(*args):
-            confirmations.append(args)
+        def cancel(dialog):
+            confirmations.append(dialog.informativeText())
             return QMessageBox.StandardButton.Cancel
 
-        monkeypatch.setattr(QMessageBox, "question", cancel)
+        monkeypatch.setattr(QMessageBox, "exec", cancel)
         QTest.mouseClick(window.undo_button, Qt.MouseButton.LeftButton)
         assert len(confirmations) == 1
-        assert str(tmp_path) in confirmations[0][2]
+        assert confirmations == [str(tmp_path)]
         assert window._thread is None
         monkeypatch.setattr(window._undo_service, "unresolved_transaction", lambda: transaction)
         window.refresh_mutation_state()

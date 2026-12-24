@@ -31,7 +31,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMenu,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
@@ -59,6 +58,7 @@ from dlsite_organizer.services.drop_input import (
 from dlsite_organizer.services.organizer import OrganizerPreview, OrganizerService
 from dlsite_organizer.services.rename_executor import RenameExecutor
 from dlsite_organizer.services.undo_service import UndoService
+from dlsite_organizer.ui.confirmations import confirm_action, confirm_undo
 from dlsite_organizer.ui.delegates.organizer_delegates import (
     OrganizerCheckDelegate,
     OrganizerStatusDelegate,
@@ -1064,20 +1064,15 @@ class OrganizerPage(QWidget):
             if self.state.preview is not None
             else self.state.input_root.strip()
         )
-        dialog = QMessageBox(self)
-        dialog.setIcon(QMessageBox.Icon.Question)
-        dialog.setWindowTitle("确认重命名")
-        dialog.setTextFormat(Qt.TextFormat.PlainText)
-        dialog.setText(f"重命名这 {len(plans)} 个文件夹？")
         warning = f"\n其中 {warning_count} 项包含路径警告。" if warning_count else ""
-        dialog.setInformativeText(root + warning)
-        dialog.setStandardButtons(
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
-        )
-        dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
-        details = "\n".join(f"{plan.source_path.name} → {plan.target_path}" for plan in plans)
-        dialog.setDetailedText(details)
-        if dialog.exec() != QMessageBox.StandardButton.Yes:
+        if not confirm_action(
+            self,
+            "确认重命名",
+            f"重命名这 {len(plans)} 个文件夹？",
+            action="重命名",
+            context=root + warning,
+            details="\n".join(f"{plan.source_path.name} → {plan.target_path}" for plan in plans),
+        ):
             return
         service = self._execution_service
         self._start_action(
@@ -1097,23 +1092,13 @@ class OrganizerPage(QWidget):
         try:
             transaction = self._undo_service.latest_transaction()
         except Exception as exc:
-            self._show_error(f"无法读取最近事务：{exc}")
+            self._show_error(f"无法读取上次重命名记录：{exc}")
             return
         if transaction is None:
             self._refresh_recent_transaction()
             return
         count = pending_undo_count(transaction.operations)
-        dialog = QMessageBox(self)
-        dialog.setIcon(QMessageBox.Icon.Warning)
-        dialog.setWindowTitle("确认撤销重命名")
-        dialog.setTextFormat(Qt.TextFormat.PlainText)
-        dialog.setText(f"将 {count} 个文件夹恢复为原名？")
-        dialog.setInformativeText(str(transaction.root))
-        dialog.setStandardButtons(
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
-        )
-        dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
-        if dialog.exec() != QMessageBox.StandardButton.Yes:
+        if not confirm_undo(self, transaction.root, count):
             return
         service = self._undo_service
         # Undo snapshots/counts include successes from earlier partial attempts.

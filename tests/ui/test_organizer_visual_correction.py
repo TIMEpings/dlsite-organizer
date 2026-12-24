@@ -281,7 +281,7 @@ def test_enter_never_activates_enabled_execute_button(qapp, tmp_path, monkeypatc
     page = OrganizerPage(OrganizerService(FakeLookupService()),
                          execution_service=RenameExecutor(TransactionJournal(database)))
     confirmations = []
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: (
+    monkeypatch.setattr(QMessageBox, "exec", lambda *args: (
         confirmations.append(args) or QMessageBox.StandardButton.No
     ))
     page.set_preview(synthetic_preview(tmp_path, 2))

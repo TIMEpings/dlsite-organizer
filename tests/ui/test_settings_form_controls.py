@@ -308,7 +308,7 @@ def test_combo_save_and_reset_remain_staged_until_explicit_save(
 
     monkeypatch.setattr(
         QMessageBox,
-        "question",
+        "exec",
         lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
     )
     page.reset_defaults()
@@ -337,7 +337,7 @@ def test_tag_limit_save_and_reset_keep_the_original_contract(
 
     monkeypatch.setattr(
         QMessageBox,
-        "question",
+        "exec",
         lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
     )
     page.reset_defaults()

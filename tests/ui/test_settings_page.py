@@ -224,7 +224,7 @@ def test_reset_defaults_requires_confirmation_and_does_not_write(
     page = SettingsPage(service)
     monkeypatch.setattr(
         QMessageBox,
-        "question",
+        "exec",
         lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
     )
 
@@ -371,7 +371,7 @@ def test_reset_restores_editable_numeric_defaults(
     page = SettingsPage(service)
     monkeypatch.setattr(
         QMessageBox,
-        "question",
+        "exec",
         lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
     )
 
@@ -439,7 +439,7 @@ def test_reset_and_save_preserve_custom_database_path(
     page = SettingsPage(service)
     monkeypatch.setattr(
         QMessageBox,
-        "question",
+        "exec",
         lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
     )
 
@@ -467,7 +467,7 @@ def test_cancelled_reset_preserves_custom_database_path_and_draft(
     page.template_input.setText("DRAFT {title}")
     monkeypatch.setattr(
         QMessageBox,
-        "question",
+        "exec",
         lambda *args, **kwargs: QMessageBox.StandardButton.Cancel,
     )
 

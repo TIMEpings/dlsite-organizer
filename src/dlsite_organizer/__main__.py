@@ -8,7 +8,7 @@ import os
 import sys
 from collections.abc import Sequence
 
-from PySide6.QtCore import Qt, QThread, QTimer
+from PySide6.QtCore import QLibraryInfo, Qt, QThread, QTimer, QTranslator
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from dlsite_organizer import __version__
@@ -394,6 +394,10 @@ def _create_application(argv: Sequence[str]) -> QApplication:
     """Create Qt with the parsed application arguments and stable app identity."""
     program = sys.argv[0] if sys.argv else "dlsite-organizer"
     application = QApplication([program, *argv])
+    translator = QTranslator(application)
+    translations = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+    if translator.load("qtbase_zh_CN", translations):
+        application.installTranslator(translator)
     application.setApplicationName("DLsite Organizer")
     application.setOrganizationName("dlsite-organizer")
     application.setQuitOnLastWindowClosed(False)
@@ -422,6 +426,9 @@ def _schedule_startup_smoke(
         "startup_mode": (
             window.isVisible() == (mode is StartupMode.FULL)
             and lightweight_window.isVisible() == (mode is StartupMode.LIGHTWEIGHT)
+        ),
+        "translation": bool(
+            (translator := application.findChild(QTranslator)) and not translator.isEmpty()
         ),
         "navigation": routes == [MainPage.ORGANIZER, MainPage.LOOKUP, MainPage.HISTORY],
         "app_icon": not application.windowIcon().isNull(),

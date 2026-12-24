@@ -287,11 +287,6 @@ def test_quick_rename_then_full_mode_undo_needs_no_restart(
             "exec",
             lambda _dialog: QMessageBox.StandardButton.Yes,
         )
-        monkeypatch.setattr(
-            QMessageBox,
-            "question",
-            lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
-        )
         full.organizer_page.undo_recent()
         _wait_for(qapp, lambda: not full.organizer_page.is_busy())
         _wait_for(qapp, lambda: not lightweight.undo_button.isEnabled())
@@ -333,7 +328,7 @@ def test_existing_full_preview_becomes_filesystem_stale_after_quick_undo(
 
     monkeypatch.setattr(
         QMessageBox,
-        "question",
+        "exec",
         lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
     )
 
@@ -391,11 +386,6 @@ def test_full_mode_rename_then_lightweight_undo_is_immediately_available(
             QMessageBox,
             "exec",
             lambda _dialog: QMessageBox.StandardButton.Yes,
-        )
-        monkeypatch.setattr(
-            QMessageBox,
-            "question",
-            lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
         )
         organizer.execute_rename()
         _wait_for(qapp, lambda: not organizer.is_busy())
