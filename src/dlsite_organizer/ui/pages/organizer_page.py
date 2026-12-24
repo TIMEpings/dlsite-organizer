@@ -1582,8 +1582,14 @@ class OrganizerPage(QWidget):
         self.undo_region.setVisible(
             self._undo_pending or self.state.unresolved_transaction_id is not None
         )
+        show_table = has_rows and self.table.isHidden()
         self.table.setVisible(has_rows)
         self.empty_state.setVisible(not has_rows)
+        if show_table and self.table.isVisible():
+            # Size the newly visible columns before Qt paints the table. Later
+            # viewport changes (e.g. scrollbars) still use the coalesced timer.
+            self._column_layout_timer.stop()
+            self._resize_table_columns()
         if has_rows:
             return
         self.detail_panel.hide()
