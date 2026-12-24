@@ -1002,8 +1002,15 @@ def test_drag_gives_visible_feedback_and_resets_on_leave_or_drop(qapp, tmp_path)
         assert enter.isAccepted()
         qapp.processEvents()
         active = zone.grab().toImage()
-        # Fixed, unobstructed interior points sample the actual QWidget rendering.
-        samples = ((15, 20), (512, 20), (15, 40), (512, 40), (15, 60), (512, 60))
+        # QWidget geometry is logical, but QImage samples physical pixels.
+        # Stay inside the two clear gutters beside the text and artwork.
+        panel = zone.main_content.geometry()
+        ratio = idle.devicePixelRatio()
+        samples = [
+            (round(x * ratio), round((panel.top() + panel.height() * fraction) * ratio))
+            for x in (panel.left() + 8, panel.right() - 8)
+            for fraction in (0.25, 0.5, 0.75)
+        ]
         diffs = []
         for x, y in samples:
             before = idle.pixelColor(x, y)
