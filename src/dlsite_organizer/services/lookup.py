@@ -2,6 +2,7 @@ from __future__ import annotations
 # ruff: noqa
 
 import logging
+from collections.abc import Sequence
 from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -18,7 +19,11 @@ from dlsite_organizer.domain.candidate import CandidateSearchResult
 from dlsite_organizer.domain.manual_review import ManualReviewEvent
 from dlsite_organizer.domain.work import TranslationAttribution, Work
 from dlsite_organizer.domain.work_code import WorkCodeError, normalize_workno
-from dlsite_organizer.persistence.metadata_store import BONUS_SCAN_CACHE_SOURCE, MetadataStore
+from dlsite_organizer.persistence.metadata_store import (
+    BONUS_SCAN_CACHE_SOURCE,
+    CachedMetadata,
+    MetadataStore,
+)
 from dlsite_organizer.providers.base import WorkProvider
 from dlsite_organizer.providers.dlsite.client import DLSITE_PRODUCT_INFO_AJAX, DlsiteProvider
 from dlsite_organizer.providers.dlsite.exceptions import (
@@ -254,6 +259,23 @@ class LookupService:
         batch._manual_review_service = None
         return batch
 
+    def batch_reader(self, worknos: Sequence[str]) -> Callable[[str], LookupResult]:
+        """Read a short run of cached works without starting any provider requests."""
+        store = self._configuration.metadata_store
+        if store is None or len(worknos) < 2:
+            return self.lookup
+        entries = store.get_many(worknos)
+
+        def read(workno: str) -> LookupResult:
+            entry = entries.get(workno)
+            if entry is not None and self._is_fresh(entry):
+                return self._from_cache(entry, LookupFreshness.CACHE_FRESH)
+            # Check again immediately before going online. Another lookup may
+            # have filled the cache while earlier items were being processed.
+            return self.lookup(workno)
+
+        return read
+
     def bonus_search(self) -> BonusSearchService:
         configuration = self.snapshot()._configuration
         provider = configuration.provider
@@ -356,6 +378,24 @@ class LookupService:
             )
         return replace(result, has_local_bonus_relation=True)
 
+    def _is_fresh(self, entry: CachedMetadata) -> bool:
+        return timedelta(0) <= self._now() - entry.fetched_at < self._configuration.cache_ttl
+
+    def _from_cache(self, entry: CachedMetadata, freshness: LookupFreshness) -> LookupResult:
+        return self._result(
+            entry.work.workno,
+            entry.work,
+            entry.translation_info,
+            freshness,
+            entry.source,
+            entry.fetched_at,
+            core_source=entry.core_source,
+            metadata_source=entry.metadata_source,
+            translation_attribution=entry.translation_attribution,
+            bonus_evidence=entry.bonus_evidence,
+            bonus_observed_at=entry.bonus_observed_at,
+        )
+
     def _lookup_metadata(
         self, workno: str, *, force_refresh: bool, require_full_metadata: bool = False,
     ) -> LookupResult:
@@ -367,21 +407,9 @@ class LookupService:
             and not force_refresh
             # Bonus scans can save core listing data without the ordinary enrichment.
             and not (require_full_metadata and cached.source == BONUS_SCAN_CACHE_SOURCE)
-            and timedelta(0) <= self._now() - cached.fetched_at < configuration.cache_ttl
+            and self._is_fresh(cached)
         ):
-            return self._result(
-                workno,
-                cached.work,
-                cached.translation_info,
-                LookupFreshness.CACHE_FRESH,
-                cached.source,
-                cached.fetched_at,
-                core_source=cached.core_source,
-                metadata_source=cached.metadata_source,
-                translation_attribution=cached.translation_attribution,
-                bonus_evidence=cached.bonus_evidence,
-                bonus_observed_at=cached.bonus_observed_at,
-            )
+            return self._from_cache(cached, LookupFreshness.CACHE_FRESH)
         try:
             (
                 work,
@@ -403,19 +431,7 @@ class LookupService:
             ) from exc
         except (DlsiteConnectionError, DlsiteHttpError) as exc:
             if cached and configuration.allow_stale_on_error:
-                return self._result(
-                    workno,
-                    cached.work,
-                    cached.translation_info,
-                    LookupFreshness.CACHE_STALE_FALLBACK,
-                    cached.source,
-                    cached.fetched_at,
-                    core_source=cached.core_source,
-                    metadata_source=cached.metadata_source,
-                    translation_attribution=cached.translation_attribution,
-                    bonus_evidence=cached.bonus_evidence,
-                    bonus_observed_at=cached.bonus_observed_at,
-                )
+                return self._from_cache(cached, LookupFreshness.CACHE_STALE_FALLBACK)
             kind = (
                 LookupFailureKind.CONNECTION
                 if isinstance(exc, DlsiteConnectionError)

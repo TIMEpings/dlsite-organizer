@@ -31,6 +31,8 @@ from dlsite_organizer.services.rename_planner import (
 
 logger = logging.getLogger(__name__)
 
+_CACHE_BATCH_SIZE = 128
+
 ProgressCallback = Callable[[int, int, str], None]
 CancelCheck = Callable[[], bool]
 
@@ -231,17 +233,22 @@ class OrganizerService:
             scan.root_path,
             len(work_codes),
         )
-        for work_code in work_codes:
+        read_work = self._lookup_service.lookup
+        for index, work_code in enumerate(work_codes):
             if cancel_check():
                 cancelled = True
                 break
+            if isinstance(self._lookup_service, LookupService) and index % _CACHE_BATCH_SIZE == 0:
+                read_work = self._lookup_service.batch_reader(
+                    work_codes[index:index + _CACHE_BATCH_SIZE]
+                )
             if progress_callback is not None:
                 progress_callback(completed, len(work_codes), work_code)
             if cancel_check():
                 cancelled = True
                 break
             try:
-                result = self._lookup_service.lookup(work_code)
+                result = read_work(work_code)
             except LookupFailure as exc:
                 lookup_by_code[work_code] = WorkLookup(
                     work_code=work_code,

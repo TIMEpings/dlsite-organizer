@@ -182,6 +182,65 @@ def test_organizer_skips_review_queries_but_keeps_the_shared_lookup_cache(tmp_pa
         database.dispose()
 
 
+def test_batch_cache_keeps_evidence_isolated_and_honors_age_and_cancellation(tmp_path):
+    from dlsite_organizer.domain.bonus import BonusEvidence, BonusEvidenceSnapshot
+    from dlsite_organizer.services.organizer import OrganizerService, WorkLookupStatus
+
+    now = datetime(2026, 8, 30, 10, 0, tzinfo=UTC)
+    clock = MutableClock(now)
+    codes = [f"RJ{i:08}" for i in range(1, 7)]
+    works = [make_work(code, title=code) for code in codes]
+    provider = SequencedProvider([
+        DlsiteConnectionError("offline"), make_lookup(works[3]), make_lookup(works[4])
+    ])
+    database, store, service = open_service(tmp_path / "metadata.sqlite3", provider, clock)
+    folders = tmp_path / "folders"
+    for code in codes:
+        (folders / code).mkdir(parents=True)
+    try:
+        for work in works[:4]:
+            store.save(work, None, source="fixture", fetched_at=now)
+        for work in works[:2]:
+            store.append_observation(
+                work,
+                None,
+                source="fixture",
+                observed_at=now,
+                bonus_evidence=BonusEvidenceSnapshot(entries=(BonusEvidence(title=work.title),)),
+            )
+        with database.session() as session:
+            row = session.get(WorkMetadataCache, codes[3])
+            assert row
+            row.translation_json = "invalid"
+            session.commit()
+
+        assert set(store.get_many(codes)) == set(codes[:3])
+
+        def progress(index, total, code):
+            # Prefetched items can expire while a previous folder is looked up.
+            if index == 2:
+                clock.value = now + timedelta(hours=1)
+
+        preview = OrganizerService(service).preview(
+            folders,
+            progress_callback=progress,
+            cancel_check=lambda: len(provider.calls or ()) == 3,
+        )
+        assert [item.work_code for item in preview.lookups] == codes
+        assert provider.calls == codes[2:5]
+        assert preview.cancelled and preview.lookups[-1].status is WorkLookupStatus.CANCELLED
+        for item in preview.lookups[:2]:
+            assert item.result and item.result.freshness is LookupFreshness.CACHE_FRESH
+            assert item.result.bonus_evidence
+            assert item.result.bonus_evidence.entries[0].title == item.work_code
+        assert preview.plans[2].warnings
+        assert [item.result.freshness for item in preview.lookups[2:5] if item.result] == [
+            LookupFreshness.CACHE_STALE_FALLBACK, LookupFreshness.LIVE, LookupFreshness.LIVE
+        ]
+    finally:
+        database.dispose()
+
+
 def test_cache_miss_saves_live_current_row_and_one_observation(tmp_path: Path) -> None:
     now = datetime(2026, 8, 30, 10, 0, tzinfo=UTC)
     clock = MutableClock(now)

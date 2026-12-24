@@ -183,59 +183,83 @@ class MetadataStore:
         self._database.initialize_metadata()
 
     def get(self, workno: str) -> CachedMetadata | None:
+        return self.get_many((workno,)).get(workno)
+
+    def get_many(self, worknos: Sequence[str]) -> dict[str, CachedMetadata]:
+        """Return the usable cache entries and each work's latest bonus observation."""
+        if not worknos:
+            return {}
+        model = MetadataObservation
+        latest_bonus = (
+            select(model.id)
+            .where(
+                model.workno == WorkMetadataCache.workno,
+                model.bonus_evidence_json.is_not(None),
+            )
+            .order_by(model.observed_at.desc(), model.id.desc())
+            .limit(1)
+            .correlate(WorkMetadataCache)
+            .scalar_subquery()
+        )
+        statement = select(
+            WorkMetadataCache, model.bonus_evidence_json, model.observed_at
+        ).outerjoin(model, model.id == latest_bonus)
+        result = {}
         try:
             with self._database.session() as session:
-                model = MetadataObservation
-                latest_bonus = select(model.id).where(
-                    model.workno == workno, model.bonus_evidence_json.is_not(None),
-                ).order_by(model.observed_at.desc(), model.id.desc()).limit(1).scalar_subquery()
-                cached = session.execute(
-                    select(WorkMetadataCache, model.bonus_evidence_json, model.observed_at)
-                    .outerjoin(model, model.id == latest_bonus)
-                    .where(WorkMetadataCache.workno == workno)
-                ).one_or_none()
-                if cached is None:
-                    return None
-                row, bonus_json, bonus_observed_at = cached
-                translation = (
-                    TranslationInfoSource.model_validate(json.loads(row.translation_json))
-                    if row.translation_json
-                    else None
-                )
-                work = Work(
-                    workno=row.workno,
-                    title=row.title,
-                    maker_id=row.maker_id,
-                    maker_name=row.maker_name,
-                    release_date=row.release_date,
-                    regist_datetime=_as_utc(row.work_regist_datetime),
-                    series_name=row.series_name,
-                    cvs=list(_parse_string_list(row.cvs_json) or ()),
-                    tags=list(_parse_string_list(row.tags_json) or ()),
-                    language=normalize_language_code(row.language),
-                    age_category=normalize_age_category(row.age_category),
-                    cover_url=row.cover_url,
-                    availability=Availability(row.availability),
-                    source_section=row.source_section,
-                )
-                fetched_at = _as_utc(row.fetched_at)
-                if fetched_at is None:
-                    raise ValueError("cached metadata is missing fetched_at")
-                return CachedMetadata(
-                    work,
-                    translation,
-                    row.source,
-                    fetched_at,
-                    _as_utc(row.regist_datetime),
-                    _parse_translation_attribution(row.translation_attribution_json),
-                    row.core_source,
-                    row.metadata_source,
-                    _parse_bonus_evidence(bonus_json),
-                    _as_utc(bonus_observed_at),
-                )
+                for batch in batched(worknos, 500):
+                    rows = session.execute(statement.where(WorkMetadataCache.workno.in_(batch)))
+                    for row, bonus_json, observed_at in rows:
+                        try:
+                            result[row.workno] = self._decode_cache(row, bonus_json, observed_at)
+                        except (ValueError, TypeError):
+                            logger.warning("Ignoring malformed cache for %s", row.workno, exc_info=True)
         except Exception:
-            logger.exception("Metadata cache read failed for %s", workno)
-            return None
+            logger.exception("Metadata cache read failed for %d works", len(worknos))
+        return result
+
+    @staticmethod
+    def _decode_cache(
+        row: WorkMetadataCache,
+        bonus_json: str | None,
+        bonus_observed_at: datetime | None,
+    ) -> CachedMetadata:
+        translation = (
+            TranslationInfoSource.model_validate(json.loads(row.translation_json))
+            if row.translation_json
+            else None
+        )
+        work = Work(
+            workno=row.workno,
+            title=row.title,
+            maker_id=row.maker_id,
+            maker_name=row.maker_name,
+            release_date=row.release_date,
+            regist_datetime=_as_utc(row.work_regist_datetime),
+            series_name=row.series_name,
+            cvs=list(_parse_string_list(row.cvs_json) or ()),
+            tags=list(_parse_string_list(row.tags_json) or ()),
+            language=normalize_language_code(row.language),
+            age_category=normalize_age_category(row.age_category),
+            cover_url=row.cover_url,
+            availability=Availability(row.availability),
+            source_section=row.source_section,
+        )
+        fetched_at = _as_utc(row.fetched_at)
+        if fetched_at is None:
+            raise ValueError("cached metadata is missing fetched_at")
+        return CachedMetadata(
+            work,
+            translation,
+            row.source,
+            fetched_at,
+            _as_utc(row.regist_datetime),
+            _parse_translation_attribution(row.translation_attribution_json),
+            row.core_source,
+            row.metadata_source,
+            _parse_bonus_evidence(bonus_json),
+            _as_utc(bonus_observed_at),
+        )
 
     def list_observations(self, workno: str) -> tuple[MetadataObservation, ...]:
         """Return historical rows in deterministic observation order."""
