@@ -144,7 +144,7 @@ def test_check_click_space_enter_and_highlight_are_independent(qapp, tmp_path):
         QTest.keyClick(page.table, Qt.Key.Key_Space)
         assert not page.state.checked(0) and page.state.checked(1)
         assert page.state.highlighted_keys == frozenset({page.state.row_keys[0]})
-        assert page.remove_button.text() == "从预览移除（1）"
+        assert page.remove_button.isEnabled() and "1" in page.remove_button.text()
         assert page.execute_button.text() == "执行重命名（1 项）"
         revision = page.state.preview_revision
         QTest.keyClick(page.table, Qt.Key.Key_Return)
@@ -162,7 +162,8 @@ def test_check_click_space_enter_and_highlight_are_independent(qapp, tmp_path):
         QTest.mouseClick(page.table.viewport(), Qt.MouseButton.LeftButton,
                          pos=OrganizerCheckDelegate.indicator_rect(option).center())
         assert page.state.checked(0)
-        assert not page._column_layout_timer.isActive()
+        settle(qapp)
+        assert_fills_viewport(page)
     finally:
         page.close()
 
@@ -229,7 +230,7 @@ def test_context_paths_keep_full_selection_and_copy_without_global_widget_change
             if display.copy_button is not None:
                 display.copy_button.click()
                 assert qapp.clipboard().text() == display.text()
-        assert page.detail_diagnostics.toPlainText() == "无警告或阻止原因。"
+        assert page.detail_diagnostics.isHidden()
         assert page.detail_diagnostics.document().documentMargin() == 0
     finally:
         qapp.clipboard().setText(previous_clipboard)
@@ -262,10 +263,9 @@ def test_compact_layout_preserves_table_actions_and_summary_data(qapp, tmp_path)
         assert [kind for kind, _, _ in summary.visible_items()][:4] == [
             "", "ready", "blocked", "warning",
         ]
-        assert not summary.toolTip()
+        assert summary.toolTip() == summary.text()
         assert "无需重命名 100" in summary.accessibleDescription()
         assert "扫描跳过 3" in summary.accessibleDescription()
-        assert "互斥" in summary.accessibleDescription()
         # Users can still expand details in compact mode without a periodic timer collapsing it.
         page.detail_toggle.setChecked(True)
         settle(qapp)

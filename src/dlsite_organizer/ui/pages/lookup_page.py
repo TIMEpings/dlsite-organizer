@@ -1428,7 +1428,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             | Qt.TextInteractionFlag.LinksAccessibleByMouse
             | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
         )
-        label.linkActivated.connect(self._open_related_work)
+        label.linkActivated.connect(self.open_work)
         return label
 
     def _work_link(self, code: str) -> str:
@@ -1437,7 +1437,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         return f'<a href="{escape(code)}" style="color:{LIGHT_COLORS.accent}">{escape(code)}</a>'
 
     @Slot(str)
-    def _open_related_work(self, code: str) -> None:
+    def open_work(self, code: str) -> None:
         if self.is_busy():
             self._pending_lookup = (code, False)
             self._stop_worker_updates()

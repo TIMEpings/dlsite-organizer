@@ -212,8 +212,8 @@ def test_lookup_history_rejects_late_metadata_when_navigating(qapp: QApplication
         assert page.is_busy() and page.code_input.text() == page.workno_value.text() == a
         page.forward_button.click()
         assert page.code_input.text() == page.workno_value.text() == b
-        page._open_related_work(d)
-        page._open_related_work(d)
+        page.open_work(d)
+        page.open_work(d)
         assert page._thread is thread
         stale_projections: list[str] = []
         worker.result_ready.connect(

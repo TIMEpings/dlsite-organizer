@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QHideEvent, QShowEvent
+from PySide6.QtGui import QCloseEvent, QHideEvent, QKeySequence, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -211,7 +211,7 @@ class MainWindow(QMainWindow):
         self.settings_button.setIcon(navigation_icon("settings"))
         self.settings_button.setIconSize(QSize(18, 18))
         self.settings_button.setAccessibleName("设置")
-        self.settings_button.setToolTip("打开设置页面")
+        self.settings_button.setToolTip("设置  Ctrl+,")
         self.settings_button.clicked.connect(self._navigate_from_sidebar_to_settings)
 
         self.about_button = QPushButton(f"关于 · v{__version__}")
@@ -280,7 +280,15 @@ class MainWindow(QMainWindow):
             item.setData(Qt.ItemDataRole.UserRole, page_identity.value)
             item.setData(Qt.ItemDataRole.AccessibleTextRole, label)
             item.setIcon(navigation_icon(icon_name))
+            key = f"Ctrl+{self.navigation_list.count() + 1}"
+            item.setToolTip(f"{label}  {key}")
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.activated.connect(lambda page=page_identity: self.navigate_to(page))
             self.navigation_list.addItem(item)
+
+        settings_key = QShortcut(QKeySequence("Ctrl+,"), self)
+        settings_key.activated.connect(self._navigate_from_sidebar_to_settings)
+        self.organizer_page.lookup_requested.connect(self._lookup_work)
 
         self._current_page: MainPage | None = None
         self.navigation_list.currentItemChanged.connect(self._navigation_item_changed)
@@ -526,6 +534,11 @@ class MainWindow(QMainWindow):
     def _navigation_changed(self, page: MainPage) -> None:
         if page is MainPage.HISTORY:
             self.rename_history_page.refresh_history()
+
+    @Slot(str)
+    def _lookup_work(self, code: str) -> None:
+        self.navigate_to(MainPage.LOOKUP)
+        self.lookup_page.open_work(code)
 
     @Slot(str)
     def show_transaction_history(self, transaction_id: str) -> None:

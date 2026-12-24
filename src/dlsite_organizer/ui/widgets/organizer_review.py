@@ -80,6 +80,7 @@ class OrganizerElidedLabel(QLabel):
 
     def __init__(self, text: str = "") -> None:
         super().__init__(text)
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self._extra_tooltip = ""
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMinimumWidth(0)
@@ -132,23 +133,31 @@ class OrganizerSummary(QLabel):
 
     def set_counts(self, total: int, ready: int, blocked: int, warning: int,
                    unchanged: int, skipped: int, *, completed: int = 0) -> None:
+        counts = (
+            ("completed", "本轮已完成", completed, LIGHT_COLORS.success),
+            ("ready", "可执行", ready, LIGHT_COLORS.success),
+            ("blocked", "不可执行", blocked, LIGHT_COLORS.blocked),
+            ("warning", "警告", warning, LIGHT_COLORS.warning),
+            ("unchanged", "无需重命名", unchanged, LIGHT_COLORS.text_muted),
+            ("", "扫描跳过", skipped, LIGHT_COLORS.text_muted),
+        )
         self._items = (
             ("", f"{total} 项", LIGHT_COLORS.text_primary),
-            *((("completed", f"本轮已完成 {completed}", LIGHT_COLORS.success),)
-              if completed else ()),
-            ("ready", f"可执行 {ready}", LIGHT_COLORS.success),
-            ("blocked", f"不可执行 {blocked}", LIGHT_COLORS.blocked),
-            ("warning", f"警告 {warning}", LIGHT_COLORS.warning),
-            ("unchanged", f"无需重命名 {unchanged}", LIGHT_COLORS.text_muted),
-            ("", f"扫描跳过 {skipped}", LIGHT_COLORS.text_muted),
+            *((kind, f"{label} {value}", color) for kind, label, value, color in counts if value),
         )
         self.setText(f"共 {total} 项 · 本轮已完成 {completed} · 可执行 {ready} · "
                      f"不可执行 {blocked} · 含警告 {warning} · "
                      f"无需重命名 {unchanged} · 扫描跳过 {skipped}")
-        self.setToolTip("")
-        self.setAccessibleDescription(
-            self.text() + "\n警告仅统计仍可执行、但建议检查的项目；与不可执行互斥。")
+        self._update_tooltip()
+        self.setAccessibleDescription(self.text())
         self.update()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._update_tooltip()
+
+    def _update_tooltip(self) -> None:
+        self.setToolTip(self.text() if len(self.visible_items()) < len(self._items) else "")
 
     def clear_counts(self) -> None:
         self._items = ()

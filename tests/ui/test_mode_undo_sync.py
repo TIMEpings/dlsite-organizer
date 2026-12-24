@@ -275,7 +275,11 @@ def test_quick_rename_then_full_mode_undo_needs_no_restart(
         lightweight.full_mode_button.click()
         _wait_for(qapp, lambda: full.isVisible() and not lightweight.isVisible())
         assert full.organizer_page.undo_button.isEnabled()
-        assert full.organizer_page.recent_transaction_label.toolTip() == result.transaction_id
+        recent = full.organizer_page.recent_transaction_label
+        assert result.transaction_id in recent.toolTip() and str(tmp_path) in recent.toolTip()
+        transaction = result.execution.transaction
+        assert transaction is not None
+        assert transaction.created_at.astimezone().strftime("%Y-%m-%d %H:%M") in recent.text()
         assert "未解决的重命名事务" not in full.organizer_page.status_label.text()
 
         monkeypatch.setattr(
@@ -514,7 +518,8 @@ def test_recovery_required_state_is_refreshed_in_both_modes(
             assert journal.get_transaction(transaction.transaction_id).status is (
                 TransactionStatus.COMPLETED
             )
-            assert "recovery_required" in organizer.recent_transaction_label.text()
+            assert organizer.state.unresolved_transaction_id == transaction.transaction_id
+            assert "recovery_required" in organizer.recent_transaction_label.toolTip()
     finally:
         full.close()
         lightweight.close()

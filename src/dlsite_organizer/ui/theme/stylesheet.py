@@ -53,7 +53,7 @@ QMainWindow, QStackedWidget {{ background: {colors.background}; }}
 #windowTitle {{ color: {colors.text_primary}; font-size: 10.5pt; font-weight: 600; }}
 #systemMenuIcon {{ background: transparent; border: 0; padding: 0; }}
 #systemMenuIcon:hover {{ background: {colors.surface_secondary}; }}
-#navigationList {{ background: transparent; border: 0; }}
+#navigationList {{ background: transparent; border: 0; font-size: 11pt; }}
 #navigationList::item {{
   min-height: {Geometry.NAVIGATION_ITEM_HEIGHT}px;
   border-radius: {Shape.SOFT_RADIUS}px;
@@ -67,6 +67,7 @@ QMainWindow, QStackedWidget {{ background: {colors.background}; }}
   font-weight: 600;
 }}
 #settingsButton, #aboutButton, #modeButton {{
+  font-size: 10.5pt;
   min-height: {Geometry.NAVIGATION_ITEM_HEIGHT - 2}px;
   border-radius: {Shape.CONTROL_RADIUS}px;
   padding: 0 {Spacing.MD}px;

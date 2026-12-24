@@ -8,7 +8,8 @@ from typing import cast
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel, Qt
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QSizePolicy
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from tests.services.test_lookup_cache import (
     MutableClock,
     SequencedProvider,
@@ -115,7 +116,8 @@ def test_organizer_page_scan_button_empty_root_completes_and_clears_busy(
         assert page.preview.plans == ()
         assert lookup.calls == []
         assert page.preview_model.rowCount() == 0
-        assert page.status_label.text() == "未发现可整理的作品文件夹；未修改本地文件。"
+        assert not page.empty_state.isHidden()
+        assert page.status_label.isHidden()
         assert not page.is_busy()
         assert page.scan_button.isEnabled()
         assert not page.cancel_button.isEnabled()
@@ -197,7 +199,8 @@ def test_organizer_page_cancel_is_cooperative_and_leaves_idle_state(
         assert page.preview is not None
         assert page.preview.cancelled
         assert lookup.calls == ["RJ01609020"]
-        assert page.status_label.text().startswith("扫描已取消")
+        assert "取消" in page.status_banner.title_label.text()
+        assert not page.execute_button.isEnabled()
     finally:
         lookup.release.set()
         page.close()
@@ -261,7 +264,8 @@ def test_organizer_page_scan_exception_clears_busy_and_allows_retry(
 
         page.scan_button.click()
         _wait_for_scan_idle(qapp, page)
-        assert page.status_label.text() == "未发现可整理的作品文件夹；未修改本地文件。"
+        assert not page.empty_state.isHidden()
+        assert page.status_label.isHidden()
     finally:
         page.close()
 
@@ -289,24 +293,83 @@ def test_organizer_page_initializes_and_renders_preview(qapp: QApplication, tmp_
         "[Circle][RJ01609020] Preview Title"
     )
     assert "可执行 1" in page.summary_label.text()
-    assert page.status_label.text() == "预览生成完成；未修改本地文件。"
+    assert not page.search.isHidden()
+    assert page.status_label.isHidden()
     assert sorted(path.name for path in tmp_path.iterdir()) == before
     page.close()
 
 
-def test_organizer_page_removes_duplicate_subtitle_but_keeps_drop_safety_copy(
-    qapp: QApplication,
-) -> None:
+def test_choose_directory_scans_once_and_only_previews(qapp, tmp_path, monkeypatch):
+    source = tmp_path / "old RJ01609020"
+    source.mkdir()
+    lookup = FakeLookupService()
+    page = OrganizerPage(OrganizerService(lookup))
+    answers = iter(["", str(tmp_path)])
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: next(answers))
+    try:
+        page.show()
+        page.open_folder_button.click()
+        assert not page.is_busy() and not page.preview
+        assert page.open_folder_button.isVisible()
+        page.open_folder_button.click()
+        _wait_for_scan_idle(qapp, page)
+        assert lookup.calls == ["RJ01609020"]
+        assert page.preview is not None and page.preview.root_path == tmp_path
+        assert page.preview_model.rowCount() == 1
+        assert page.root_input.isVisible() and page.empty_state.isHidden()
+        assert list(tmp_path.iterdir()) == [source]
+    finally:
+        page.close()
+
+
+def test_keyboard_path_entry_and_preview_search_preserve_checks(qapp, tmp_path):
+    for name in ("a RJ01609020", "b RJ01636949", "c VJ01609021"):
+        (tmp_path / name).mkdir()
     page = OrganizerPage(OrganizerService(FakeLookupService()))
-
-    labels = "\n".join(label.text() for label in page.findChildren(QLabel))
-
-    assert "可选择根目录，也可将文件夹拖入此窗口" not in labels
-    assert "拖入根目录或作品文件夹以追加预览" in labels
-    assert "扫描目录，检查名称，再执行重命名。" in labels
-    assert page.drop_zone.minimumHeight() < 100
-    assert page.input_panel.sizePolicy().verticalPolicy() is QSizePolicy.Policy.Fixed
-    page.close()
+    page.show()
+    page.activateWindow()
+    qapp.processEvents()
+    try:
+        ctrl = Qt.KeyboardModifier.ControlModifier
+        QTest.keyClick(page, Qt.Key.Key_L, ctrl)
+        assert page.root_input.hasFocus()
+        QTest.keyClick(page.root_input, Qt.Key.Key_Escape)
+        assert page.open_folder_button.isVisible() and not page.root_input.isVisible()
+        page.enter_path_button.click()
+        page.root_input.setText(str(tmp_path))
+        QTest.keyClick(page.root_input, Qt.Key.Key_Return)
+        _wait_for_scan_idle(qapp, page)
+        assert page.preview_model.rowCount() == 3
+        page.preview_model.setData(page.preview_model.index(1, 0), Qt.CheckState.Unchecked,
+                                   Qt.ItemDataRole.CheckStateRole)
+        checked = page.selected_ready_plans()
+        assert len(checked) == 2
+        QTest.keyClick(page.table, Qt.Key.Key_F, ctrl)
+        search = page.search.input
+        assert search.hasFocus()
+        search.setText("rj")
+        assert page.table.currentIndex().row() == 0
+        QTest.keyClick(search, Qt.Key.Key_F3)
+        assert page.table.currentIndex().row() == 1
+        QTest.keyClick(search, Qt.Key.Key_F3, Qt.KeyboardModifier.ShiftModifier)
+        assert page.table.currentIndex().row() == 0
+        search.setText("C VJ")
+        assert page.table.currentIndex().row() == 2
+        assert page.detail_panel.isVisible()
+        requests: list[str] = []
+        page.lookup_requested.connect(requests.append)
+        page.lookup_action.trigger()
+        assert requests == ["VJ01609021"]
+        search.setText("Preview Title")
+        assert page.table.currentIndex().row() == 0
+        search.setText("missing")
+        assert not page.search.next.isVisible()
+        QTest.keyClick(search, Qt.Key.Key_Escape)
+        assert not search.text()
+        assert page.preview_model.rowCount() == 3
+        assert page.selected_ready_plans() == checked
+    finally:
+        page.close()
 
 
 def test_organizer_page_selects_ready_rows_and_disables_non_ready_rows(
@@ -670,8 +733,10 @@ def test_preview_root_remains_committed_when_next_scan_root_changes(
     assert page.root_input.text() == str(root_b)
     assert page.state.committed_preview_root == root_a
     assert page.preview_root_display.text() == str(root_a)
-    assert "输入目录已更改" in page.input_root_difference_label.text()
-    assert str(root_a) in page.input_root_difference_label.text()
+    assert not page.preview_path_row.isHidden()
+    assert str(root_a) in page.input_root_difference_label.accessibleDescription()
+    page.set_root_path(root_a)
+    assert page.preview_path_row.isHidden()
     assert not page.preview_stale
     page.close()
 
@@ -698,13 +763,10 @@ def test_summary_counts_executable_warnings_and_actions_use_state_counts(
     assert "含警告 1" in page.summary_label.text()
     assert page.execute_button.text() == "执行重命名（2 项）"
     page.table.selectRow(1)
-    assert page.remove_button.text() == "从预览移除（1）"
-    assert page.highlight_count_label.text() == "高亮 1 项"
-    assert page.execute_button.property("visualRole") == "primary"
-    assert page.remove_button.property("visualRole") == "quiet"
-    assert page.clear_button.property("visualRole") == "quiet"
-    assert page.undo_button.property("visualRole") == "quiet"
-    assert page.scan_button.property("visualRole") == "secondary"
+    assert "1" in page.remove_button.text()
+    assert len(page.state.highlighted_keys) == 1
+    assert page.selected_ready_count() == 2
+    assert "2" in page.execute_button.text()
     page.close()
 
 
@@ -750,7 +812,7 @@ def test_journal_unavailable_has_a_distinct_persistent_banner(
     assert page.status_banner.property("state") == "blocked"
     assert page.status_banner.title_label.text() == "重命名记录不可用"
     assert not page.preview_stale
-    assert "journal 暂不可用" in page.recent_transaction_label.text()
+    assert page.undo_region.isHidden() and not page.undo_button.isEnabled()
     assert not page.execute_button.isEnabled()
     page.close()
 

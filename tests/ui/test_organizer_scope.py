@@ -249,8 +249,8 @@ def test_labels_and_paths_tooltip_only_when_truncated(qapp, review):
     assert label.toolTip() == "additional transaction identity"
     label.close()
     path = page.preview_root_display
-    path.resize(2000, 30)
-    path.show()
+    page.set_root_path("C:/next-scan")
+    assert path.isVisible()
     page.resize(2000, 800)
     page.show()
     QTest.qWait(30)

@@ -8,6 +8,7 @@ knows about it.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -75,6 +76,15 @@ class RenameOperation:
     undo_error: str | None = None
     undone_at: datetime | None = None
     operation_id: int | None = None
+
+
+def pending_undo_count(operations: Iterable[RenameOperation]) -> int:
+    """Successful renames which have not yet been reversed."""
+    return sum(
+        operation.status is ExecutionStatus.SUCCESS
+        and operation.undo_status is not UndoStatus.SUCCESS
+        for operation in operations
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,11 +191,7 @@ class UndoResult:
 
     @property
     def pending_count(self) -> int:
-        return sum(
-            operation.status is ExecutionStatus.SUCCESS
-            and operation.undo_status is not UndoStatus.SUCCESS
-            for operation in self.operations
-        )
+        return pending_undo_count(self.operations)
 
     @property
     def transaction_id(self) -> str | None:

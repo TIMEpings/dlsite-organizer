@@ -44,7 +44,9 @@ def test_empty_preview_hides_populated_hierarchy_and_retains_real_undo(qapp, tmp
         for widget in (page.preview_context, page.table, page.detail_panel,
                        page.preview_actions, page.bulk_toolbar, page.undo_region):
             assert not widget.isVisible()
-        assert page.empty_title_label.text() == "尚未生成预览"
+        assert page.open_folder_button.isVisible()
+        assert page.enter_path_button.isVisible()
+        assert not page.root_input.isVisible()
         source = tmp_path / "old RJ000001"
         source.mkdir()
         preview = service.preview_paths(tmp_path, (source,))
@@ -122,7 +124,6 @@ def test_bulk_gates_and_accessibility(qapp, tmp_path, blocked):
         assert button.toolTip() == button.accessibleName()
         assert "执行" in button.accessibleName()
         assert button.focusPolicy() == Qt.FocusPolicy.StrongFocus
-        assert button.width() == button.height() == 30
         for action, menu_action in page.bulk_actions.items():
             assert not menu_action.isEnabled()
             page.preview_model.bulk_check(action)
@@ -262,8 +263,19 @@ def test_semantic_paint_color_survives_selected_current_focus(
         page.close()
 
 
-def test_5k_bulk_notifications_are_bounded(qapp, tmp_path):
-    page = OrganizerPage(OrganizerService(FakeLookupService()))
+def test_5k_bulk_notifications_are_bounded(qapp, tmp_path, monkeypatch):
+    database = Database(tmp_path / "journal.sqlite3")
+    database.initialize()
+    journal = TransactionJournal(database)
+    page = OrganizerPage(OrganizerService(FakeLookupService()),
+                         execution_service=RenameExecutor(journal))
+    calls = []
+
+    def unavailable():
+        calls.append("read")
+        raise OSError("journal closed during review")
+
+    monkeypatch.setattr(journal, "find_unresolved_transaction", unavailable)
     page.set_preview(synthetic_preview(tmp_path, 5000))
     changed = QSignalSpy(page.preview_model.dataChanged)
     checks = QSignalSpy(page.preview_model.checked_changed)
@@ -274,5 +286,14 @@ def test_5k_bulk_notifications_are_bounded(qapp, tmp_path):
             assert page.state.checked_ready_count == count
         assert changed.count() == checks.count() == 3
         assert resets.count() == 0
+        page.preview_model.setData(page.preview_model.index(0, 0), Qt.CheckState.Checked,
+                                   Qt.ItemDataRole.CheckStateRole)
+        assert calls == []
+        assert page.execute_button.isEnabled()
+        page.execute_rename()
+        assert calls == ["read"]
+        assert not page.execute_button.isEnabled() and not page.is_busy()
+        assert page.status_banner.property("state") == "blocked"
     finally:
         page.close()
+        database.dispose()

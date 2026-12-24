@@ -194,7 +194,7 @@ def test_refresh_failure_truth_retry_and_clear(qapp, review):
     assert page.state.stale and page.state.checked_ready_count == 0
     assert page.state.reconciliation_root == root
     assert page.status_banner.title_label.text() == "重命名已完成，但预览刷新失败。"
-    assert "当前列表可能已过期" in page.status_banner.message_label.text()
+    assert "刷新" in page.status_banner.message_label.text()
     assert not page.retry_refresh_button.isHidden()
     assert page.undo_button.isEnabled() and not page.execute_button.isEnabled()
     assert all(not (page.preview_model.flags(page.preview_model.index(i, 0))
@@ -386,7 +386,7 @@ def test_warning_categories_label_and_single_bulk_menu(qapp, tmp_path):
     page.show()
     qapp.processEvents()
     try:
-        assert page.root_label.text() == "下次扫描目录"
+        assert page.root_label.buddy() is page.root_input
         assert page.root_label.width() >= page.root_label.fontMetrics().horizontalAdvance(
             page.root_label.text())
         assert not hasattr(page, "preview_root_name")
@@ -433,7 +433,7 @@ def test_empty_reconciliation_and_unmatched_targets_are_not_fabricated(qapp, rev
     assert page.clear_button.isEnabled()
     assert page.state.last_execution_result is result
     assert "absent from refreshed preview" in caplog.text
-    assert page.empty_title_label.text() == "当前预览没有项目"
+    assert not page.empty_state.isHidden() and page.table.isHidden()
     assert "已完成 3 项，预览已刷新" in page.status_label.text()
 
 

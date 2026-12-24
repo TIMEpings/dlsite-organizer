@@ -43,6 +43,7 @@ class StatusBanner(QFrame):
         self.message_label = QLabel()
         self.message_label.setObjectName("statusBannerMessage")
         self.message_label.setWordWrap(True)
+        self.message_label.setTextFormat(Qt.TextFormat.PlainText)
         text_layout.addWidget(self.title_label)
         text_layout.addWidget(self.message_label)
         layout.addLayout(text_layout, 1)

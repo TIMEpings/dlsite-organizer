@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import datetime, timedelta, tzinfo
 from math import cos, hypot, radians, sin
 
 from PySide6.QtCore import (
@@ -65,6 +65,7 @@ from dlsite_organizer.services.rename_history import (
     OperationPathObservations,
     RenameHistoryService,
 )
+from dlsite_organizer.ui.formatting import local_datetime
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
 from dlsite_organizer.ui.widgets.page_header import PageHeader
 from dlsite_organizer.ui.widgets.status_banner import BannerState, StatusBanner
@@ -1149,22 +1150,13 @@ def _section_divider() -> QFrame:
     return divider
 
 
-def _local_datetime(value: datetime, local_timezone: tzinfo | None = None) -> datetime:
-    timestamp = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-    return (
-        timestamp.astimezone(local_timezone)
-        if local_timezone is not None
-        else timestamp.astimezone()
-    )
-
-
 def _format_local_wall_time(value: datetime, local_timezone: tzinfo | None = None) -> str:
-    local = _local_datetime(value, local_timezone)
+    local = local_datetime(value, local_timezone)
     return f"{local:%Y-%m-%d %H:%M:%S}"
 
 
 def _format_datetime(value: datetime, local_timezone: tzinfo | None = None) -> str:
-    local = _local_datetime(value, local_timezone)
+    local = local_datetime(value, local_timezone)
     offset = local.utcoffset() or timedelta(0)
     offset_minutes = int(offset.total_seconds() // 60)
     sign = "+" if offset_minutes >= 0 else "-"

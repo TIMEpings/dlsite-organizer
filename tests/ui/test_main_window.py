@@ -336,6 +336,45 @@ def test_main_window_exposes_organizer_page_without_running_filesystem_work(
     window.close()
 
 
+def test_lookup_selected_work_and_return_to_the_same_preview(qapp, tmp_path):
+    from dataclasses import replace
+
+    from tests.ui.test_organizer_preview_model import synthetic_preview
+
+    provider = FakeProvider(Work(workno="RJ000001", title="微光", maker_name="雨音"))
+    window = MainWindow(LookupService(provider, NamingService()), CoverService())
+    organizer = window.organizer_page
+    preview = replace(synthetic_preview(tmp_path, 2),
+                      settings_generation=organizer.state.settings_generation)
+    organizer.set_preview(preview)
+    window.show()
+    window.activateWindow()
+    qapp.processEvents()
+    try:
+        assert organizer.selected_ready_count() == 2
+        organizer.table.selectRow(1)
+        organizer.lookup_action.trigger()
+        _wait_until(qapp, lambda: not window.lookup_page.is_busy())
+        assert provider.received_workno == "RJ000001"
+        assert window.current_page is MainPage.LOOKUP
+        assert window.lookup_page.code_input.text() == "RJ000001"
+        ctrl = Qt.KeyboardModifier.ControlModifier
+        for key, page in (
+            (Qt.Key.Key_3, MainPage.HISTORY),
+            (Qt.Key.Key_Comma, MainPage.SETTINGS),
+            (Qt.Key.Key_2, MainPage.LOOKUP),
+            (Qt.Key.Key_1, MainPage.ORGANIZER),
+        ):
+            QTest.keyClick(window, key, ctrl)
+            assert window.current_page is page
+        assert organizer.preview is preview
+        assert organizer.table.currentIndex().row() == 1
+        assert organizer.selected_ready_count() == 2
+        assert not window.lookup_page.is_busy()
+    finally:
+        window.close()
+
+
 def test_about_footer_opens_about_destination_without_main_nav_entry(
     qapp: QApplication,
 ) -> None:
@@ -616,10 +655,13 @@ def test_organizer_minimum_height_keeps_table_and_footer_disjoint(
 
             footer_widgets = (
                 page.summary_label,
-                page.recent_transaction_label,
-                page.undo_button,
+                page.execute_button,
+                page.clear_button,
+                page.remove_button,
             )
+            assert not page.undo_region.isVisible()
             for widget in footer_widgets:
+                assert widget.isVisible()
                 widget_rect = QRect(widget.mapTo(page, QPoint(0, 0)), widget.size())
                 assert not table_rect.intersects(widget_rect)
                 assert widget_rect.bottom() <= page.rect().bottom()

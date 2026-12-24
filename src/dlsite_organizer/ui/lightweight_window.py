@@ -30,7 +30,12 @@ from dlsite_organizer.app.quick_action_controller import (
 from dlsite_organizer.app.runtime import RuntimeSignals
 from dlsite_organizer.app.settings import SettingsService
 from dlsite_organizer.domain.organizer import RenamePlanStatus
-from dlsite_organizer.domain.rename_execution import ExecutionStatus, UndoResult, UndoStatus
+from dlsite_organizer.domain.rename_execution import (
+    ExecutionStatus,
+    UndoResult,
+    UndoStatus,
+    pending_undo_count,
+)
 from dlsite_organizer.services.quick_rename import (
     QuickRenameResult,
     QuickRenameService,
@@ -335,10 +340,7 @@ class LightweightWindow(QMainWindow):
         if transaction is None:
             self._refresh_recent_transaction()
             return
-        count = sum(
-            operation.status.name == "SUCCESS" and operation.undo_status.name != "SUCCESS"
-            for operation in transaction.operations
-        )
+        count = pending_undo_count(transaction.operations)
         answer = QMessageBox.question(
             self,
             "确认撤销重命名",
@@ -500,10 +502,7 @@ class LightweightWindow(QMainWindow):
             self.drop_zone.set_drop_enabled(True)
             self.undo_button.setEnabled(False)
             return
-        pending = sum(
-            operation.status.name == "SUCCESS" and operation.undo_status.name != "SUCCESS"
-            for operation in transaction.operations
-        )
+        pending = pending_undo_count(transaction.operations)
         self.drop_zone.set_drop_enabled(True)
         self.undo_button.setEnabled(pending > 0)
 

@@ -21,7 +21,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QAction, QKeySequence, QResizeEvent
+from PySide6.QtGui import QAction, QKeySequence, QResizeEvent, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
@@ -45,7 +45,12 @@ from dlsite_organizer.domain.organizer import (
     RenamePlan,
     RenamePlanStatus,
 )
-from dlsite_organizer.domain.rename_execution import RenameExecutionResult, UndoResult, UndoStatus
+from dlsite_organizer.domain.rename_execution import (
+    RenameExecutionResult,
+    UndoResult,
+    UndoStatus,
+    pending_undo_count,
+)
 from dlsite_organizer.services.drop_input import (
     DropInputError,
     DropInputService,
@@ -60,6 +65,7 @@ from dlsite_organizer.ui.delegates.organizer_delegates import (
     OrganizerTextDelegate,
     OrganizerWorkDelegate,
 )
+from dlsite_organizer.ui.formatting import local_datetime
 from dlsite_organizer.ui.models.organizer_preview_model import (
     OrganizerPreviewModel,
     plan_diagnostics,
@@ -73,11 +79,16 @@ from dlsite_organizer.ui.state.organizer_state import (
 from dlsite_organizer.ui.state.organizer_state import (
     PreviewStaleReason as PreviewStaleReason,
 )
-from dlsite_organizer.ui.theme.icons import execution_check_icon
+from dlsite_organizer.ui.theme.icons import (
+    execution_check_icon,
+    lightweight_action_icon,
+    navigation_icon,
+)
 from dlsite_organizer.ui.theme.stylesheet import set_button_role
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, ButtonRole
 from dlsite_organizer.ui.widgets.compact_drop_area import CompactDirectoryDropArea
 from dlsite_organizer.ui.widgets.drop_zone import local_directory_paths
+from dlsite_organizer.ui.widgets.illustration import Illustration
 from dlsite_organizer.ui.widgets.organizer_review import (
     OrganizerBulkMenuButton,
     OrganizerElidedLabel,
@@ -85,6 +96,7 @@ from dlsite_organizer.ui.widgets.organizer_review import (
     OrganizerSummary,
 )
 from dlsite_organizer.ui.widgets.page_header import PageHeader
+from dlsite_organizer.ui.widgets.preview_search import PreviewSearch
 from dlsite_organizer.ui.widgets.status_banner import BannerState, StatusBanner
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorker, OrganizerWorkerResult
 from dlsite_organizer.ui.workers.rename_worker import RenameActionWorker
@@ -96,6 +108,7 @@ class OrganizerPage(QWidget):
     """Present scan results and expose explicit rename and undo actions."""
 
     view_transaction_requested = Signal(str)
+    lookup_requested = Signal(str)
 
     def __init__(
         self,
@@ -117,10 +130,19 @@ class OrganizerPage(QWidget):
         self.state = OrganizerState(settings_generation=organizer_service.settings_generation)
         self.preview_model = OrganizerPreviewModel(self.state, self)
         self._next_scan_mode = ScanMode.REPLACE
+        self._ready_count = 0
         self._build_ui()
         self._install_workspace_drop_routing()
 
         self.browse_button.clicked.connect(self.choose_root)
+        self.open_folder_button.clicked.connect(self.open_folder)
+        self.enter_path_button.clicked.connect(self.focus_root_input)
+        self.root_input.returnPressed.connect(self._start_scan_from_button)
+        self.search.row_requested.connect(self._locate_row)
+        self.lookup_action.triggered.connect(self._lookup_current_work)
+        for key, callback in (("Ctrl+O", self.open_folder), ("Ctrl+L", self.focus_root_input)):
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.activated.connect(callback)
         # QPushButton.clicked carries a checked: bool argument.  Keep that
         # signal payload away from start_scan(), whose optional argument is
         # reserved for selective dropped-folder scans.
@@ -130,22 +152,22 @@ class OrganizerPage(QWidget):
         self.undo_button.clicked.connect(self.undo_recent)
         self.view_transaction_button.clicked.connect(self._view_unresolved_transaction)
         self.root_input.textChanged.connect(self._input_root_changed)
-        self.preview_model.checked_changed.connect(self._update_execute_button)
+        self.preview_model.checked_changed.connect(self._update_checks)
         self.table.selectionModel().selectionChanged.connect(self._table_selection_changed)
         self.table.selectionModel().currentChanged.connect(self._table_selection_changed)
         self.remove_button.clicked.connect(self.remove_selected)
         self.clear_button.clicked.connect(self.clear_preview)
         self.detail_toggle.toggled.connect(self._detail_expanded_changed)
         self._refresh_recent_transaction()
-        self._update_execute_button()
         self._update_preview_controls()
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(8)
+        layout.setContentsMargins(24, 20, 24, 18)
+        layout.setSpacing(12)
 
-        self.page_header = PageHeader("整理", "扫描目录，检查名称，再执行重命名。")
+        self.search = PreviewSearch(self)
+        self.page_header = PageHeader("整理文件夹", secondary_action=self.search)
         self.page_header.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Fixed,
@@ -157,47 +179,38 @@ class OrganizerPage(QWidget):
         self.drop_zone = self.input_panel
         self.drop_zone.paths_dropped.connect(self._handle_drop_paths)
         input_layout = QVBoxLayout(self.input_panel)
-        input_layout.setContentsMargins(10, 9, 10, 8)
-        input_layout.setSpacing(3)
+        input_layout.setContentsMargins(10, 9, 10, 9)
+        input_layout.setSpacing(0)
+        self._editing_path = False
 
-        root_label = QLabel("下次扫描目录")
+        root_label = QLabel("扫描目录")
         self.root_label = root_label
         root_label.setObjectName("sectionLabel")
         root_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         root_label.setMinimumWidth(root_label.sizeHint().width() + 8)
         self.root_input = QLineEdit()
         root_label.setBuddy(self.root_input)
-        self.root_input.setAccessibleName("下次扫描目录")
-        self.root_input.setPlaceholderText("选择包含作品子目录的文件夹")
+        self.root_input.setAccessibleName("扫描目录")
+        self.root_input.setPlaceholderText("输入作品所在的根目录，按 Enter 扫描")
         self.root_input.setClearButtonEnabled(True)
         self.root_input.setMinimumWidth(0)
         self.root_input.setAcceptDrops(False)
-        self.browse_button = QPushButton("选择…")
-        self.browse_button.setAccessibleName("选择下次扫描目录")
+        escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.root_input)
+        escape.setContext(Qt.ShortcutContext.WidgetShortcut)
+        escape.activated.connect(self._leave_path_input)
+        self.browse_button = QPushButton("浏览…")
+        self.browse_button.setIcon(navigation_icon("organizer"))
+        self.browse_button.setAccessibleName("选择扫描目录")
         root_row = QHBoxLayout()
         root_row.setSpacing(7)
         root_row.addWidget(root_label)
         root_row.addWidget(self.root_input, 1)
         root_row.addWidget(self.browse_button)
         self.scan_button = QPushButton("扫描并预览")
-        self.scan_button.setAccessibleName("扫描并预览下次扫描目录")
+        self.scan_button.setAccessibleName("扫描并预览此目录")
         set_button_role(self.scan_button, ButtonRole.SECONDARY)
-        # Property selector specificity masked the existing global hover surface.
-        secondary_style = f"""
-            QPushButton[visualRole="secondary"]:enabled:hover {{
-              background: {LIGHT_COLORS.surface_secondary};
-            }}
-            QPushButton[visualRole="secondary"]:enabled:pressed {{
-              background: {LIGHT_COLORS.selection};
-            }}
-            QPushButton[visualRole="secondary"]:focus {{
-              border-color: {LIGHT_COLORS.focus};
-            }}
-        """
-        self.scan_button.setStyleSheet(secondary_style)
         self.cancel_button = QPushButton("取消扫描")
         set_button_role(self.cancel_button, ButtonRole.SECONDARY)
-        self.cancel_button.setStyleSheet(secondary_style)
         self.cancel_button.setAccessibleName("取消扫描")
         self.cancel_button.setEnabled(False)
         self.cancel_button.hide()
@@ -205,10 +218,6 @@ class OrganizerPage(QWidget):
         root_row.addWidget(self.cancel_button)
         input_layout.addLayout(root_row)
 
-        self.input_hint_label = QLabel("拖入根目录或作品文件夹以追加预览")
-        self.input_hint_label.setObjectName("pageDescription")
-        self.input_hint_label.setAccessibleName("拖放说明")
-        input_layout.addWidget(self.input_hint_label)
         layout.addWidget(self.input_panel)
 
         self.preview_context = QWidget(self)
@@ -216,7 +225,8 @@ class OrganizerPage(QWidget):
         context_layout = QVBoxLayout(self.preview_context)
         context_layout.setContentsMargins(0, 0, 0, 0)
         context_layout.setSpacing(2)
-        root_context_row = QHBoxLayout()
+        self.preview_path_row = QWidget()
+        root_context_row = QHBoxLayout(self.preview_path_row)
         root_context_row.setContentsMargins(0, 0, 0, 0)
         root_context_row.setSpacing(7)
         current_root_label = QLabel("当前预览")
@@ -228,7 +238,7 @@ class OrganizerPage(QWidget):
         self.summary_label.setAccessibleName("预览项目统计")
         root_context_row.addWidget(current_root_label)
         root_context_row.addWidget(self.preview_root_display, 1)
-        context_layout.addLayout(root_context_row)
+        context_layout.addWidget(self.preview_path_row)
         summary_row = QHBoxLayout()
         summary_row.setContentsMargins(0, 0, 0, 0)
         summary_row.addWidget(self.summary_label, 1)
@@ -237,7 +247,8 @@ class OrganizerPage(QWidget):
         bulk_layout.setContentsMargins(0, 0, 0, 0)
         bulk_layout.setSpacing(2)
         self.bulk_menu_button = OrganizerBulkMenuButton(self.bulk_toolbar)
-        self.bulk_menu_button.setFixedSize(30, 30)
+        self.bulk_menu_button.setFixedSize(102, 32)
+        self.bulk_menu_button.setText("批量勾选")
         self.bulk_menu_button.setIcon(execution_check_icon("select"))
         self.bulk_menu_button.setIconSize(QSize(18, 18))
         self.bulk_menu_button.setToolTip("批量设置执行勾选")
@@ -246,7 +257,7 @@ class OrganizerPage(QWidget):
         self.bulk_menu_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         set_button_role(self.bulk_menu_button, ButtonRole.QUIET)
         self.bulk_menu_button.setStyleSheet(f"""
-            QPushButton {{ min-height: 0; padding: 0; }}
+            QPushButton {{ min-height: 0; padding: 0 9px 0 0; }}
             QPushButton:focus {{ border: 1px solid {LIGHT_COLORS.focus}; }}
             QPushButton::menu-indicator {{ width: 5px; height: 5px; }}
         """)
@@ -269,35 +280,56 @@ class OrganizerPage(QWidget):
         self.input_root_difference_label = OrganizerElidedLabel()
         self.input_root_difference_label.setObjectName("organizerRootDifference")
         self.input_root_difference_label.hide()
-        context_layout.addWidget(self.input_root_difference_label)
+        root_context_row.addWidget(self.input_root_difference_label)
         layout.addWidget(self.preview_context)
 
         self.status_banner = StatusBanner(self)
         layout.addWidget(self.status_banner)
-        self.retry_refresh_button = QPushButton("重新刷新")
+        self.retry_refresh_button = QPushButton("重试刷新")
         self.retry_refresh_button.setAccessibleName("重新刷新当前预览目录")
         self.retry_refresh_button.clicked.connect(self.retry_refresh)
         self.retry_refresh_button.hide()
         layout.addWidget(self.retry_refresh_button, 0, Qt.AlignmentFlag.AlignLeft)
 
-        self.empty_state = QWidget(self)
+        self.empty_state = QFrame(self)
         self.empty_state.setObjectName("organizerEmptyState")
+        self.empty_state.setStyleSheet(f"""
+            QFrame#organizerEmptyState {{
+                background: {LIGHT_COLORS.surface};
+                border: 1px dashed {LIGHT_COLORS.border_strong};
+                border-radius: 14px;
+            }}
+        """)
         empty_layout = QVBoxLayout(self.empty_state)
-        empty_layout.setContentsMargins(20, 28, 20, 28)
+        empty_layout.setContentsMargins(20, 18, 20, 28)
         empty_layout.setSpacing(8)
-        empty_layout.addStretch(1)
-        self.empty_title_label = QLabel("尚未生成预览")
-        self.empty_title_label.setObjectName("sectionLabel")
-        self.empty_description_label = QLabel(
-            "选择上方目录并扫描，或拖入作品目录以生成预览。"
-        )
-        self.empty_description_label.setObjectName("pageDescription")
+        empty_layout.addStretch(8)
+        self.illustration = Illustration("folder")
+        empty_layout.addWidget(self.illustration, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.empty_title_label = QLabel()
+        self.empty_title_label.setObjectName("emptyTitle")
+        self.empty_description_label = QLabel()
+        self.empty_description_label.setObjectName("emptyCaption")
         self.empty_description_label.setWordWrap(True)
-        empty_layout.addWidget(self.empty_title_label)
-        empty_layout.addWidget(self.empty_description_label)
-        empty_layout.addStretch(1)
-        self.empty_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_description_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        for label in (self.empty_title_label, self.empty_description_label):
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty_layout.addWidget(label)
+        self.empty_actions = QWidget()
+        start = QHBoxLayout(self.empty_actions)
+        start.setContentsMargins(0, 14, 0, 0)
+        start.setSpacing(10)
+        self.open_folder_button = QPushButton("选择目录…")
+        self.open_folder_button.setToolTip("选择根目录并生成预览  Ctrl+O")
+        set_button_role(self.open_folder_button, ButtonRole.PRIMARY)
+        self.open_folder_button.setMinimumWidth(116)
+        self.enter_path_button = QPushButton("输入路径")
+        self.enter_path_button.setToolTip("输入或粘贴目录路径  Ctrl+L")
+        set_button_role(self.enter_path_button, ButtonRole.SECONDARY)
+        self.enter_path_button.setMinimumWidth(104)
+        start.addWidget(self.open_folder_button)
+        start.addWidget(self.enter_path_button)
+        empty_layout.addWidget(self.empty_actions, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addStretch(10)
         layout.addWidget(self.empty_state, 1)
 
         self.table = QTableView()
@@ -312,6 +344,8 @@ class OrganizerPage(QWidget):
         self.remove_action.triggered.connect(self.remove_selected)
         self.table.addAction(self.remove_action)
         self.preview_menu = QMenu(self.table)
+        self.lookup_action = self.preview_menu.addAction(navigation_icon("lookup"), "查询作品")
+        self.preview_menu.addSeparator()
         self.preview_menu.addAction(self.remove_action)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_preview_menu)
@@ -335,10 +369,11 @@ class OrganizerPage(QWidget):
         self.table.setWordWrap(False)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        self.table.verticalHeader().setDefaultSectionSize(40)
+        self.table.verticalHeader().setDefaultSectionSize(46)
         header = self.table.horizontalHeader()
         header.setMinimumSectionSize(36)
-        header.setFixedHeight(32)
+        header.setFixedHeight(36)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setSectionsClickable(False)
         header.setSortIndicatorShown(False)
         for column in range(self.preview_model.columnCount()):
@@ -355,19 +390,23 @@ class OrganizerPage(QWidget):
             f"""
             QTableView#organizerTable {{
               background: {LIGHT_COLORS.surface};
-              alternate-background-color: {LIGHT_COLORS.surface_secondary};
+              alternate-background-color: #F9FAFD;
               border: 1px solid {LIGHT_COLORS.border};
               border-radius: 7px;
               selection-background-color: {LIGHT_COLORS.selection};
               selection-color: {LIGHT_COLORS.text_primary};
             }}
-            QTableView#organizerTable::item {{ padding: 2px 3px; }}
+            QTableView#organizerTable::item {{ padding: 2px 5px; border: 0; }}
+            QTableView#organizerTable::item:selected {{
+              background: {LIGHT_COLORS.selection};
+              color: {LIGHT_COLORS.text_primary};
+            }}
             QHeaderView::section {{
               background: {LIGHT_COLORS.surface_secondary};
               color: {LIGHT_COLORS.text_secondary};
               border: 0;
               border-bottom: 1px solid {LIGHT_COLORS.border};
-              padding: 5px 7px;
+              padding: 5px 9px;
               font-weight: 600;
             }}
             """
@@ -380,14 +419,13 @@ class OrganizerPage(QWidget):
             f"""
             QFrame#organizerDetailPane {{
               background: {LIGHT_COLORS.surface};
-              border: 0;
-              border-top: 1px solid {LIGHT_COLORS.border};
-              border-radius: 0;
+              border: 1px solid {LIGHT_COLORS.border};
+              border-radius: 8px;
             }}
             """
         )
         detail_layout = QVBoxLayout(self.detail_panel)
-        detail_layout.setContentsMargins(6, 3, 6, 4)
+        detail_layout.setContentsMargins(12, 6, 12, 8)
         detail_layout.setSpacing(1)
         detail_header = QHBoxLayout()
         detail_header.setContentsMargins(0, 0, 0, 0)
@@ -397,7 +435,7 @@ class OrganizerPage(QWidget):
         self.detail_toggle.setCheckable(True)
         self.detail_toggle.setChecked(True)
         self.detail_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.detail_toggle.setText("当前行详情")
+        self.detail_toggle.setText("作品详情")
         self.detail_toggle.setAccessibleName("展开或折叠当前行详情")
         self.detail_toggle.setAutoRaise(True)
         self.detail_toggle.setStyleSheet(
@@ -419,7 +457,7 @@ class OrganizerPage(QWidget):
             }}
             """
         )
-        self.detail_summary_label = OrganizerElidedLabel("尚未选择行")
+        self.detail_summary_label = OrganizerElidedLabel()
         self.detail_summary_label.setObjectName("pageDescription")
         self.detail_summary_label.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
@@ -465,7 +503,7 @@ class OrganizerPage(QWidget):
         self.detail_diagnostics.setObjectName("organizerDetailDiagnostics")
         self.detail_diagnostics.setReadOnly(True)
         self.detail_diagnostics.document().setDocumentMargin(0)
-        self.detail_diagnostics.setFixedHeight(24)
+        self.detail_diagnostics.setFixedHeight(56)
         self.detail_diagnostics.setStyleSheet(
             f"""
             QPlainTextEdit#organizerDetailDiagnostics {{
@@ -477,7 +515,7 @@ class OrganizerPage(QWidget):
             }}
             """
         )
-        self.detail_diagnostics.setPlaceholderText("无警告或阻止原因")
+        self.detail_diagnostics.hide()
         self.detail_diagnostics.setAccessibleName("当前行警告与错误")
         self.detail_diagnostics.setTabChangesFocus(True)
         detail_content_layout.addWidget(self.detail_diagnostics)
@@ -498,15 +536,14 @@ class OrganizerPage(QWidget):
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(6)
-        self.highlight_count_label = QLabel("高亮 0 项")
-        self.highlight_count_label.setObjectName("pageDescription")
-        self.remove_button = QPushButton("从预览移除（0）")
-        self.remove_button.setAccessibleName("从预览移除高亮项目")
+        self.remove_button = QPushButton("移除选中")
+        self.remove_button.setAccessibleName("从预览移除选中的行")
+        self.remove_button.setToolTip("仅从列表中移除选中行  Delete")
         self.remove_button.setEnabled(False)
         set_button_role(self.remove_button, ButtonRole.QUIET)
         self.clear_button = QPushButton("清空预览")
         self.clear_button.setAccessibleName("清空当前内存预览")
-        self.clear_button.setToolTip("仅清空内存中的预览，不修改文件；保留下次扫描目录。")
+        self.clear_button.setToolTip("移除列表中的所有项目，保留扫描路径")
         self.clear_button.setEnabled(False)
         set_button_role(self.clear_button, ButtonRole.QUIET)
         self.execute_button = QPushButton("执行重命名（0 项）")
@@ -515,22 +552,22 @@ class OrganizerPage(QWidget):
         self.execute_button.setAutoDefault(False)
         set_button_role(self.execute_button, ButtonRole.PRIMARY)
         self.execute_button.setEnabled(False)
-        self.action_hint_label = OrganizerElidedLabel("请勾选要执行的可执行项目。")
+        self.action_hint_label = OrganizerElidedLabel()
         self.action_hint_label.setObjectName("pageDescription")
-        self.highlight_count_label.hide()  # The Remove count already presents highlighted rows.
         action_row.addWidget(self.remove_button)
         action_row.addWidget(self.clear_button)
-        action_row.addStretch(1)
+        action_row.addWidget(self.action_hint_label, 1)
         action_row.addWidget(self.execute_button)
-        preview_action_layout.addWidget(self.action_hint_label)
         preview_action_layout.addLayout(action_row)
         footer_layout.addWidget(self.preview_actions)
 
-        self.status_label = QLabel("请选择根目录开始扫描。")
+        self.status_label = QLabel()
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.status_label.setObjectName("statusLabel")
         self.status_label.setWordWrap(True)
         self.status_label.hide()
         self.progress_label = QLabel()
+        self.progress_label.setTextFormat(Qt.TextFormat.PlainText)
         self.progress_label.setObjectName("organizerProgress")
         self.progress_label.setWordWrap(True)
         self.progress_label.hide()
@@ -555,9 +592,12 @@ class OrganizerPage(QWidget):
         )
         self.undo_button = QPushButton("撤销最近一次")
         self.undo_button.setAccessibleName("撤销最近一次重命名")
+        self.undo_button.setIcon(lightweight_action_icon("undo"))
         self.undo_button.setEnabled(False)
+        self.undo_button.setShortcut("Ctrl+Z")
+        self.undo_button.setToolTip("撤销最近一次重命名  Ctrl+Z")
         set_button_role(self.undo_button, ButtonRole.QUIET)
-        self.view_transaction_button = QPushButton("查看未解决事务")
+        self.view_transaction_button = QPushButton("查看记录")
         self.view_transaction_button.setAccessibleName("在重命名历史中查看未解决事务")
         self.view_transaction_button.setToolTip("在重命名历史中查看该事务的记录和恢复信息")
         set_button_role(self.view_transaction_button, ButtonRole.QUIET)
@@ -586,11 +626,35 @@ class OrganizerPage(QWidget):
         self._update_detail_expanded(self.detail_toggle.isChecked())
 
     @Slot()
-    def choose_root(self) -> None:
-        """Choose a root directory; the dialog itself has no write operation."""
+    def focus_root_input(self) -> None:
+        if self.is_busy():
+            return
+        self._editing_path = True
+        self._update_empty_state()
+        self.root_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.root_input.selectAll()
+
+    def _leave_path_input(self) -> None:
+        if self.state.preview is not None:
+            self.set_root_path(self.state.preview.root_path)
+            return
+        self.root_input.clear()
+        self._editing_path = False
+        self._update_empty_state()
+        self.open_folder_button.setFocus()
+
+    @Slot()
+    def open_folder(self) -> None:
+        if self.choose_root():
+            self.start_scan()
+
+    def choose_root(self) -> bool:
+        if self.is_busy():
+            return False
         selected = QFileDialog.getExistingDirectory(self, "选择作品根目录", self.root_input.text())
         if selected:
-            self.root_input.setText(selected)
+            self.set_root_path(selected)
+        return bool(selected)
 
     def set_root_path(self, path: Path | str) -> None:
         """Set the root field for tests and callers that provide a known path."""
@@ -671,7 +735,6 @@ class OrganizerPage(QWidget):
             self._show_error("无法启动扫描，请稍后重试。")
             self._set_operation_progress("")
             self._set_loading(False)
-            self._update_execute_button()
             self._refresh_recent_transaction()
 
     @Slot(object)
@@ -719,7 +782,7 @@ class OrganizerPage(QWidget):
         self._worker.cancel()
         self.cancel_button.setEnabled(False)
         self.cancel_button.setText("正在取消…")
-        self._set_operation_progress("正在取消；当前查询结束后会保留已完成结果…")
+        self._set_operation_progress("正在等待当前查询结束…")
 
     @Slot(int, int, str)
     def _show_progress(self, completed: int, total: int, work_code: str) -> None:
@@ -751,8 +814,6 @@ class OrganizerPage(QWidget):
             # With no previous collection, retain the existing useful behavior
             # of showing completed rows from a cancelled replace scan.
             self._commit_preview(preview)
-            self._set_feedback("扫描已取消；已完成和未处理项目仍可检查，但不可执行。", "success")
-            self._update_summary(preview)
             return
 
         if self.state.scan_mode is ScanMode.APPEND and self.state.preview is not None:
@@ -776,8 +837,9 @@ class OrganizerPage(QWidget):
             self._table_selection_changed()
             preview = self.state.preview
             assert preview is not None
+            self._update_summary(preview)
             self._update_preview_controls()
-            self._set_feedback("追加预览完成；未修改本地文件。", "success")
+            self._clear_feedback()
         else:
             self._commit_preview(preview, reconcile=self.state.scan_mode is ScanMode.RECONCILE)
 
@@ -802,29 +864,14 @@ class OrganizerPage(QWidget):
                                 f"未执行 {result.not_executed_count} 项。")
             self._set_feedback(message, "success")
             self._set_operation_progress("")
-            self._update_summary(preview)
             return
 
-        if (
-            self.state.scan_mode is not ScanMode.APPEND
-            and not preview.plans
-            and not preview.scan.candidates
-        ):
-            self._set_feedback("未发现可整理的作品文件夹；未修改本地文件。", "success")
-        elif self.state.scan_mode is not ScanMode.APPEND:
-            self._set_feedback("预览生成完成；未修改本地文件。", "success")
         self._set_operation_progress("")
-        self._update_summary(preview)
 
     def set_preview(self, preview: OrganizerPreview) -> None:
         """Render a preview directly for smoke tests and embedding callers."""
+        self._clear_feedback()
         self._commit_preview(preview)
-        self._set_feedback(
-            "扫描已取消；已完成和未处理项目仍可检查，但不可执行。"
-            if preview.cancelled else "预览生成完成；未修改本地文件。",
-            "success",
-        )
-        self._update_summary(preview)
         self._update_execute_button()
 
     @property
@@ -859,7 +906,10 @@ class OrganizerPage(QWidget):
     @Slot(str)
     def _input_root_changed(self, value: str) -> None:
         self.state.input_root = value
+        if value:
+            self._editing_path = True
         self._update_root_difference()
+        self._update_empty_state()
 
     @Slot()
     def _table_selection_changed(self) -> None:
@@ -870,7 +920,6 @@ class OrganizerPage(QWidget):
             current.row() if current.isValid() else None,
         )
         self._update_preview_controls()
-        self._update_action_labels()
         self._refresh_detail(current.row() if current.isValid() else None)
 
     def _clear_highlight(self) -> None:
@@ -883,7 +932,6 @@ class OrganizerPage(QWidget):
     def refresh_mutation_state(self) -> None:
         """Refresh only journal-backed controls after another UI entry point mutates."""
         self._refresh_recent_transaction()
-        self._update_execute_button()
 
     @Slot()
     def mark_filesystem_changed(self) -> None:
@@ -896,29 +944,17 @@ class OrganizerPage(QWidget):
             return
         self._invalidate_preview(PreviewStaleReason.FILESYSTEM_CHANGED)
         self._refresh_recent_transaction()
-        self._update_execute_button()
 
     def _update_execute_button(self) -> None:
+        self._update_checks()
+        self._refresh_status_banner()
+
+    def _update_checks(self) -> None:
         self.state.settings_generation = self._organizer_service.settings_generation
-        self.state.executor_available = False
-        blocked = True
-        if self._execution_service is not None:
-            try:
-                self.state.executor_available = self._execution_service.available
-                unresolved = self._execution_service.unresolved_transaction()
-                if unresolved is not None:
-                    self.state.unresolved_transaction_id = unresolved.transaction_id
-                blocked = unresolved is not None or not self.state.executor_available
-            except Exception:
-                self._journal_unavailable = True
-                self._journal_error_message = "无法读取重命名记录；执行和撤销已暂停。"
-                blocked = True
-        self.state.mutation_blocked = blocked or self._journal_unavailable
         self.execute_button.setText(f"执行重命名（{self.state.checked_ready_count} 项）")
         self.execute_button.setEnabled(self.state.can_execute)
         self._update_action_hint()
         self._update_bulk_controls()
-        self._refresh_status_banner()
 
     @Slot(object)
     def _show_execution_result(self, value: object) -> None:
@@ -940,8 +976,8 @@ class OrganizerPage(QWidget):
             )
         elif result.status.name == "RECOVERY_REQUIRED":
             self._set_feedback(
-                "重命名状态需要恢复：文件系统与 journal 可能不同步。"
-                " 请不要立即重新执行；详细信息已写入日志。",
+                "文件夹与重命名记录可能不一致。"
+                "请在历史中核对位置。",
                 "error",
             )
         else:
@@ -1018,31 +1054,31 @@ class OrganizerPage(QWidget):
 
     @Slot()
     def execute_rename(self) -> None:
-        self._update_execute_button()
+        self._refresh_recent_transaction()
         plans = self.selected_ready_plans()
         if self._execution_service is None or not self.state.can_execute or not plans:
             return
         warning_count = sum(bool(plan.warnings) for plan in plans)
-        text = f"即将重命名 {len(plans)} 个文件夹。 不会移动或删除文件。 不会覆盖已存在目录。"
-        if warning_count:
-            text += f" 其中 {warning_count} 项包含路径警告。"
-        dialog = QMessageBox(self)
-        dialog.setIcon(QMessageBox.Icon.Warning)
-        dialog.setWindowTitle("确认执行重命名")
-        dialog.setText(text)
-        dialog.setStandardButtons(
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
-        )
-        dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
-        details = " ".join(f"{plan.source_path.name} -> {plan.target_path}" for plan in plans)
-        dialog.setDetailedText(details)
-        if dialog.exec() != QMessageBox.StandardButton.Yes:
-            return
         root = (
             str(self.state.preview.root_path)
             if self.state.preview is not None
             else self.state.input_root.strip()
         )
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Question)
+        dialog.setWindowTitle("确认重命名")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(f"重命名这 {len(plans)} 个文件夹？")
+        warning = f"\n其中 {warning_count} 项包含路径警告。" if warning_count else ""
+        dialog.setInformativeText(root + warning)
+        dialog.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+        )
+        dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        details = "\n".join(f"{plan.source_path.name} → {plan.target_path}" for plan in plans)
+        dialog.setDetailedText(details)
+        if dialog.exec() != QMessageBox.StandardButton.Yes:
+            return
         service = self._execution_service
         self._start_action(
             lambda callback: service.execute(
@@ -1056,7 +1092,7 @@ class OrganizerPage(QWidget):
 
     @Slot()
     def undo_recent(self) -> None:
-        if self._undo_service is None or self._thread is not None:
+        if self._undo_service is None or self.is_busy():
             return
         try:
             transaction = self._undo_service.latest_transaction()
@@ -1066,14 +1102,13 @@ class OrganizerPage(QWidget):
         if transaction is None:
             self._refresh_recent_transaction()
             return
-        count = sum(
-            operation.status.name == "SUCCESS" and operation.undo_status.name != "SUCCESS"
-            for operation in transaction.operations
-        )
+        count = pending_undo_count(transaction.operations)
         dialog = QMessageBox(self)
         dialog.setIcon(QMessageBox.Icon.Warning)
         dialog.setWindowTitle("确认撤销重命名")
-        dialog.setText(f"将撤销最近一次重命名。 {count} 个目录将恢复到执行前的名称。")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(f"将 {count} 个文件夹恢复为原名？")
+        dialog.setInformativeText(str(transaction.root))
         dialog.setStandardButtons(
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
         )
@@ -1167,7 +1202,6 @@ class OrganizerPage(QWidget):
         self._set_loading(False)
         self.cancel_button.setText("取消扫描")
         self._set_operation_progress("")
-        self._update_execute_button()
         self._refresh_recent_transaction()
 
     @Slot()
@@ -1177,7 +1211,6 @@ class OrganizerPage(QWidget):
         self.state.finish_operation()
         self._set_action_loading(False)
         self._set_operation_progress("")
-        self._update_execute_button()
         self._refresh_recent_transaction()
         if self.state.reconciliation_pending:
             self.retry_refresh()
@@ -1194,7 +1227,6 @@ class OrganizerPage(QWidget):
         self.execute_button.setEnabled(False)
         self.undo_button.setEnabled(False)
         self.table.setEnabled(not loading)
-        self.input_hint_label.setVisible(not loading and not self._operation_message)
         self._update_preview_controls()
 
     def is_busy(self) -> bool:
@@ -1213,7 +1245,6 @@ class OrganizerPage(QWidget):
         self.cancel_button.setEnabled(loading)
         self.cancel_button.setVisible(loading)
         self.table.setEnabled(not loading)
-        self.input_hint_label.setVisible(not loading and not self._operation_message)
         self._update_preview_controls()
         self._refresh_status_banner()
         if loading:
@@ -1231,92 +1262,52 @@ class OrganizerPage(QWidget):
         self._update_execute_button()
 
     def _refresh_recent_transaction(self) -> None:
-        self._undo_pending = False
+        """Refresh mutation gates at operation boundaries, never per checkbox."""
         self._journal_unavailable = False
         self._journal_error_message = ""
+        self.state.executor_available = False
         self.state.unresolved_transaction_id = None
-        if self._execution_service is not None:
-            try:
-                if not self._execution_service.available:
-                    self._journal_unavailable = True
-                    self._journal_error_message = "重命名记录 journal 暂不可用。"
-            except Exception:
-                self._journal_unavailable = True
-                self._journal_error_message = "无法读取重命名记录 journal。"
-        if self._undo_service is None and self._execution_service is None:
-            self.undo_button.setEnabled(False)
-            self.view_transaction_button.hide()
-            self.recent_transaction_label.setText("最近可撤销：撤销服务不可用")
-            self._refresh_status_banner()
-            self._update_empty_state()
-            return
+        transaction = unresolved = None
         try:
-            transaction_service = self._undo_service or self._execution_service
-            unresolved = (
-                transaction_service.unresolved_transaction()
-                if transaction_service is not None else None
-            )
+            if self._execution_service is not None:
+                self.state.executor_available = self._execution_service.available
+                self._journal_unavailable = not self.state.executor_available
+            journal = self._undo_service or self._execution_service
+            if journal is not None:
+                unresolved = journal.unresolved_transaction()
             if unresolved is not None:
                 self.state.unresolved_transaction_id = unresolved.transaction_id
-                self.view_transaction_button.show()
-                self.undo_button.setEnabled(False)
-                self.recent_transaction_label.setText(
-                    f"需要恢复的事务：{unresolved.transaction_id} · "
-                    f"{unresolved.display_status.value}"
-                )
-                self.recent_transaction_label.set_extra_tooltip(
-                    f"事务：{unresolved.transaction_id}\n根目录：{unresolved.root}\n"
-                    f"状态：{unresolved.display_status.value}"
-                )
-                self._refresh_status_banner()
-                self._update_empty_state()
-                return
-            self.view_transaction_button.hide()
-            transaction = (
-                self._undo_service.latest_transaction()
-                if self._undo_service is not None and not self._journal_unavailable else None
-            )
+            elif self._undo_service is not None and not self._journal_unavailable:
+                transaction = self._undo_service.latest_transaction()
         except Exception as exc:
-            self.undo_button.setEnabled(False)
-            self.view_transaction_button.hide()
             self._journal_unavailable = True
-            self._journal_error_message = f"读取重命名记录失败：{exc}"
-            self.recent_transaction_label.setText("最近可撤销：journal 暂不可用")
-            self._refresh_status_banner()
-            self._update_empty_state()
-            return
-        if self._journal_unavailable:
-            self.undo_button.setEnabled(False)
-            self.view_transaction_button.hide()
-            self.recent_transaction_label.setText("最近可撤销：journal 暂不可用")
-            self._refresh_status_banner()
-            self._update_empty_state()
-            return
-        if transaction is None:
-            self.undo_button.setEnabled(False)
-            self.recent_transaction_label.setText("最近可撤销：无")
-            self.recent_transaction_label.set_extra_tooltip("")
-            self._refresh_status_banner()
-            self._update_empty_state()
-            return
-        pending = sum(
-            operation.status.name == "SUCCESS" and operation.undo_status.name != "SUCCESS"
-            for operation in transaction.operations
+            self._journal_error_message = f"读取重命名记录失败：{exc}。"
+
+        self.state.mutation_blocked = (
+            self._journal_unavailable or unresolved is not None or not self.state.executor_available
         )
-        self._undo_pending = pending > 0
-        self.undo_button.setEnabled(self._thread is None and pending > 0)
-        self.view_transaction_button.hide()
-        if pending:
+        self.view_transaction_button.setVisible(unresolved is not None)
+        self._undo_pending = False
+        if unresolved is not None:
+            self.recent_transaction_label.setText(f"待处理目录：{unresolved.root}")
+            self.recent_transaction_label.set_extra_tooltip(
+                f"{unresolved.transaction_id} · {unresolved.display_status.value}"
+            )
+        elif transaction is not None:
+            pending = pending_undo_count(transaction.operations)
+            self._undo_pending = pending > 0
             self.recent_transaction_label.setText(
-                f"最近可撤销：{transaction.created_at:%Y-%m-%d %H:%M} · "
+                f"最近一次：{local_datetime(transaction.created_at):%Y-%m-%d %H:%M} · "
                 f"可撤销：{pending} 项"
             )
-        else:
-            self.recent_transaction_label.setText(
-                f"最近事务：{transaction.created_at:%Y-%m-%d %H:%M} · 已无可撤销项"
+            self.recent_transaction_label.set_extra_tooltip(
+                f"{transaction.root} · {transaction.transaction_id}"
             )
-        self.recent_transaction_label.set_extra_tooltip(transaction.transaction_id)
-        self._refresh_status_banner()
+        else:
+            self.recent_transaction_label.setText("最近可撤销：无")
+        self.undo_button.setEnabled(not self.is_busy() and self._undo_pending)
+        self.undo_button.setVisible(self._undo_pending)
+        self._update_execute_button()
         self._update_empty_state()
 
     def _clear_preview(self) -> None:
@@ -1351,11 +1342,12 @@ class OrganizerPage(QWidget):
             replanned = self._organizer_service.reevaluate_preview(self.state.preview)
         except Exception:
             logger.exception("Could not re-evaluate surviving Organizer plans")
+            self._update_summary(self.state.preview)
             self._invalidate_preview(PreviewStaleReason.FILESYSTEM_CHANGED)
             self._show_error("项目已移除，但剩余计划无法重新检查；请重新扫描。")
             return
         self.preview_model.reevaluate_preview(replanned)
-        self._set_feedback(f"已从当前预览移除 {len(rows)} 项；未修改本地文件。", "success")
+        self._set_feedback(f"已从预览移除 {len(rows)} 项", "success")
         assert self.state.preview is not None
         self._update_summary(self.state.preview)
         self._update_preview_context()
@@ -1376,8 +1368,21 @@ class OrganizerPage(QWidget):
         self.table.setFocus(Qt.FocusReason.MouseFocusReason)
         return True
 
+    def _locate_row(self, row: int) -> None:
+        if 0 <= row < len(self.state.plans) and not self.is_busy():
+            self.table.selectRow(row)
+            self.table.scrollTo(self.preview_model.index(row, 2))
+
+    def _lookup_current_work(self) -> None:
+        row = self.table.currentIndex().row()
+        if 0 <= row < len(self.state.plans):
+            code = self.state.plans[row].work_code
+            if code:
+                self.lookup_requested.emit(code)
+
     def _show_preview_menu(self, pos: QPoint) -> None:
         if self._select_context_row(pos):
+            self.lookup_action.setEnabled(bool(self.state.plans[self.table.currentIndex().row()].work_code))
             self.preview_menu.popup(self.table.viewport().mapToGlobal(pos))
 
     @Slot()
@@ -1391,7 +1396,7 @@ class OrganizerPage(QWidget):
         if self.is_busy():
             return
         self._clear_preview()
-        self._set_feedback("预览已清空；未修改本地文件。", "success")
+        self._clear_feedback()
         self._update_execute_button()
 
     def _commit_preview(self, preview: OrganizerPreview, *, reconcile: bool = False) -> None:
@@ -1423,18 +1428,19 @@ class OrganizerPage(QWidget):
         self._update_empty_state()
 
     def _update_bulk_controls(self) -> None:
-        editable = self.state.checks_editable and not self._journal_unavailable and any(
-            plan.status is RenamePlanStatus.READY for plan in self.state.plans
-        )
+        editable = (self.state.checks_editable and not self._journal_unavailable
+                    and self._ready_count > 0)
         self.bulk_menu_button.setEnabled(editable)
         for action in self.bulk_actions.values():
             action.setEnabled(editable)
 
     def _update_summary(self, preview: OrganizerPreview | None) -> None:
+        self.search.set_plans(preview.plans if preview else ())
         if preview is None:
+            self._ready_count = 0
             self.summary_label.clear_counts()
             return
-        ready = preview.count(RenamePlanStatus.READY)
+        self._ready_count = ready = preview.count(RenamePlanStatus.READY)
         unchanged = preview.count(RenamePlanStatus.UNCHANGED)
         total = len(preview.plans)
         non_executable = total - ready - unchanged
@@ -1457,76 +1463,68 @@ class OrganizerPage(QWidget):
 
     def _update_root_difference(self) -> None:
         root = self.state.committed_preview_root
-        if root is None:
-            self.input_root_difference_label.hide()
-            return
-        input_root = self.state.input_root.strip()
-        if input_root and normalized_path_identity(input_root) == normalized_path_identity(root):
-            self.input_root_difference_label.hide()
-            self.input_root_difference_label.clear()
-            return
-        if not input_root:
-            message = f"下次扫描目录尚未设置；当前预览仍属于 {root}。"
-        else:
-            message = (
-                f"输入目录已更改；当前预览仍属于 {root}。"
-                "扫描成功后才会替换当前预览。"
-            )
-        self.input_root_difference_label.setText(message)
-        self.input_root_difference_label.setAccessibleDescription(message)
-        self.input_root_difference_label.show()
+        value = self.state.input_root.strip()
+        differs = root is not None and (
+            not value or normalized_path_identity(value) != normalized_path_identity(root)
+        )
+        self.preview_path_row.setVisible(differs)
+        self.input_root_difference_label.setVisible(differs)
+        if differs:
+            self.input_root_difference_label.setText("新目录尚未扫描" if value else "未输入新目录")
+            self.input_root_difference_label.setAccessibleDescription(f"当前预览目录为 {root}")
 
     def _update_empty_state(self) -> None:
         has_rows = bool(self.state.plans)
         has_preview = self.state.preview is not None
-        self.preview_context.setVisible(has_preview)
+        busy = self.is_busy()
+        show_input = self._editing_path or has_preview or busy
+        self.input_panel.setVisible(show_input)
+        self.empty_actions.setVisible(not show_input)
+        self.search.setVisible(has_rows)
+        self.search.setEnabled(not busy)
+        skipped = self.state.preview.skipped_count if self.state.preview else 0
+        self.summary_label.setVisible(has_rows or skipped > 0)
+        self.preview_context.setVisible(has_preview and (not self.summary_label.isHidden()
+                                                        or not self.preview_path_row.isHidden()))
         self.preview_actions.setVisible(has_preview)
+        self.remove_button.setVisible(has_rows)
+        self.execute_button.setVisible(has_rows)
         self.bulk_toolbar.setVisible(has_rows)
         self.undo_region.setVisible(
-            has_preview or self._undo_pending
-            or self.state.unresolved_transaction_id is not None or self._journal_unavailable
+            self._undo_pending or self.state.unresolved_transaction_id is not None
         )
-        self.input_hint_label.setVisible(has_preview and not self.is_busy())
-        if not has_rows:
-            self.detail_panel.hide()
         self.table.setVisible(has_rows)
         self.empty_state.setVisible(not has_rows)
         if has_rows:
             return
-        if self.state.preview is None:
-            self.empty_title_label.setText("尚未生成预览")
-            self.empty_description_label.setText(
-                "选择上方目录并扫描，或拖入作品目录以生成预览。"
-            )
-        elif self.state.stale:
-            self.empty_title_label.setText("当前预览没有可检查的行")
-            self.empty_description_label.setText("预览行仍为空；状态说明会显示在上方。")
+        self.detail_panel.hide()
+        if busy:
+            title = "正在生成预览…" if self.state.busy is BusyOperation.SCAN else "正在处理…"
+            detail = ""
+        elif has_preview:
+            title = "预览为空"
+            detail = "可以拖入作品文件夹，或重新扫描目录。"
         else:
-            self.empty_title_label.setText("当前预览没有项目")
-            self.empty_description_label.setText(
-                "没有发现可整理的作品文件夹。更改下次扫描目录后可再次扫描。"
-            )
+            title = "拖入作品文件夹"
+            detail = "按 RJ、BJ 或 VJ 编号生成重命名预览"
+        self.empty_title_label.setText(title)
+        self.empty_description_label.setText(detail)
+        self.empty_description_label.setVisible(bool(detail))
 
     def _refresh_detail(self, row: int | None) -> None:
-        """Render detail from the current state identity and structured plan data."""
+        """Show detail only when a row in this preview is current."""
         plans = self.state.plans
-        if not plans:
+        if (row is None or not 0 <= row < len(plans)
+                or self.state.row_keys[row] != self.state.current_key):
             self.detail_panel.hide()
-            return
-        self.detail_panel.show()
-        if row is None or not 0 <= row < len(plans):
-            self.detail_summary_label.setText("选择一行查看当前行详情")
-            self.detail_title_label.setText("选择一行查看作品标题和诊断")
+            self.detail_summary_label.clear()
+            self.detail_title_label.clear()
             self.detail_metadata_label.clear()
             self.detail_source_path.set_path("")
             self.detail_target_path.set_path("")
             self.detail_diagnostics.clear()
             return
-
-        key = self.state.row_keys[row]
-        if key != self.state.current_key:
-            self.detail_summary_label.setText("选择一行查看当前行详情")
-            return
+        self.detail_panel.show()
         plan = plans[row]
         code = plan.work_code or "、".join(plan.work_codes) or "—"
         title = plan.work.title if plan.work is not None else "作品元数据不可用"
@@ -1538,7 +1536,7 @@ class OrganizerPage(QWidget):
         status = self.preview_model.status_label(row)
         if plan.warnings and plan.status is RenamePlanStatus.READY:
             status += f" · 另有 {len(plan.warnings)} 条警告"
-        self.detail_summary_label.setText(f"当前行：{code} · {status}")
+        self.detail_summary_label.setText(f"{code} · {status}")
         self.detail_title_label.setText(title)
         self.detail_metadata_label.setText(metadata)
         self.detail_source_path.set_path(str(plan.source_path))
@@ -1547,8 +1545,8 @@ class OrganizerPage(QWidget):
         )
         self.detail_target_path.set_path(target)
         diagnostics = plan_diagnostics(plan)
-        self.detail_diagnostics.setPlainText(diagnostics or "无警告或阻止原因。")
-        self.detail_diagnostics.setFixedHeight(56 if diagnostics else 24)
+        self.detail_diagnostics.setPlainText(diagnostics)
+        self.detail_diagnostics.setVisible(bool(diagnostics))
 
     def _detail_expanded_changed(self, expanded: bool) -> None:
         self._detail_user_touched = True
@@ -1618,9 +1616,9 @@ class OrganizerPage(QWidget):
             self.drop_overlay.setText(
                 "松开以追加到当前预览" if self.state.plans else "松开以添加作品目录"
             )
+            top = self.page_header.geometry().bottom() + 12
             self.drop_overlay.setGeometry(QRect(
-                20, self.input_panel.y(), max(0, self.width() - 40),
-                max(0, self.height() - self.input_panel.y() - 16),
+                24, top, max(0, self.width() - 48), max(0, self.height() - top - 18),
             ))
             self.drop_overlay.raise_()
         self.drop_overlay.setVisible(active)
@@ -1635,7 +1633,7 @@ class OrganizerPage(QWidget):
         if hasattr(self, "drop_overlay"):
             if kind in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
                 paths = local_directory_paths(event.mimeData())
-                accepted = bool(paths)
+                accepted = bool(paths) and not self.is_busy()
                 self._show_drop_overlay(accepted and kind != QEvent.Type.Drop)
                 if accepted:
                     event.acceptProposedAction()
@@ -1674,29 +1672,15 @@ class OrganizerPage(QWidget):
     def _update_action_labels(self) -> None:
         highlighted = len(self.state.highlighted_keys)
         checked = self.state.checked_ready_count
-        self.highlight_count_label.setText(f"高亮 {highlighted} 项")
-        self.remove_button.setText(f"从预览移除（{highlighted}）")
+        self.remove_button.setText(f"移除选中（{highlighted}）" if highlighted else "移除选中")
         self.execute_button.setText(f"执行重命名（{checked} 项）")
         self._update_action_hint()
 
     def _update_action_hint(self) -> None:
-        if self.is_busy():
-            message = "操作进行中；请等待当前任务完成。"
-        elif self.state.unresolved_transaction_id is not None:
-            message = "请先查看并处理未解决事务。"
-        elif self._journal_unavailable:
-            message = "重命名记录不可用，执行与撤销已暂停。"
-        elif self.state.stale:
-            message = "当前预览只可检查；重新扫描或清空后才能执行。"
-        elif self.state.preview is None:
-            message = "扫描生成预览后，勾选可执行项目。"
-        elif self.state.checked_ready_count == 0:
-            message = "勾选可执行行；高亮选择与执行勾选相互独立。"
-        elif not self.state.executor_available:
-            message = "重命名执行服务当前不可用。"
-        else:
-            message = ("执行前再次确认并检查路径。" if self._compact_layout
-                       else "执行前会再次确认并检查目标路径。")
+        message = ""
+        if (self.state.checks_editable and self.state.checked_ready_count == 0
+                and self._ready_count > 0 and not self._journal_unavailable):
+            message = "勾选要重命名的项目"
         self.action_hint_label.setText(message)
 
     def _refresh_status_banner(self) -> None:
@@ -1709,14 +1693,14 @@ class OrganizerPage(QWidget):
             self.status_banner.show_status(
                 BannerState.BLOCKED,
                 "存在未解决的重命名事务",
-                "重命名和普通撤销已暂停。请查看该事务的记录与恢复信息。",
+                "先在历史中检查受影响的文件夹，再继续整理。",
             )
         elif self._journal_unavailable:
-            message = self._journal_error_message or "重命名记录暂不可用。"
+            message = self._journal_error_message or ""
             self.status_banner.show_status(
                 BannerState.BLOCKED,
                 "重命名记录不可用",
-                f"{message}为保证可恢复性，执行和撤销已暂停。",
+                f"{message}已暂停重命名和撤销。",
             )
         elif (self.state.reconciliation_root is not None and self.is_busy()
               and self.state.scan_mode is ScanMode.RECONCILE):
@@ -1732,7 +1716,7 @@ class OrganizerPage(QWidget):
             self.status_banner.show_status(
                 BannerState.INFO, title,
                 ("当前列表为撤销前的预览" if undo else "当前列表为执行前的预览")
-                + "，仅供等待刷新；执行勾选与重命名暂不可用。")
+                + "。")
         elif self.state.stale:
             if self.state.reconciliation_root is not None:
                 title = "重命名已完成，但预览刷新失败。"
@@ -1743,17 +1727,17 @@ class OrganizerPage(QWidget):
                              else "撤销已完成，但预览刷新失败。")
                 self.status_banner.show_status(
                     BannerState.STALE, title,
-                    "当前列表可能已过期，请重新刷新。行仍可检查，但不能勾选或执行。")
+                    "请重试刷新，或重新扫描目录。")
                 return
             if self.state.stale_reason is PreviewStaleReason.SETTINGS_CHANGED:
-                title = "当前预览因设置变化已失效"
-                message = "行仍可查看和复制，但不能勾选或执行。请重新扫描，或清空预览。"
+                title = "命名设置已更改"
+                message = "重新扫描后即可继续整理。"
             elif self.state.stale_reason is PreviewStaleReason.CANCELLED:
-                title = "扫描已取消；结果仅供检查"
-                message = "已完成和未处理项目仍保留为诊断预览，不能执行。请重新扫描或清空。"
+                title = "扫描已取消"
+                message = "保留了部分预览。重新扫描后即可重命名。"
             else:
-                title = "当前预览因文件系统变化已失效"
-                message = "行仍可查看和复制，但不能勾选或执行。请重新扫描，或清空预览。"
+                title = "文件夹已发生变化"
+                message = "重新扫描后即可继续整理。"
             self.status_banner.show_status(BannerState.STALE, title, message)
         else:
             self.status_banner.clear_status()
@@ -1762,8 +1746,6 @@ class OrganizerPage(QWidget):
         self._operation_message = message
         self.progress_label.setText(message)
         self.progress_label.setVisible(bool(message))
-        if not message and not self.is_busy():
-            self.input_hint_label.setVisible(self.state.preview is not None)
 
     def _set_feedback(self, message: str, state: str = "success") -> None:
         self._feedback_timer.stop()
