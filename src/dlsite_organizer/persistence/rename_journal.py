@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
@@ -97,7 +97,7 @@ class RenameJournal(Protocol):
     ) -> None:
         ...
 
-    def mark_undo_conflict(self, transaction_id: str, sequence: int, error: str) -> None:
+    def mark_undo_conflicts(self, transaction_id: str, errors: Mapping[int, str]) -> None:
         ...
 
     def begin_undo(self, transaction_id: str, when: datetime) -> None:
@@ -185,8 +185,8 @@ class UnavailableRenameJournal:
         del transaction_id, sequence, error, when
         self._raise()
 
-    def mark_undo_conflict(self, transaction_id: str, sequence: int, error: str) -> None:
-        del transaction_id, sequence, error
+    def mark_undo_conflicts(self, transaction_id: str, errors: Mapping[int, str]) -> None:
+        del transaction_id, errors
         self._raise()
 
     def begin_undo(self, transaction_id: str, when: datetime) -> None:
@@ -458,26 +458,12 @@ class TransactionJournal:
         self._ensure_available()
         try:
             with self._database.session() as session:
-                session.execute(text('BEGIN IMMEDIATE'))
+                transaction = _lock_undo_candidate(session, transaction_id)
                 if session.scalar(
-                    select(RenameTransactionRecord.id).where(_unresolved_condition()).limit(1)
-                ) is not None:
-                    raise JournalError('已有未解决的事务，已阻止撤销文件操作。')
-                transaction = session.get(RenameTransactionRecord, transaction_id)
-                if transaction is None:
-                    raise JournalError(f'找不到重命名事务日志：{transaction_id}')
-                if transaction.status not in {
-                    TransactionStatus.COMPLETED.value,
-                    TransactionStatus.PARTIAL.value,
-                    TransactionStatus.UNDO_PARTIAL.value,
-                } or session.scalar(
-                    select(RenameOperationRecord.id).where(
-                        RenameOperationRecord.transaction_id == transaction_id,
-                        RenameOperationRecord.status == ExecutionStatus.SUCCESS.value,
-                        RenameOperationRecord.undo_status != UndoStatus.SUCCESS.value,
-                    ).limit(1)
+                    select(RenameOperationRecord.id).where(*_pending_operations(transaction_id))
+                    .limit(1)
                 ) is None:
-                    raise JournalError('该事务状态不允许撤销。')
+                    raise JournalError("该批次没有可撤销的项目。")
                 transaction.undo_state = UndoTransactionState.IN_PROGRESS.value
                 transaction.undo_started_at = when
                 transaction.undo_completed_at = None
@@ -490,12 +476,25 @@ class TransactionJournal:
         except Exception as exc:
             raise JournalError('无法写入撤销意图，未执行任何撤销文件操作。') from exc
 
-    def mark_undo_conflict(self, transaction_id: str, sequence: int, error: str) -> None:
-        self._write_operation(
-            transaction_id,
-            sequence,
-            {'undo_status': UndoStatus.CONFLICT.value, 'undo_error': error},
-        )
+    def mark_undo_conflicts(self, transaction_id: str, errors: Mapping[int, str]) -> None:
+        """Persist one failed preflight, leaving previously restored rows untouched."""
+        self._ensure_available()
+        try:
+            with self._database.session() as session:
+                _lock_undo_candidate(session, transaction_id)
+                pending = session.scalars(
+                    select(RenameOperationRecord).where(*_pending_operations(transaction_id))
+                ).all()
+                if not pending or {op.sequence for op in pending} != errors.keys():
+                    raise JournalError("待撤销项目已变化，未保存冲突记录。")
+                for operation in pending:
+                    operation.undo_status = UndoStatus.CONFLICT.value
+                    operation.undo_error = errors[operation.sequence]
+                session.commit()
+        except JournalError:
+            raise
+        except Exception as exc:
+            raise JournalError("无法保存撤销冲突记录。") from exc
 
     def mark_undo_recovery_required(
         self, transaction_id: str, sequence: int | None, error: str, when: datetime
@@ -614,6 +613,25 @@ class TransactionJournal:
     def _ensure_available(self) -> None:
         if not self.available:
             raise JournalUnavailableError('事务日志不可用，已禁止文件系统重命名。')
+
+
+def _lock_undo_candidate(session: Session, transaction_id: str) -> RenameTransactionRecord:
+    """Serialize preflight diagnostics and undo intent against other writers."""
+    session.execute(text("BEGIN IMMEDIATE"))
+    if session.scalar(
+        select(RenameTransactionRecord.id).where(_unresolved_condition()).limit(1)
+    ) is not None:
+        raise JournalError("有待核对的重命名记录，已暂停撤销。")
+    transaction = session.get(RenameTransactionRecord, transaction_id)
+    if transaction is None:
+        raise JournalError(f"找不到重命名批次 {transaction_id}")
+    if transaction.status not in {
+        TransactionStatus.COMPLETED.value,
+        TransactionStatus.PARTIAL.value,
+        TransactionStatus.UNDO_PARTIAL.value,
+    }:
+        raise JournalError("当前批次无法撤销。")
+    return transaction
 
 
 def _pending_operations(transaction_id):

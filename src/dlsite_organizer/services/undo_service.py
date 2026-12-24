@@ -201,27 +201,29 @@ class UndoService:
         )
         issues = preflight.issues
         if issues:
-            for operation in ordered:
-                error = issues.get(operation.sequence, '撤销整批 preflight 未通过。')
-                try:
-                    self._journal.mark_undo_conflict(
-                        transaction.transaction_id,
-                        operation.sequence,
-                        error,
-                    )
-                    self._notify_mutation_history_changed()
-                except Exception:
-                    logger.exception(
-                        'Could not persist undo conflict transaction=%s sequence=%d',
-                        transaction.transaction_id,
-                        operation.sequence,
-                    )
+            blocked = next(op for op in ordered if op.sequence in issues)
+            message = f"整批未执行。{blocked.source_path.name} · {issues[blocked.sequence]}"
+            if len(issues) > 1:
+                message += f" 另有 {len(issues) - 1} 项冲突。"
+            errors = {
+                op.sequence: issues.get(op.sequence, "同批其他项目有冲突，未撤销。")
+                for op in ordered
+            }
+            try:
+                self._journal.mark_undo_conflicts(transaction.transaction_id, errors)
+            except Exception:
+                logger.exception(
+                    'Could not persist undo conflicts transaction=%s', transaction.transaction_id,
+                )
+                message += " 冲突记录未保存。"
+            else:
+                self._notify_mutation_history_changed()
             snapshot = _read_or_local(self._journal, transaction, transaction.operations)
             return UndoResult(
                 status=TransactionStatus.FAILED,
                 transaction=snapshot,
                 operations=snapshot.operations,
-                error='撤销前验证失败：整批未执行，请处理冲突后重试。',
+                error=message,
             )
 
         when = _now()
@@ -442,7 +444,7 @@ def _undo_operation_identity(
     if current_identity is not None and observed_current != current_identity:
         raise RenamePreconditionError('重命名后的目录身份已改变，已拒绝。')
     if entry_exists(root, original, case_insensitive):
-        raise RenamePreconditionError('原始目录位置已有对象，禁止覆盖。')
+        raise RenamePreconditionError('原名已被占用，禁止覆盖。')
     if current == original or path_key(current, case_insensitive) == path_key(
         original, case_insensitive,
     ):
