@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QFontDatabase, QImage, QPainter, QPainterPath, QTextLayout
+from PySide6.QtGui import QFont, QFontDatabase, QImage, QPainter, QPainterPath, QTextLayout
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
@@ -260,30 +260,40 @@ def test_tag_limit_spinbox_preserves_stepper_bounds_and_unlimited_state(
     page.close()
 
 
+@pytest.mark.usefixtures("geometry_font_environment")
 def test_combo_and_spinbox_share_settings_field_height_without_forcing_width(
     qapp: QApplication, tmp_path: Path
 ) -> None:
+    # Match MainWindow's font and inherited stylesheet while retaining the page's own QSS.
+    qapp.setFont(QFont("Segoe UI", 10))
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    layout.setContentsMargins(0, 0, 0, 0)
     page = _page(tmp_path)
-    page.resize(960, 640)
-    page.show()
+    layout.addWidget(page)
+    host.setStyleSheet(light_stylesheet())
+    host.resize(960, 640)
+    host.show()
     qapp.processEvents()
 
-    fields = (
-        page.startup_mode_input,
-        page.metadata_locale_input,
-        page.max_tags_input,
-        page.template_input,
-    )
-    assert (
-        max(widget.height() for widget in fields) - min(widget.height() for widget in fields) <= 6
-    )
-    assert page.startup_mode_input.width() > page.max_tags_input.width()
-    assert page.save_button.isVisible()
-    scroll = page.findChild(QScrollArea)
-    assert scroll is not None
-    assert scroll.horizontalScrollBar().maximum() == 0
-    assert list(page.template_variable_buttons) == [value for _, value in page._VARIABLES]
-    page.close()
+    try:
+        assert page.size().toTuple() == (960, 640)
+        fields = (
+            page.startup_mode_input,
+            page.metadata_locale_input,
+            page.max_tags_input,
+            page.template_input,
+        )
+        heights = [widget.height() for widget in fields]
+        assert max(heights) - min(heights) <= 6, heights
+        assert page.startup_mode_input.width() > page.max_tags_input.width()
+        assert page.save_button.isVisible()
+        scroll = page.findChild(QScrollArea)
+        assert scroll is not None
+        assert scroll.horizontalScrollBar().maximum() == 0
+        assert list(page.template_variable_buttons) == [value for _, value in page._VARIABLES]
+    finally:
+        host.close()
 
 
 def test_combo_save_and_reset_remain_staged_until_explicit_save(

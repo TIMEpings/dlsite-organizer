@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import os
-from pathlib import Path
-
 import pytest
 from PySide6.QtCore import QPoint, Qt, qInstallMessageHandler
-from PySide6.QtGui import QFontDatabase, QFontInfo, QFontMetrics
+from PySide6.QtGui import QFontInfo, QFontMetrics
 from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QSplitter
 from tests.services.test_lookup import FakeProvider
 
@@ -31,41 +28,6 @@ def qapp() -> QApplication:
 
 def _window() -> MainWindow:
     return MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
-
-
-@pytest.fixture
-def geometry_font_environment(qapp: QApplication):
-    """Load installed Windows fonts only for this geometry characterization."""
-    original_font = qapp.font()
-    registered_ids: list[int] = []
-    if qapp.platformName().casefold() == "offscreen":
-        font_directory = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
-        font_files = (
-            (font_directory / "segoeui.ttf", "Segoe UI"),
-            (font_directory / "segoeuib.ttf", "Segoe UI"),
-            (font_directory / "msyh.ttc", "Microsoft YaHei"),
-        )
-        for path, family in font_files:
-            assert path.is_file(), f"Required installed system font is unavailable: {path}"
-            font_id = QFontDatabase.addApplicationFont(str(path))
-            assert font_id >= 0, f"Qt could not register installed system font: {path}"
-            registered_ids.append(font_id)
-            assert family in QFontDatabase.applicationFontFamilies(font_id)
-
-    families = set(QFontDatabase.families())
-    assert "Segoe UI" in families, "Segoe UI must be available in the geometry font environment"
-    assert "Microsoft YaHei" in families, (
-        "Microsoft YaHei must be available in the geometry font environment"
-    )
-
-    try:
-        yield
-    finally:
-        # MainWindow applies its theme to the shared QApplication. Restore the
-        # pre-test font and registrations so later tests keep their own setup.
-        qapp.setFont(original_font)
-        for font_id in reversed(registered_ids):
-            assert QFontDatabase.removeApplicationFont(font_id)
 
 
 def test_sidebar_top_breathing_space_aligns_first_item_with_page_header(
