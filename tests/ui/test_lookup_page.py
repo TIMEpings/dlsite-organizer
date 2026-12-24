@@ -1058,14 +1058,15 @@ def test_f5_refresh_bypasses_fresh_cache_and_replaces_visit(qapp, tmp_path):
         MutableClock,
         SequencedProvider,
         make_lookup,
-        make_work,
         open_service,
     )
 
-    provider = SequencedProvider([make_lookup(make_work(title=title)) for title in ("A", "B")])
+    code = "RJ01609020"
+    provider = SequencedProvider([
+        make_lookup(Work(workno=code, title=title)) for title in ("A", "B")
+    ])
     clock = MutableClock(datetime(2026, 8, 30, 10, 0, tzinfo=UTC))
     database, _, service = open_service(tmp_path / "metadata.sqlite3", provider, clock)
-    code = "RJ01609020"
     page = LookupPage(service, CoverService())
     try:
         service.lookup(code)

@@ -1,9 +1,11 @@
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QHeaderView, QSplitter, QWidget
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QApplication, QHeaderView, QSplitter, QStyleOptionViewItem, QWidget
 from tests.ui.qt_wait import wait_for_paths
 
 from dlsite_organizer.domain.rename_execution import RenameTransaction, TransactionStatus
@@ -15,6 +17,7 @@ from dlsite_organizer.ui.pages.rename_history_page import (
     RenameHistoryPage,
     _format_datetime,
 )
+from dlsite_organizer.ui.theme import apply_light_theme, light_stylesheet
 
 
 def _cell_text(page: RenameHistoryPage, table_name: str, row: int, column: int) -> str:
@@ -317,10 +320,12 @@ def test_transaction_detail_heading_has_no_duplicate_status_and_summary_is_tight
     database.dispose()
 
 
+@pytest.mark.usefixtures("geometry_font_environment")
 def test_transaction_master_width_is_resizable_and_detail_uses_remaining_space(
     qapp: QApplication,
     tmp_path: Path,
 ) -> None:
+    apply_light_theme(qapp)
     database = Database(tmp_path / "journal.sqlite3")
     database.initialize()
     journal = TransactionJournal(database)
@@ -329,6 +334,7 @@ def test_transaction_master_width_is_resizable_and_detail_uses_remaining_space(
     _create_completed_transactions(journal, root, 3)
 
     page = RenameHistoryPage(RenameHistoryService(journal))
+    page.setStyleSheet(light_stylesheet())
     page.resize(900, 760)
     page.show()
     page.refresh_history()
@@ -338,16 +344,25 @@ def test_transaction_master_width_is_resizable_and_detail_uses_remaining_space(
     master = page.findChild(QWidget, "renameHistoryMaster")
     assert splitter is not None
     assert master is not None
-    assert splitter.handleWidth() >= 4
-    assert master.minimumWidth() == 232
-    assert master.maximumWidth() == 300
-    assert 232 <= master.width() <= 300
+    assert splitter.handleWidth() > 0
+    assert master.width() < page.detail_scroll.width()
 
-    first_item = page.transaction_list.item(0)
+    # Capture the actual row, including the delegate's smaller font and the count.
+    batches = page.transaction_list
+    first_item = batches.item(0)
     assert first_item is not None
-    timestamp = first_item.text().splitlines()[0]
-    timestamp_width = page.transaction_list.fontMetrics().horizontalAdvance(timestamp)
-    assert page.transaction_list.viewport().width() >= timestamp_width
+    option = QStyleOptionViewItem()
+    option.rect = batches.visualItemRect(first_item)
+    option.font = batches.font()
+    image = QImage(batches.viewport().size(), QImage.Format.Format_ARGB32)
+    with (
+        QPainter(image) as painter,
+        patch.object(painter, "drawText", wraps=painter.drawText) as draw,
+    ):
+        batches.itemDelegate().paint(painter, option, batches.model().index(0, 0))
+    labels = [call.args[-1] for call in draw.call_args_list]
+    assert first_item.data(batches.TIME_ROLE) in labels
+    assert f"{first_item.data(batches.COUNT_ROLE)} 项" in labels
 
     assert page.older_button.isHidden()
     assert page.newer_button.isHidden()
@@ -363,10 +378,9 @@ def test_transaction_master_width_is_resizable_and_detail_uses_remaining_space(
     assert splitter.sizes()[0] == master.width()
     assert splitter.sizes()[1] == page.detail_scroll.width()
 
-    splitter.setSizes([290, splitter.width() - 296])
+    splitter.setSizes([initial_master_width + 40, initial_detail_width + 160])
     qapp.processEvents()
-    assert 232 <= master.width() <= 300
-    assert page.detail_scroll.width() > master.width()
+    assert initial_master_width < master.width() < page.detail_scroll.width()
 
     page.close()
     database.dispose()

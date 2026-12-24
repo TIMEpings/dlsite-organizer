@@ -8,7 +8,7 @@ import os
 import sys
 from collections.abc import Sequence
 
-from PySide6.QtCore import QThread, QTimer
+from PySide6.QtCore import Qt, QThread, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from dlsite_organizer import __version__
@@ -46,7 +46,7 @@ from dlsite_organizer.app.single_instance import (
     new_request_id,
 )
 from dlsite_organizer.ui.lightweight_window import LightweightWindow
-from dlsite_organizer.ui.main_window import MainWindow
+from dlsite_organizer.ui.main_window import MainPage, MainWindow
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +204,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         lifecycle.show_full_mode()
     QTimer.singleShot(0, durable.start)
     if invocation.mode is LaunchMode.NORMAL and not invocation.quick_rename_host:
-        _schedule_startup_smoke(application, window, lightweight_window, lifecycle)
+        _schedule_startup_smoke(
+            application, window, lightweight_window, lifecycle, settings.startup_mode
+        )
     exit_code = application.exec()
     lifecycle.request_shutdown()
     logger.info("DLsite Organizer stopped")
@@ -404,59 +406,41 @@ def _schedule_startup_smoke(
     window: MainWindow,
     lightweight_window: LightweightWindow,
     lifecycle: ApplicationLifecycle,
+    mode: StartupMode,
 ) -> None:
-    """Run the bounded packaged-startup probe when explicitly requested.
-
-    This hook is intentionally opt-in and has no effect during normal use.  It
-    lets the release process launch the exact executable in a fresh profile,
-    verify that the user-facing pages were constructed, and exit cleanly
-    without requiring GUI automation or a live DLsite connection.
-    """
+    """Verify the selected startup mode, navigation and packaged assets on request."""
     if os.environ.get("DLSITE_ORGANIZER_STARTUP_SMOKE") != "1":
         return
 
-    expected_pages = ["整理", "查询", "重命名历史"]
-    actual_pages = [
-        window.navigation_list.item(index).text()
+    routes = [
+        window.navigation_list.item(index).data(Qt.ItemDataRole.UserRole)
         for index in range(window.navigation_list.count())
     ]
-    expected_footer = ["设置", f"关于 · v{__version__}"]
-    actual_footer = [window.settings_button.text(), window.about_button.text()]
-    about_pixmap = window.about_page.branding_image.pixmap()
-    lightweight_pixmap = lightweight_window.drop_zone.branding_pixmap
-    icon_ready = not application.windowIcon().isNull()
-    about_branding_ready = about_pixmap is not None and not about_pixmap.isNull()
-    lightweight_branding_ready = (
-        lightweight_pixmap is not None and not lightweight_pixmap.isNull()
-    )
-    if (
-        actual_pages != expected_pages
-        or actual_footer != expected_footer
-        or not icon_ready
-        or not about_branding_ready
-        or not lightweight_branding_ready
-    ):
-        logger.error(
-            "Startup smoke failed: navigation pages=%s footer=%s "
-            "app_icon=%s about_branding=%s lightweight_branding=%s",
-            actual_pages,
-            actual_footer,
-            icon_ready,
-            about_branding_ready,
-            lightweight_branding_ready,
-        )
+    about = window.about_page.branding_image.pixmap()
+    lightweight = lightweight_window.drop_zone.branding_pixmap
+    checks = {
+        "startup_mode": (
+            window.isVisible() == (mode is StartupMode.FULL)
+            and lightweight_window.isVisible() == (mode is StartupMode.LIGHTWEIGHT)
+        ),
+        "navigation": routes == [MainPage.ORGANIZER, MainPage.LOOKUP, MainPage.HISTORY],
+        "app_icon": not application.windowIcon().isNull(),
+        "about_branding": about is not None and not about.isNull(),
+        "lightweight_branding": lightweight is not None and not lightweight.isNull(),
+        "version": window.about_page.version_value.text() == f"v{__version__}",
+    }
+    window.settings_button.click()
+    checks["settings"] = window.pages.currentWidget() is window.settings_page
+    window.about_button.click()
+    checks["about"] = window.pages.currentWidget() is window.about_page
+    window.navigate_to(MainPage.ORGANIZER)
+    failures = [name for name, passed in checks.items() if not passed]
+    if failures:
+        logger.error("Startup smoke failed: %s", ", ".join(failures))
         QTimer.singleShot(0, lambda: application.exit(3))
         return
 
-    logger.info(
-        "Startup smoke passed: MainWindow pages=%s footer=%s "
-        "app_icon=%s about_branding=%s lightweight_branding=%s",
-        actual_pages,
-        actual_footer,
-        icon_ready,
-        about_branding_ready,
-        lightweight_branding_ready,
-    )
+    logger.info("Startup smoke passed: mode=%s checks=%s", mode.value, ", ".join(checks))
     QTimer.singleShot(250, lifecycle.request_shutdown)
 
 
