@@ -4,15 +4,14 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QFont, QFontDatabase, QImage, QPainter, QPainterPath, QTextLayout
+from PySide6.QtCore import QPoint, QRectF, Qt
+from PySide6.QtGui import QFont, QFontDatabase, QImage, QPainter, QTextLayout
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QComboBox,
     QMessageBox,
-    QScrollArea,
     QSpinBox,
     QStyle,
     QStyleOptionButton,
@@ -140,45 +139,46 @@ def test_explorer_action_rendered_states_and_callbacks(qapp: QApplication, tmp_p
         page._render_explorer_registration(absent)
         page.register_explorer_button.click()
         integration.register_current_executable.assert_called_once_with()
-        assert page.explorer_status_label.text() == "状态：已注册"
+        assert page.explorer_status_label.text() == "已添加"
         page.remove_explorer_button.click()
         integration.unregister.assert_called_once_with()
-        assert page.explorer_status_label.text() == "状态：未注册"
+        assert page.explorer_status_label.text() == "未添加"
     finally:
         host.close()
 
 
-def test_settings_combos_keep_item_data_and_staged_keyboard_selection(
-    qapp: QApplication, tmp_path: Path
-) -> None:
+def test_startup_modes_support_keyboard_and_click_staging(qapp, tmp_path):
     page = _page(tmp_path)
-    combo = page.startup_mode_input
-    assert isinstance(combo, QComboBox)
-    assert [combo.itemData(index) for index in range(combo.count())] == [
-        StartupMode.FULL.value,
-        StartupMode.LIGHTWEIGHT.value,
-    ]
-    assert combo.currentData() == AppSettings().startup_mode.value
-
-    combo.setCurrentIndex(0)
-    combo.setFocus()
-    QTest.keyClick(combo, Qt.Key.Key_Down)
-    QTest.keyClick(combo, Qt.Key.Key_Enter)
-
-    assert combo.currentData() == StartupMode.LIGHTWEIGHT.value
-    assert not page._settings_service.config_path.exists()
-    page.close()
+    page.activateWindow()
+    try:
+        assert page.light_mode.isChecked()
+        assert not page.full_mode.isChecked()
+        page.light_mode.setFocus()
+        qapp.processEvents()
+        QTest.keyClick(page.light_mode, Qt.Key.Key_Right)
+        assert page.full_mode.isChecked() and not page.light_mode.isChecked()
+        assert page._settings_from_widgets().startup_mode is StartupMode.FULL
+        assert page.discard_button.isVisible()
+        QTest.mouseClick(page.light_mode, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
+        assert page.light_mode.isChecked() and not page.full_mode.isChecked()
+        assert page._settings_from_widgets().startup_mode is StartupMode.LIGHTWEIGHT
+        assert page.discard_button.isHidden()
+        assert not page._settings_service.config_path.exists()
+    finally:
+        page.close()
 
 
 def test_metadata_combo_keyboard_selection_and_disabled_rendering(
     qapp: QApplication, tmp_path: Path
 ) -> None:
     page = _page(tmp_path)
+    page.tabs.setCurrentIndex(2)
+    qapp.processEvents()
     combo = page.metadata_locale_input
     assert isinstance(combo, QComboBox)
     expected = [(label, code) for label, code in page._LOCALES]
     assert [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())] == [
-        (f"{label} ({code})", code) for label, code in expected
+        (label, code) for label, code in expected
     ]
 
     combo.setCurrentIndex(0)
@@ -191,7 +191,7 @@ def test_metadata_combo_keyboard_selection_and_disabled_rendering(
     combo.setEnabled(False)
     image = combo.grab().toImage()
     assert isinstance(image, QImage) and not image.isNull()
-    assert image.width() == combo.width()
+    assert image.deviceIndependentSize().width() == pytest.approx(combo.width(), abs=1)
     page.close()
 
 
@@ -199,6 +199,8 @@ def test_tag_limit_spinbox_preserves_stepper_bounds_and_unlimited_state(
     qapp: QApplication, tmp_path: Path
 ) -> None:
     page = _page(tmp_path)
+    page.tabs.setCurrentIndex(1)
+    qapp.processEvents()
     spin = page.max_tags_input
     assert isinstance(spin, QSpinBox)
     assert (spin.minimum(), spin.maximum(), spin.specialValueText()) == (0, 100, "不限")
@@ -270,19 +272,19 @@ def test_combo_and_spinbox_share_settings_field_height_without_forcing_width(
 
     try:
         assert page.size().toTuple() == (960, 640)
-        fields = (
-            page.startup_mode_input,
-            page.metadata_locale_input,
-            page.max_tags_input,
-            page.template_input,
-        )
-        heights = [widget.height() for widget in fields]
+        heights = []
+        for tab, fields in (
+            (1, (page.max_tags_input, page.template_input, page.sample_choice)),
+            (2, (page.metadata_locale_input, page.bonus_date_tolerance_input, page.timeout_input)),
+        ):
+            page.tabs.setCurrentIndex(tab)
+            qapp.processEvents()
+            assert all(widget.isVisible() for widget in fields)
+            heights.extend(widget.height() for widget in fields)
+            assert page.save_button.isVisible()
+            assert page.scroll_area.horizontalScrollBar().maximum() == 0
         assert max(heights) - min(heights) <= 6, heights
-        assert page.startup_mode_input.width() > page.max_tags_input.width()
-        assert page.save_button.isVisible()
-        scroll = page.findChild(QScrollArea)
-        assert scroll is not None
-        assert scroll.horizontalScrollBar().maximum() == 0
+        assert page.metadata_locale_input.width() > page.timeout_input.width()
         assert list(page.template_variable_buttons) == [value for _, value in page._VARIABLES]
     finally:
         host.close()
@@ -295,7 +297,7 @@ def test_combo_save_and_reset_remain_staged_until_explicit_save(
 ) -> None:
     config_path = tmp_path / "config.toml"
     page = _page(tmp_path)
-    page.startup_mode_input.setCurrentIndex(0)
+    page.full_mode.click()
     page.metadata_locale_input.setCurrentIndex(0)
     assert not config_path.exists()
 
@@ -310,7 +312,7 @@ def test_combo_save_and_reset_remain_staged_until_explicit_save(
         lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
     )
     page.reset_defaults()
-    assert page.startup_mode_input.currentData() == AppSettings().startup_mode.value
+    assert page._settings_from_widgets().startup_mode == AppSettings().startup_mode
     assert page.metadata_locale_input.currentData() == AppSettings().provider.metadata_locale
     assert load_settings(config_path) == saved
 
@@ -346,12 +348,9 @@ def test_tag_limit_save_and_reset_keep_the_original_contract(
     page.close()
 
 
-@pytest.mark.parametrize(
-    "upper,pressed", [(True, False), (False, False), (True, True), (False, True)]
-)
 @pytest.mark.parametrize("value,enabled", [(42, True), (0, True), (100, True), (0, False)])
 def test_stepper_feedback_preserves_the_rendered_outer_border(
-    qapp: QApplication, tmp_path: Path, upper: bool, pressed: bool, value: int, enabled: bool
+    qapp: QApplication, tmp_path: Path, value: int, enabled: bool
 ) -> None:
     host = QWidget()
     host.setStyleSheet(light_stylesheet())
@@ -361,47 +360,52 @@ def test_stepper_feedback_preserves_the_rendered_outer_border(
     host.resize(960, 640)
     host.show()
     host.activateWindow()
+    page.tabs.setCurrentIndex(1)
+    qapp.processEvents()
     spin = page.max_tags_input
-    scroll = page.findChild(QScrollArea)
-    assert scroll is not None
-    scroll.ensureWidgetVisible(spin)
-    spin.setValue(value)
+    page.scroll_area.ensureWidgetVisible(spin)
     spin.setEnabled(enabled)
     spin.setFocus(Qt.FocusReason.TabFocusReason)
-    QTest.mouseMove(host, QPoint(1, 1))
-    QTest.qWait(30)
-    before = spin.grab().toImage()
-    option = QStyleOptionSpinBox()
-    spin.initStyleOption(option)
-    control = QStyle.SubControl.SC_SpinBoxUp if upper else QStyle.SubControl.SC_SpinBoxDown
-    target = spin.style().subControlRect(QStyle.ComplexControl.CC_SpinBox, option, control, spin)
-    try:
-        QTest.mouseMove(spin, target.center())
-        QTest.qWait(30)
-        if pressed:
-            QTest.mousePress(spin, Qt.MouseButton.LeftButton, pos=target.center())
-        after = spin.grab().toImage()
-        # Compare only the exterior frame, not text, chevrons, or feedback pixels.
-        interior = QPainterPath()
-        interior.addRoundedRect(
+
+    def frame() -> QImage:
+        # Mask the changing number and feedback, preserving the rounded frame.
+        image = spin.grab().toImage()
+        painter = QPainter(image)
+        painter.setBrush(Qt.GlobalColor.white)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(
             QRectF(spin.rect()).adjusted(2, 2, -2, -2),
             Shape.CONTROL_RADIUS - 2,
             Shape.CONTROL_RADIUS - 2,
         )
-        dpr = before.devicePixelRatio()
-        for x in range(before.width()):
-            for y in range(before.height()):
-                if not interior.contains(QPointF((x + 0.5) / dpr, (y + 0.5) / dpr)):
-                    assert before.pixel(x, y) == after.pixel(x, y), (x, y, upper, pressed)
-        assert target.width() >= 22
-        assert target.height() >= 14
-        # Qt includes the unpainted subcontrol margin in its mouse hit rectangle.
-        assert spin.rect().contains(target)
-        if not pressed:
+        painter.end()
+        return image
+
+    try:
+        for step, control in (
+            (1, QStyle.SubControl.SC_SpinBoxUp),
+            (-1, QStyle.SubControl.SC_SpinBoxDown),
+        ):
+            spin.setValue(value)
+            QTest.mouseMove(host, QPoint(1, 1))
+            qapp.processEvents()
+            before = frame()
+            option = QStyleOptionSpinBox()
+            spin.initStyleOption(option)
+            target = spin.style().subControlRect(
+                QStyle.ComplexControl.CC_SpinBox, option, control, spin
+            )
+            assert target.width() >= 22 and target.height() >= 14
+            assert spin.rect().contains(target)
+            QTest.mouseMove(spin, target.center())
+            qapp.processEvents()
+            assert frame() == before, (control, "hover")
             assert spin.value() == value
-        if value == 0:
-            assert spin.specialValueText() == "不限"
+            QTest.mousePress(spin, Qt.MouseButton.LeftButton, pos=target.center())
+            try:
+                assert frame() == before, (control, "pressed")
+            finally:
+                QTest.mouseRelease(spin, Qt.MouseButton.LeftButton, pos=target.center())
+            assert spin.value() == (max(0, min(100, value + step)) if enabled else value)
     finally:
-        if pressed:
-            QTest.mouseRelease(spin, Qt.MouseButton.LeftButton, pos=target.center())
         host.close()

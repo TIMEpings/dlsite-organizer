@@ -46,7 +46,7 @@ from dlsite_organizer.domain.bonus_coverage import (
 )
 from dlsite_organizer.domain.manual_review import CandidateReviewOutcome, ManualReviewProvenance
 from dlsite_organizer.domain.relation import Confidence, RelationType, TranslationRole
-from dlsite_organizer.domain.work import AgeCategory, TranslationAttribution, WorkLanguage
+from dlsite_organizer.domain.work import AgeCategory, TranslationAttribution, Work, WorkLanguage
 from dlsite_organizer.domain.work_code import (
     MultipleWorkCodes,
     WorkCode,
@@ -108,6 +108,7 @@ class LookupPage(QWidget):
     ) -> None:
         super().__init__(parent)
         self._lookup_service = lookup_service
+        self._request_generation = 0
         self._cover_service = cover_service
         self._thread: QThread | None = None
         self._worker: LookupWorker | BonusSearchWorker | None = None
@@ -156,6 +157,11 @@ class LookupPage(QWidget):
         self._copy_feedback_timer.setSingleShot(True)
         self._copy_feedback_timer.setInterval(1400)
         self._copy_feedback_timer.timeout.connect(self._copy_feedback_expired)
+
+    @property
+    def current_work(self) -> Work | None:
+        """The currently displayed work, available for a local naming preview."""
+        return self._current_result.work if self._current_result else None
 
     def _build_ui(self) -> None:
         page_layout = QVBoxLayout(self)
@@ -1190,6 +1196,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         self.code_input.setText(code)
         self._enter_busy_state(force_refresh)
         thread = QThread()
+        self._request_generation = self._lookup_service.settings_generation
         worker = LookupWorker(self._lookup_service, self._cover_service, code, force_refresh)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -1233,6 +1240,8 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
         if not self._accept_worker_updates:
             return
         result = cast(LookupResult, value)
+        if self._request_generation != self._lookup_service.settings_generation:
+            result = self._renamed(result)
         index = self._history_index
         if index >= 0 and self._history[index].result.work.workno == result.work.workno:
             self._history[index] = _LookupVisit(result, scroll=self._history[index].scroll)
@@ -1243,6 +1252,30 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             self._history_index = len(self._history) - 1
         self._show_result(result)
         self._update_history_buttons()
+
+    def _renamed(self, result: LookupResult) -> LookupResult:
+        updated = self._lookup_service.format_name(result.work)
+        if updated == result.formatted_name:
+            return result
+        return replace(result, formatted_name=updated)
+
+    def refresh_names(self) -> None:
+        """Keep copy targets current without refetching work, covers or relations."""
+        for visit in self._history:
+            visit.result = self._renamed(visit.result)
+        if self._current_result is not None:
+            result = self._renamed(self._current_result)
+            if result is not self._current_result:
+                self._current_result = result
+                self._display_name(result)
+
+    def _display_name(self, result: LookupResult) -> None:
+        self._formatted_name = result.formatted_name
+        self.name_output.cancel_pending_copy()
+        self.name_output.setText(result.formatted_name)
+        self.copy_feedback.clear()
+        self._copy_feedback_timer.stop()
+        self.name_output.set_copy_acknowledged(False)
 
     def _show_result(
         self, result: LookupResult, *, bonus: BonusSearchResult | None = None,
@@ -1270,12 +1303,7 @@ QLabel#lookupFormattedName:focus:hover {{ background: {LIGHT_COLORS.surface_seco
             self.facts.setRowVisible(value, value.text() not in {"", "—"})
         show_age = work.age_category not in {None, AgeCategory.UNKNOWN}
         self.facts.setRowVisible(self.age_value, show_age)
-        self._formatted_name = result.formatted_name
-        self.name_output.cancel_pending_copy()
-        self.name_output.setText(result.formatted_name)
-        self.copy_feedback.clear()
-        self._copy_feedback_timer.stop()
-        self.name_output.set_copy_acknowledged(False)
+        self._display_name(result)
         self._cover_content = None
         self._cover_pixmap = QPixmap()
         self._cover_loading = bool(

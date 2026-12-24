@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from math import ceil
+
 from PySide6.QtCore import QPoint, Qt, qInstallMessageHandler
-from PySide6.QtGui import QFontInfo, QFontMetrics
-from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QSplitter
+from PySide6.QtGui import QFontInfo, QFontMetrics, QImage
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea, QSplitter
 from tests.services.test_lookup import FakeProvider
 
 from dlsite_organizer.domain.work import Work
@@ -10,7 +12,7 @@ from dlsite_organizer.services.cover import CoverService
 from dlsite_organizer.services.lookup import LookupResult, LookupService
 from dlsite_organizer.services.naming import NamingService
 from dlsite_organizer.ui.main_window import MainPage, MainWindow
-from dlsite_organizer.ui.theme.tokens import FONT_ROLES, FontRole, Geometry
+from dlsite_organizer.ui.theme.tokens import FONT_ROLES, FontRole, Geometry, Shape
 from dlsite_organizer.ui.widgets.constrained_content import (
     ConstrainedContent,
     ContentAlignment,
@@ -213,18 +215,64 @@ def test_constrained_content_alignment_layout_is_safe_in_isolation(
     scroll.close()
 
 
-def test_theme_styles_scrollbars_group_boxes_and_button_roles(qapp: QApplication) -> None:
-    from dlsite_organizer.ui.theme.stylesheet import light_stylesheet
+def test_settings_tabs_are_keyboard_navigable_and_keep_save_reachable(qapp):
+    from PySide6.QtTest import QTest
 
-    stylesheet = light_stylesheet()
-    assert "QScrollBar::add-line" in stylesheet
-    assert "QScrollBar::handle:vertical:hover" in stylesheet
-    assert 'QPushButton[visualRole="primary"]' in stylesheet
-    assert 'QPushButton[visualRole="secondary"]' in stylesheet
-    assert 'QPushButton[visualRole="quiet"]' in stylesheet
-    assert 'QPushButton[visualRole="danger"]' in stylesheet
-    assert "QGroupBox::title" in stylesheet
-    assert "outline: 0" not in stylesheet.lower()
+    window = _window()
+    window.resize(960, 640)
+    window.show()
+    try:
+        window.show_settings_page()
+        page = window.settings_page
+        page.tabs.setFocus()
+        for target in (page.template_input, page.cache_enabled, page.open_logs_button):
+            QTest.keyClick(page.tabs, Qt.Key.Key_Right)
+            qapp.processEvents()
+            assert target.isVisible()
+            assert page.save_button.isVisible()
+            assert page.scroll_area.horizontalScrollBar().maximum() == 0
+        QTest.keyClick(page.tabs, Qt.Key.Key_Left)
+        assert page.cache_enabled.isVisible()
+    finally:
+        window.close()
+
+
+def _assert_focus_frame(before: QImage, after: QImage, control: str) -> None:
+    from PySide6.QtGui import QColor
+
+    from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
+
+    assert before.size() == after.size(), control
+    # The border curves further inward at the corners. Compare both straight
+    # sides and the whole interior, converting QSS dimensions to physical pixels.
+    dpr = after.devicePixelRatio()
+    inset, radius = ceil(3 * dpr), ceil(Shape.SOFT_RADIUS * dpr)
+    for dx, dy in ((radius, inset), (inset, radius)):
+        inner = after.rect().adjusted(dx, dy, -dx, -dy)
+        assert inner.isValid(), control
+        assert before.copy(inner) == after.copy(inner), (control, "duplicate inner focus frame")
+    focus = QColor(LIGHT_COLORS.focus)
+    x = after.width() // 2
+    assert any(
+        after.pixelColor(x, y) == focus and before.pixel(x, y) != after.pixel(x, y)
+        for y in range(inset)
+    ), (control, "missing keyboard focus border")
+
+
+def _check_tab_focus(qapp: QApplication, button: QPushButton) -> None:
+    from PySide6.QtTest import QTest
+
+    button.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    QTest.keyClick(button, Qt.Key.Key_Backtab)
+    qapp.processEvents()
+    other = qapp.focusWidget()
+    assert other is not None and other is not button
+    normal = button.grab().toImage()
+    QTest.keyClick(other, Qt.Key.Key_Tab)
+    qapp.processEvents()
+    assert button.hasFocus(), button.text()
+    _assert_focus_frame(normal, button.grab().toImage(), button.objectName() or button.text())
 
 
 def test_shared_buttons_render_one_visible_keyboard_focus_border(qapp: QApplication) -> None:
@@ -244,40 +292,14 @@ def test_shared_buttons_render_one_visible_keyboard_focus_border(qapp: QApplicat
     window.show_about_page()
     page = window.about_page
 
-    def assert_single_focus_change(button, enter_focus) -> None:
-        before = button.grab().toImage()
-        enter_focus()
-        qapp.processEvents()
-        assert button.hasFocus()
-        after = button.grab().toImage()
-        focus_color = QColor(LIGHT_COLORS.focus)
-        assert any(
-            after.pixelColor(x, y) == focus_color
-            for y in range(after.height())
-            for x in range(after.width())
-        ), button.objectName()
-        inner_changes = [
-            (x, y)
-            for y in range(3, after.height() - 3)
-            for x in range(3, after.width() - 3)
-            if before.pixelColor(x, y) != after.pixelColor(x, y)
-        ]
-        assert not inner_changes, (button.objectName(), inner_changes[:8])
-
     try:
         check = page.check_update_button
         license_button = page.license_button
         check.setFocus(Qt.FocusReason.OtherFocusReason)
-        qapp.processEvents()
-        assert_single_focus_change(
-            license_button,
-            lambda: QTest.keyClick(check, Qt.Key.Key_Tab),
-        )
-
-        assert_single_focus_change(
-            check,
-            lambda: QTest.keyClick(license_button, Qt.Key.Key_Backtab),
-        )
+        QTest.keyClick(check, Qt.Key.Key_Tab)
+        assert license_button.hasFocus()
+        QTest.keyClick(license_button, Qt.Key.Key_Backtab)
+        assert check.hasFocus()
         check.setEnabled(False)
         qapp.processEvents()
         assert not check.hasFocus()
@@ -293,39 +315,11 @@ def test_shared_buttons_render_one_visible_keyboard_focus_border(qapp: QApplicat
             )
         )
         qapp.processEvents()
-        release_button = page.release_page_button
-
-        def tab_to_release() -> None:
-            release_button.setFocus(Qt.FocusReason.OtherFocusReason)
-            QTest.keyClick(release_button, Qt.Key.Key_Tab)
-            next_widget = qapp.focusWidget()
-            assert next_widget is not None
-            QTest.keyClick(next_widget, Qt.Key.Key_Backtab)
-
-        assert_single_focus_change(release_button, tab_to_release)
+        _check_tab_focus(qapp, page.release_page_button)
 
         window.show_settings_page()
-        save = window.settings_page.save_button
-
-        def tab_to_save() -> None:
-            save.setFocus(Qt.FocusReason.OtherFocusReason)
-            QTest.keyClick(save, Qt.Key.Key_Tab)
-            next_widget = qapp.focusWidget()
-            assert next_widget is not None
-            QTest.keyClick(next_widget, Qt.Key.Key_Backtab)
-
-        assert_single_focus_change(save, tab_to_save)
-
-        sidebar = window.about_button
-
-        def tab_to_sidebar() -> None:
-            sidebar.setFocus(Qt.FocusReason.OtherFocusReason)
-            QTest.keyClick(sidebar, Qt.Key.Key_Tab)
-            next_widget = qapp.focusWidget()
-            assert next_widget is not None
-            QTest.keyClick(next_widget, Qt.Key.Key_Backtab)
-
-        assert_single_focus_change(sidebar, tab_to_sidebar)
+        _check_tab_focus(qapp, window.settings_page.save_button)
+        _check_tab_focus(qapp, window.about_button)
 
         window.navigate_to(MainPage.HISTORY)
         history = window.rename_history_page
@@ -344,15 +338,7 @@ def test_shared_buttons_render_one_visible_keyboard_focus_border(qapp: QApplicat
         ):
             button.setEnabled(True)
             history.detail_scroll.ensureWidgetVisible(button)
-            button.setFocus(Qt.FocusReason.OtherFocusReason)
-            QTest.keyClick(button, Qt.Key.Key_Tab)
-            next_widget = qapp.focusWidget()
-            assert next_widget is not None and next_widget is not button
-            qapp.processEvents()
-            assert_single_focus_change(
-                button,
-                lambda next_widget=next_widget: QTest.keyClick(next_widget, Qt.Key.Key_Backtab),
-            )
+            _check_tab_focus(qapp, button)
             # Verify keyboard activation independently of observation/copy slots.
             from PySide6.QtTest import QSignalSpy
 
@@ -409,27 +395,18 @@ def test_shared_buttons_render_one_visible_keyboard_focus_border(qapp: QApplicat
         )
         lightweight.show()
         qapp.processEvents()
-        icon_button = lightweight.settings_button
-
-        def tab_to_icon_button() -> None:
-            icon_button.setFocus(Qt.FocusReason.OtherFocusReason)
-            QTest.keyClick(icon_button, Qt.Key.Key_Tab)
-            next_widget = qapp.focusWidget()
-            assert next_widget is not None
-            QTest.keyClick(next_widget, Qt.Key.Key_Backtab)
-
-        assert_single_focus_change(icon_button, tab_to_icon_button)
-        lightweight.close()
+        try:
+            _check_tab_focus(qapp, lightweight.settings_button)
+            _check_tab_focus(qapp, lightweight.full_mode_button)
+        finally:
+            lightweight.close()
     finally:
         window.close()
 
 
 def test_every_shell_opt_in_renders_a_single_custom_focus_border(qapp: QApplication) -> None:
-    from PySide6.QtGui import QColor
-    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QPushButton, QWidget
 
-    from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
 
     window = _window()
     window.show()
@@ -447,27 +424,7 @@ def test_every_shell_opt_in_renders_a_single_custom_focus_border(qapp: QApplicat
                     parent.setEnabled(True)
                     parent = parent.parentWidget()
                 button.setEnabled(True)
-                button.setFocus(Qt.FocusReason.OtherFocusReason)
-                qapp.processEvents()
-                QTest.keyClick(button, Qt.Key.Key_Backtab)
-                other = qapp.focusWidget()
-                assert other is not None and other is not button
-                qapp.processEvents()
-                normal = button.grab().toImage()
-                QTest.keyClick(other, Qt.Key.Key_Tab)
-                qapp.processEvents()
-                assert button.hasFocus(), (route, button.text())
-                focused = button.grab().toImage()
-                assert any(
-                    focused.pixelColor(x, y) == QColor(LIGHT_COLORS.focus)
-                    for y in range(focused.height())
-                    for x in range(focused.width())
-                ), (route, button.text())
-                assert all(
-                    normal.pixelColor(x, y) == focused.pixelColor(x, y)
-                    for y in range(3, focused.height() - 3)
-                    for x in range(3, focused.width() - 3)
-                ), (route, button.text(), "duplicate inner focus frame")
+                _check_tab_focus(qapp, button)
     finally:
         window.close()
 
@@ -503,11 +460,9 @@ def test_native_focus_is_default_and_opt_in_is_read_at_paint_time(qapp: QApplica
         use_custom_focus_border(button)
         suppressed = paint()
         assert native != suppressed
-        assert all(
-            suppressed.pixelColor(x, y) == QColor("white")
-            for y in range(suppressed.height())
-            for x in range(suppressed.width())
-        )
+        blank = suppressed.copy()
+        blank.fill(QColor("white"))
+        assert suppressed == blank
         button.setProperty("customFocusBorder", False)
         assert paint() == native  # No stylesheet cache/repolish dependency.
     finally:

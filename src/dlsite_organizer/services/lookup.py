@@ -229,6 +229,10 @@ class LookupService:
             raw_workno, force_refresh=force_refresh, prefer_bonus_review=prefer_bonus_review,
         )
 
+    def format_name(self, work: Work) -> str:
+        """Format an already loaded work using the active naming settings."""
+        return self._configuration.naming.format(work)
+
     @property
     def settings_generation(self) -> int:
         return self._configuration.generation
@@ -541,7 +545,7 @@ class LookupService:
         bonus_evidence: BonusEvidenceSnapshot | None = None,
         bonus_observed_at: datetime | None = None,
     ):
-        formatted_name = self._configuration.naming.format(work)
+        formatted_name = self.format_name(work)
         translation = self._translation_relations.analyze(workno, info)
         historical = (
             self._historical_relations.for_work(workno)

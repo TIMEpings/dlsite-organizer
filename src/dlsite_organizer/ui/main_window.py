@@ -368,6 +368,9 @@ class MainWindow(QMainWindow):
             self.quick_failure_details_button,
             self.settings_page.save_button,
             self.settings_page.remove_explorer_button,
+            self.settings_page.discard_button,
+            self.settings_page.register_explorer_button,
+            self.settings_page.reset_button,
             self.lookup_page.query_button,
             self.lookup_page.refresh_button,
             self.rename_history_page.organize_button,
@@ -517,6 +520,8 @@ class MainWindow(QMainWindow):
             self.rename_history_page.cancel_inspection()
         page_widget = self._pages_by_identity[page]
         self._current_page = page
+        if page is MainPage.SETTINGS:
+            self.settings_page.set_preview_work(self.lookup_page.current_work)
         self.pages.setCurrentWidget(page_widget)
 
         previous_block_state = self.navigation_list.blockSignals(True)
@@ -658,6 +663,7 @@ class MainWindow(QMainWindow):
         self.organizer_page.apply_settings(saved_settings)
         self._settings_snapshot = saved_settings
         if operation_settings_key(previous_settings) != operation_settings_key(saved_settings):
+            self.lookup_page.refresh_names()
             self.organizer_page.invalidate_preview()
 
     def closeEvent(self, event: QCloseEvent) -> None:

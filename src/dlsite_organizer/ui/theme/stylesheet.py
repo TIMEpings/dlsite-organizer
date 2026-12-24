@@ -206,24 +206,59 @@ QSlider#lookupBonusRange::handle:horizontal:disabled {{ border-color: {colors.te
   border-radius: {Shape.CONTROL_RADIUS}px;
   color: {colors.text_muted};
 }}
-QGroupBox {{
-  margin-top: {Spacing.MD}px;
-  border: 1px solid {colors.border};
-  border-radius: {Shape.SOFT_RADIUS}px;
-  padding: {Spacing.SM}px {Spacing.MD}px {Spacing.SM}px {Spacing.MD}px;
-  color: {colors.text_primary};
-}}
-QGroupBox::title {{
-  subcontrol-origin: margin;
-  subcontrol-position: top left;
-  left: {Spacing.SM}px;
-  padding: 0 {Spacing.XS}px;
+QTabBar#settingsTabs::tab {{
+  padding: 7px 17px;
+  background: transparent;
   color: {colors.text_secondary};
-  background: {colors.background};
-  font-weight: 600;
+  border: 1px solid transparent;
+  border-radius: {Shape.CONTROL_RADIUS}px;
+  margin-right: 5px;
 }}
-#quickAccessBox {{ border: 0; padding: {Spacing.XS}px 0 0 0; }}
-#quickAccessBox::title {{ left: 0; padding: 0 {Spacing.XS}px; color: {colors.text_primary}; }}
+QTabBar#settingsTabs::tab:hover {{ background: {colors.surface}; }}
+QTabBar#settingsTabs::tab:selected {{
+  color: {colors.accent};
+  font-weight: 600;
+  background: {colors.selection};
+}}
+QTabBar#settingsTabs:focus::tab:selected {{ border-color: {colors.focus}; }}
+QPushButton#templateVariableButton {{
+  color: {colors.text_secondary};
+  background: {colors.surface_secondary};
+  padding: 0 8px;
+  border: 1px solid transparent;
+  min-height: 28px;
+  font-size: 9.5pt;
+}}
+QPushButton#templateVariableButton:hover, QPushButton#templateVariableButton:focus {{
+  color: {colors.accent};
+  border-color: {colors.focus};
+  background: {colors.selection};
+}}
+QPushButton#templateVariableButton:pressed {{ background: {colors.border_strong}; }}
+#namePreview {{
+  background: {colors.selection};
+  border: 1px solid transparent;
+  border-radius: {Shape.CONTROL_RADIUS}px;
+}}
+QTextEdit[wrapText="true"] {{
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+}}
+#settingsPreviewLabel {{ color: {colors.text_primary}; font-weight: 600; }}
+#settingsErrorLabel {{ color: {colors.error}; }}
+#explorerRegistrationStatus {{
+  background: {colors.surface_secondary};
+  border-radius: 11px;
+  color: {colors.text_secondary};
+  padding: 3px 9px;
+  font-size: 9pt;
+}}
+#explorerRegistrationStatus[state="success"] {{ color: {colors.success}; background: #E1F7EE; }}
+#explorerRegistrationStatus[state="error"] {{ color: {colors.error}; background: #FBE8EB; }}
+#explorerRegistrationPath, #pathLabel {{ color: {colors.text_secondary}; }}
 QScrollArea {{ border: 0; background: transparent; }}
 QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
   background: {colors.surface};

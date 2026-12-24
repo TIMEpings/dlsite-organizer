@@ -10,29 +10,22 @@ from typing import Any
 from pydantic import ValidationError
 from PySide6.QtCore import Qt, QUrl, Signal, Slot
 from PySide6.QtGui import (
-    QColor,
     QDesktopServices,
-    QPainter,
-    QPainterPath,
-    QPaintEvent,
-    QPen,
+    QKeySequence,
+    QShortcut,
 )
 from PySide6.QtWidgets import (
-    QAbstractSpinBox,
+    QButtonGroup,
     QCheckBox,
-    QComboBox,
-    QFormLayout,
+    QFrame,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QSpinBox,
-    QStyle,
-    QStyleOptionSpinBox,
+    QTabBar,
     QVBoxLayout,
     QWidget,
 )
@@ -58,92 +51,36 @@ from dlsite_organizer.services.naming import (
     NamingTemplateError,
 )
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
 from dlsite_organizer.ui.widgets.constrained_content import (
     ConstrainedContent,
     ContentAlignment,
 )
 from dlsite_organizer.ui.widgets.page_header import PageHeader
+from dlsite_organizer.ui.widgets.settings_controls import (
+    SettingsComboBox,
+    SettingsSpinBox,
+    StartupModeOption,
+)
+from dlsite_organizer.ui.widgets.wrapped_text import WrappedText
 
-
-class _SettingsComboBox(QComboBox):
-    """Keep Qt's popup and input behavior while painting its field indicator."""
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        super().paintEvent(event)
-        area = self.rect().adjusted(self.width() - 28, 1, -1, -1)
-        if self.underMouse() and self.isEnabled():
-            painter = QPainter(self)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(LIGHT_COLORS.surface_secondary))
-            painter.drawRoundedRect(area, 5, 5)
-            painter.end()
-        color = (
-            LIGHT_COLORS.text_muted
-            if not self.isEnabled()
-            else LIGHT_COLORS.accent
-            if self.hasFocus()
-            else LIGHT_COLORS.text_secondary
-        )
-        _draw_chevron(QPainter(self), area.center().x(), area.center().y(), color)
-
-
-class _SettingsSpinBox(QSpinBox):
-    """Retain native spinbox stepping with lightweight, bound-aware indicators."""
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        super().paintEvent(event)
-        painter = QPainter(self)
-        option = QStyleOptionSpinBox()
-        self.initStyleOption(option)
-        step_enabled = self.stepEnabled()
-        for control, up, enabled_flag in (
-            (QStyle.SubControl.SC_SpinBoxUp, True, QAbstractSpinBox.StepEnabledFlag.StepUpEnabled),
-            (
-                QStyle.SubControl.SC_SpinBoxDown,
-                False,
-                QAbstractSpinBox.StepEnabledFlag.StepDownEnabled,
-            ),
-        ):
-            area = self.style().subControlRect(
-                QStyle.ComplexControl.CC_SpinBox, option, control, self
-            )
-            color = (
-                LIGHT_COLORS.text_muted
-                if not self.isEnabled() or not step_enabled & enabled_flag
-                else LIGHT_COLORS.accent
-                if self.hasFocus()
-                else LIGHT_COLORS.text_secondary
-            )
-            _paint_chevron(painter, area.center().x(), area.center().y(), color, up=up)
-        painter.end()
-
-
-def _draw_chevron(painter: QPainter, x: int, y: int, color: str) -> None:
-    _paint_chevron(painter, x, y, color)
-    painter.end()
-
-
-def _paint_chevron(painter: QPainter, x: int, y: int, color: str, *, up: bool = False) -> None:
-    direction = -1 if up else 1
-    path = QPainterPath()
-    path.moveTo(x - 3.5, y - direction * 1.5)
-    path.lineTo(x, y + direction * 2)
-    path.lineTo(x + 3.5, y - direction * 1.5)
-    painter.save()
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(
-        QPen(
-            QColor(color),
-            1.5,
-            Qt.PenStyle.SolidLine,
-            Qt.PenCapStyle.RoundCap,
-            Qt.PenJoinStyle.RoundJoin,
-        )
-    )
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.drawPath(path)
-    painter.restore()
+_SAMPLE_WORK = Work(
+    workno="RJ01234567",
+    title="海辺の図書室",
+    maker_id="RG00001",
+    maker_name="雨音レコード",
+    series_name="夜の音だより",
+    cvs=["朝霧なぎ", "汐見つき"],
+    tags=["日常", "癒し", "ASMR"],
+    age_category=AgeCategory.GENERAL,
+    language=WorkLanguage.JPN,
+    release_date=date(2026, 8, 31),
+)
+_SPARSE_WORK = Work(workno="BJ01234568", title="花と月とプラネタリウム")
+_VALIDATION_MESSAGES = {
+    "timeout_seconds": "请求超时应大于 0 且不超过 120 秒。",
+    "ttl_hours": "缓存有效期应大于 0 小时。",
+    "section": "分区只能使用小写字母、数字、下划线和连字符。",
+}
 
 
 class SettingsPage(QWidget):
@@ -172,7 +109,7 @@ class SettingsPage(QWidget):
         self._explorer_integration_service = (
             explorer_integration_service or ExplorerIntegrationService()
         )
-        settings_service.subscribe(self._on_service_settings_changed)
+        settings_service.subscribe(self._load_settings)
         self._build_ui()
         self._load_settings(settings_service.settings)
         self.refresh_explorer_registration()
@@ -215,6 +152,7 @@ class SettingsPage(QWidget):
             }
             QSpinBox::up-button:pressed, QSpinBox::down-button:pressed {
                 background: #E6EDFF;
+                border-radius: 4px;
             }
             QSpinBox::up-button:disabled, QSpinBox::down-button:disabled,
             QSpinBox::up-button:off, QSpinBox::down-button:off {
@@ -222,266 +160,341 @@ class SettingsPage(QWidget):
             }
             """
         )
-        page_layout = QVBoxLayout(self)
-        page_layout.setContentsMargins(24, 24, 24, 24)
-        page_layout.setSpacing(12)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 18)
+        layout.setSpacing(12)
+        self.tabs = QTabBar()
+        self.tabs.setObjectName("settingsTabs")
+        self.tabs.setAccessibleName("设置分类")
+        self.tabs.setDrawBase(False)
+        self.tabs.setExpanding(False)
+        for title in ("常规", "命名规则", "查询与缓存", "本地数据"):
+            self.tabs.addTab(title)
+        layout.addWidget(PageHeader("设置"))
+        layout.addWidget(self.tabs, 0, Qt.AlignmentFlag.AlignLeft)
 
-        page_layout.addWidget(
-            PageHeader("设置", "普通配置使用此页面；TOML 仍可作为持久化和高级手工入口。")
-        )
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
+        content = ConstrainedContent(1080, alignment=ContentAlignment.LEFT_BOUNDED_WORKSPACE)
+        self.scroll_area.setAlignment(content.alignment.value | Qt.AlignmentFlag.AlignTop)
+        self.quick_access_box = self._general_section()
+        self.naming_box = self._naming_section()
+        self.query_box = self._query_section()
+        self.data_box = self._data_section()
+        self._sections = (self.quick_access_box, self.naming_box, self.query_box, self.data_box)
+        for index, section in enumerate(self._sections):
+            content.content_layout.addWidget(section)
+            section.setVisible(index == self.tabs.currentIndex())
+        content.content_layout.addStretch(1)
+        self.scroll_area.setWidget(content)
+        layout.addWidget(self.scroll_area, 1)
+        self.tabs.currentChanged.connect(self._change_tab)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        content = ConstrainedContent(
-            1080,
-            alignment=ContentAlignment.LEFT_BOUNDED_WORKSPACE,
-        )
-        scroll.setAlignment(content.alignment.value | Qt.AlignmentFlag.AlignTop)
-        content_layout = content.content_layout
-        content_layout.setContentsMargins(0, 4, 0, 4)
-        content_layout.setSpacing(10)
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+        self.reset_button = QPushButton("恢复默认")
+        set_button_role(self.reset_button, ButtonRole.QUIET)
+        self.settings_status_label = _label("", "statusLabel")
+        self.settings_status_label.setWordWrap(True)
+        self.discard_button = QPushButton("放弃更改")
+        self.discard_button.hide()
+        set_button_role(self.discard_button, ButtonRole.QUIET)
+        self.save_button = QPushButton("保存设置")
+        self.save_button.setToolTip("保存设置 (Ctrl+S)")
+        self.save_button.setObjectName("primaryButton")
+        self.save_button.setMinimumWidth(104)
+        set_button_role(self.save_button, ButtonRole.PRIMARY)
+        actions.addWidget(self.reset_button)
+        actions.addWidget(self.settings_status_label, 1)
+        actions.addWidget(self.discard_button)
+        actions.addWidget(self.save_button)
+        layout.addLayout(actions)
+        self.save_button.clicked.connect(self.save_settings)
+        self.discard_button.clicked.connect(self._discard_changes)
+        self.reset_button.clicked.connect(self.reset_defaults)
+        QShortcut(QKeySequence.StandardKey.Save, self, self.save_settings)
+        self._wire_fields()
 
-        self.quick_access_box = QGroupBox("快捷功能")
-        self.quick_access_box.setObjectName("quickAccessBox")
-        quick_access_layout = QVBoxLayout(self.quick_access_box)
+    @Slot(int)
+    def _change_tab(self, index: int) -> None:
+        for number, section in enumerate(self._sections):
+            section.setVisible(number == index)
+        self.scroll_area.verticalScrollBar().setValue(0)
+        if self.template_error_label.toPlainText():
+            self._show_draft_status()
 
-        self.runtime_box = QGroupBox("启动与模式")
-        runtime_form = QFormLayout(self.runtime_box)
-        self.startup_mode_input = _SettingsComboBox()
-        self.startup_mode_input.setObjectName("startupModeInput")
-        self.startup_mode_input.addItem("完整模式", StartupMode.FULL.value)
-        self.startup_mode_input.addItem("轻量模式", StartupMode.LIGHTWEIGHT.value)
-        self.startup_mode_input.setToolTip(
-            "只控制下次启动时显示的窗口；临时切换模式不会修改此设置。"
-        )
-        runtime_form.addRow("启动模式", self.startup_mode_input)
-
-        self.explorer_box = QGroupBox("资源管理器集成")
-        # Role backgrounds override the generic shared button states. Keep these
-        # action states local, as on the other pages with secondary buttons.
-        self.explorer_box.setStyleSheet(
-            f"""
-            QPushButton:enabled:hover {{ background: {LIGHT_COLORS.surface_secondary}; }}
-            QPushButton:enabled:pressed {{ background: {LIGHT_COLORS.selection}; }}
-            QPushButton:focus {{ border-color: {LIGHT_COLORS.focus}; }}
-            QPushButton:disabled {{
-                color: {LIGHT_COLORS.text_muted};
-                background: {LIGHT_COLORS.surface_secondary};
-                border-color: {LIGHT_COLORS.border};
-            }}
-            """
-        )
-        explorer_layout = QVBoxLayout(self.explorer_box)
-        explorer_form = QFormLayout()
-        self.explorer_status_label = QLabel()
-        self.explorer_status_label.setObjectName("explorerRegistrationStatus")
-        self.explorer_status_label.setWordWrap(True)
-        explorer_form.addRow("右键菜单", self.explorer_status_label)
-        self.explorer_path_label = QLabel()
-        self.explorer_path_label.setObjectName("explorerRegistrationPath")
-        self.explorer_path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.explorer_path_label.setWordWrap(True)
-        explorer_form.addRow("路径", self.explorer_path_label)
-        self.explorer_auto_wake = QCheckBox("右键重命名时自动唤醒窗口")
-        self.explorer_auto_wake.setToolTip(
-            "通过资源管理器右键菜单打开重命名任务时，自动恢复已有窗口并尝试切换到前台。"
-            "关闭后保留后台提醒行为。"
-        )
-        explorer_form.addRow(self.explorer_auto_wake)
-        explorer_layout.addLayout(explorer_form)
-
-        explorer_help = QLabel(
-            "注册仅对当前 Windows 用户生效，不需要管理员权限。"
-            "右键菜单支持同时选择多个文件夹并作为一次 Quick Rename 请求处理。"
-            "需要预览或更细致控制时，请使用轻量模式拖放或完整模式。"
-            "根据 Windows 版本和 Explorer 行为，该命令可能出现在“显示更多选项”菜单中。"
-        )
-        explorer_help.setObjectName("pageDescription")
-        explorer_help.setWordWrap(True)
-        explorer_layout.addWidget(explorer_help)
-
-        explorer_actions = QHBoxLayout()
-        self.register_explorer_button = QPushButton("注册 / 更新")
+    def _general_section(self) -> QWidget:
+        panel, layout = _column()
+        layout.addWidget(_label("启动时打开", "sectionLabel"))
+        options = QHBoxLayout()
+        options.setSpacing(12)
+        self.startup_modes = QButtonGroup(self)
+        self.light_mode = StartupModeOption(StartupMode.LIGHTWEIGHT)
+        self.full_mode = StartupModeOption(StartupMode.FULL)
+        for button in (self.light_mode, self.full_mode):
+            self.startup_modes.addButton(button)
+            options.addWidget(button, 1)
+        layout.addLayout(options)
+        self.explorer_box, explorer = _card()
+        heading = QHBoxLayout()
+        heading.setSpacing(10)
+        heading.addWidget(_label("资源管理器右键菜单", "sectionLabel"))
+        self.explorer_status_label = _label("", "explorerRegistrationStatus")
+        heading.addWidget(self.explorer_status_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        heading.addStretch(1)
+        self.register_explorer_button = QPushButton("添加到右键菜单")
         self.register_explorer_button.setObjectName("registerExplorerButton")
         set_button_role(self.register_explorer_button, ButtonRole.SECONDARY)
         self.remove_explorer_button = QPushButton("移除")
         self.remove_explorer_button.setObjectName("removeExplorerButton")
         set_button_role(self.remove_explorer_button, ButtonRole.DANGER)
-        explorer_actions.addWidget(self.register_explorer_button)
-        explorer_actions.addWidget(self.remove_explorer_button)
-        explorer_actions.addStretch(1)
-        explorer_layout.addLayout(explorer_actions)
-        self.explorer_feedback_label = QLabel()
-        self.explorer_feedback_label.setObjectName("explorerFeedbackLabel")
+        heading.addWidget(self.register_explorer_button)
+        heading.addWidget(self.remove_explorer_button)
+        explorer.addLayout(heading)
+        self.explorer_help = _label("选中一个或多个作品文件夹，右键直接重命名。")
+        self.explorer_help.setWordWrap(True)
+        explorer.addWidget(self.explorer_help)
+        self.explorer_path_label = WrappedText("explorerRegistrationPath")
+        explorer.addWidget(self.explorer_path_label)
+        self.explorer_auto_wake = QCheckBox("从右键菜单重命名时显示窗口")
+        explorer.addWidget(self.explorer_auto_wake)
+        self.explorer_feedback_label = _label("", "statusLabel")
         self.explorer_feedback_label.setWordWrap(True)
-        explorer_layout.addWidget(self.explorer_feedback_label)
-        quick_access_layout.addWidget(self.explorer_box)
-        quick_access_layout.addWidget(self.runtime_box)
-        content_layout.addWidget(self.quick_access_box)
+        self.explorer_feedback_label.hide()
+        explorer.addWidget(self.explorer_feedback_label)
+        self.register_explorer_button.clicked.connect(self.register_explorer_integration)
+        self.remove_explorer_button.clicked.connect(self.remove_explorer_integration)
+        layout.addWidget(self.explorer_box)
+        return panel
 
-        naming_box = QGroupBox("重命名")
-        self.naming_box = naming_box
-        naming_layout = QVBoxLayout(naming_box)
-        naming_form = QFormLayout()
-        naming_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        self.template_input = QLineEdit()
-        self.template_input.setObjectName("namingTemplateInput")
-        self.template_input.setPlaceholderText("例如：[{workno}][{maker_name}]{title}")
-        self.template_input.setToolTip(
-            "只支持简单的 {变量名} 占位符；[ ... ] 空段会在内容缺失时清理。"
-        )
-        naming_form.addRow("命名模板", self.template_input)
-        self.date_format_input = QLineEdit()
-        self.date_format_input.setObjectName("dateFormatInput")
-        self.date_format_input.setToolTip("使用安全的 Python strftime 格式，例如 %Y-%m-%d。")
-        naming_form.addRow("日期格式", self.date_format_input)
-        self.illegal_replacement_input = QLineEdit()
-        self.illegal_replacement_input.setObjectName("illegalReplacementInput")
-        self.illegal_replacement_input.setMaxLength(1)
-        self.illegal_replacement_input.setToolTip(
-            "Windows 非法字符会被替换为此字符；保留保留名和尾随点/空格保护。"
-        )
-        naming_form.addRow("非法字符替换符", self.illegal_replacement_input)
-        self.hide_general_age = QCheckBox("不显示“全年龄”")
-        self.hide_general_age.setToolTip("启用后，{age} 在 general/全年龄作品中为空。")
-        naming_form.addRow("年龄标签", self.hide_general_age)
-        naming_layout.addLayout(naming_form)
-
-        variables_label = QLabel("可用变量（点击插入）")
-        variables_label.setObjectName("sectionLabel")
-        naming_layout.addWidget(variables_label)
-        variables_layout = QGridLayout()
-        variables_layout.setSpacing(6)
+    def _naming_section(self) -> QWidget:
+        panel, layout = _column()
+        self.template_input = _input("namingTemplateInput", "命名模板")
+        self.template_input.setPlaceholderText("[{workno}][{maker_name}]{title}")
+        self.template_input.setToolTip("方括号内的字段为空时，自动省略这对括号。")
+        naming, form = _card()
+        form.addWidget(_label("命名模板", "sectionLabel"))
+        form.addWidget(self.template_input)
+        variables = QGridLayout()
+        variables.setHorizontalSpacing(8)
+        variables.setVerticalSpacing(6)
         self.template_variable_buttons: dict[str, QPushButton] = {}
         for index, (label, variable) in enumerate(self._VARIABLES):
-            button = QPushButton(f"{label} {variable}")
+            button = QPushButton(f"＋ {label}")
             button.setObjectName("templateVariableButton")
             button.setToolTip(f"插入 {variable}")
-            set_button_role(button, ButtonRole.QUIET)
+            button.setAccessibleName(f"插入{label} {variable}")
             button.clicked.connect(
                 lambda _checked=False, value=variable: self._insert_variable(value)
             )
-            variables_layout.addWidget(button, index // 5, index % 5)
+            variables.addWidget(button, index // 5, index % 5)
             self.template_variable_buttons[variable] = button
-        naming_layout.addLayout(variables_layout)
+        form.addLayout(variables)
 
-        self.template_error_label = QLabel()
-        self.template_error_label.setObjectName("settingsErrorLabel")
-        self.template_error_label.setWordWrap(True)
-        naming_layout.addWidget(self.template_error_label)
-        self.preview_label = QLabel()
-        self.preview_label.setObjectName("settingsPreviewLabel")
-        self.preview_label.setWordWrap(True)
-        naming_layout.addWidget(self.preview_label)
-        content_layout.addWidget(naming_box)
+        preview = QFrame()
+        preview.setObjectName("namePreview")
+        sample = QHBoxLayout(preview)
+        sample.setContentsMargins(12, 9, 12, 9)
+        sample.setSpacing(10)
+        self.sample_choice = SettingsComboBox()
+        self.sample_choice.setObjectName("sampleChoice")
+        self.sample_choice.setAccessibleName("命名预览样本")
+        self.sample_choice.addItem("示例作品", _SAMPLE_WORK)
+        self.sample_choice.addItem("缺少部分信息", _SPARSE_WORK)
+        sample.addWidget(self.sample_choice)
+        self.preview_label = WrappedText("settingsPreviewLabel")
+        self.preview_label.setAccessibleName("名称预览")
+        sample.addWidget(self.preview_label, 1)
+        self.template_error_label = WrappedText("settingsErrorLabel")
+        sample.addWidget(self.template_error_label, 1)
+        self.sample_choice.currentIndexChanged.connect(self._refresh_preview)
+        form.addWidget(preview)
+        layout.addWidget(naming)
 
-        format_box = QGroupBox("CV 与标签")
-        format_form = QFormLayout(format_box)
-        format_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        self.cv_separator_input = QLineEdit()
-        self.cv_separator_input.setObjectName("cvSeparatorInput")
-        format_form.addRow("CV 分隔符", self.cv_separator_input)
-        self.cv_prefix_input = QLineEdit()
-        self.cv_prefix_input.setObjectName("cvPrefixInput")
-        format_form.addRow("CV 前缀", self.cv_prefix_input)
-        self.cv_suffix_input = QLineEdit()
-        self.cv_suffix_input.setObjectName("cvSuffixInput")
-        format_form.addRow("CV 后缀", self.cv_suffix_input)
-        self.tag_separator_input = QLineEdit()
-        self.tag_separator_input.setObjectName("tagSeparatorInput")
-        format_form.addRow("标签分隔符", self.tag_separator_input)
-        self.max_tags_input = _SettingsSpinBox()
+        format_card, format_layout = _card()
+        format_layout.addWidget(_label("字段格式", "sectionLabel"))
+        fields = QGridLayout()
+        fields.setVerticalSpacing(10)
+        fields.setHorizontalSpacing(12)
+        self.date_format_input = _input("dateFormatInput", "日期格式")
+        self.date_format_input.setToolTip("例如 %Y-%m-%d 或 %Y%m%d")
+        self.illegal_replacement_input = _input("illegalReplacementInput", "非法字符替换为")
+        self.illegal_replacement_input.setMaxLength(1)
+        self.illegal_replacement_input.setToolTip("替换 Windows 文件名中不能使用的字符")
+        self.hide_general_age = QCheckBox("隐藏「全年龄」标签")
+        self.cv_separator_input = _input("cvSeparatorInput", "CV 分隔符")
+        self.cv_prefix_input = _input("cvPrefixInput", "CV 前缀")
+        self.cv_suffix_input = _input("cvSuffixInput", "CV 后缀")
+        self.tag_separator_input = _input("tagSeparatorInput", "标签分隔符")
+        self.max_tags_input = SettingsSpinBox()
         self.max_tags_input.setObjectName("maxTagsInput")
         self.max_tags_input.setRange(0, 100)
         self.max_tags_input.setSpecialValueText("不限")
-        self.max_tags_input.setToolTip("0 表示不限制标签数量；顺序保持 DLsite 原始顺序。")
-        format_form.addRow("最多标签数", self.max_tags_input)
-        content_layout.addWidget(format_box)
+        self.max_tags_input.setAccessibleName("标签上限")
+        self.max_tags_input.setToolTip("按 DLsite 上的顺序保留前几个标签")
+        for index, field in enumerate(
+            (
+                self.date_format_input,
+                self.illegal_replacement_input,
+                self.tag_separator_input,
+                self.max_tags_input,
+                self.cv_prefix_input,
+                self.cv_suffix_input,
+                self.cv_separator_input,
+            )
+        ):
+            row, column = divmod(index, 2)
+            caption = _label(field.accessibleName())
+            caption.setBuddy(field)
+            fields.addWidget(caption, row, 2 * column)
+            fields.addWidget(field, row, 2 * column + 1)
+        fields.setColumnStretch(1, 1)
+        fields.setColumnStretch(3, 1)
+        fields.addWidget(self.hide_general_age, 3, 2, 1, 2)
+        format_layout.addLayout(fields)
+        layout.addWidget(format_card)
+        return panel
 
-        metadata_box = QGroupBox("元数据")
-        metadata_form = QFormLayout(metadata_box)
-        metadata_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        self.metadata_locale_input = _SettingsComboBox()
+    def _query_section(self) -> QWidget:
+        panel, layout = _column()
+        query, form = _card()
+        form.addWidget(_label("作品信息", "sectionLabel"))
+        self.metadata_locale_input = SettingsComboBox()
         self.metadata_locale_input.setObjectName("metadataLocaleInput")
+        self.metadata_locale_input.setAccessibleName("作品信息语言")
         for label, code in self._LOCALES:
-            self.metadata_locale_input.addItem(f"{label} ({code})", code)
-        self.provider_section_input = QLineEdit()
-        self.provider_section_input.setObjectName("providerSectionInput")
-        self.provider_section_input.setToolTip("DLsite storefront section；默认 maniax。")
-        self.base_url_input = QLineEdit()
-        self.base_url_input.setObjectName("providerBaseUrlInput")
-        self.base_url_input.setToolTip("DLsite base URL；不包含 section 路径。")
-        self.cache_enabled = QCheckBox("启用 metadata cache")
-        self.cache_enabled.setObjectName("cacheEnabledInput")
-        cache_ttl_row, self.cache_ttl_input = self._numeric_setting_row(
-            "cacheTtlInput", "小时"
-        )
-        self.cache_ttl_input.setToolTip(
-            "已有 cache 不会按新 locale 静默重解释；下一次 live/force refresh 使用新 locale。"
-        )
-        self.allow_stale_input = QCheckBox("网络错误时允许使用旧 cache")
-        self.save_bonus_scan_metadata = QCheckBox("缓存主动搜索获取的作品元数据")
-        self.save_bonus_scan_metadata.setObjectName("saveBonusScanMetadataInput")
-        self.cache_enabled.toggled.connect(self.save_bonus_scan_metadata.setEnabled)
-        timeout_row, self.timeout_input = self._numeric_setting_row("timeoutInput", "秒")
-        self.timeout_input.setToolTip("网络请求超时，推荐范围 3–120 秒。")
-        metadata_form.addRow("元数据语言", self.metadata_locale_input)
-        metadata_form.addRow("DLsite section", self.provider_section_input)
-        metadata_form.addRow("DLsite base URL", self.base_url_input)
-        metadata_form.addRow("缓存", self.cache_enabled)
-        metadata_form.addRow("缓存 TTL", cache_ttl_row)
-        metadata_form.addRow("缓存回退", self.allow_stale_input)
-        metadata_form.addRow(self.save_bonus_scan_metadata)
-        self.bonus_date_tolerance_input = _SettingsSpinBox()
+            self.metadata_locale_input.addItem(label, code)
+        self.metadata_locale_input.setToolTip("切换语言后，按 F5 重新获取当前作品的信息。")
+        self.bonus_date_tolerance_input = SettingsSpinBox()
         self.bonus_date_tolerance_input.setRange(0, MAX_BONUS_DATE_TOLERANCE_DAYS)
         self.bonus_date_tolerance_input.setSuffix(" 天")
-        self.bonus_date_tolerance_input.setToolTip(
-            "0 天仅接受同日候选。日期不同的候选仅供人工审阅。"
-        )
-        metadata_form.addRow("期限特典候选登记日期容差", self.bonus_date_tolerance_input)
-        metadata_form.addRow("网络超时", timeout_row)
-        content_layout.addWidget(metadata_box)
+        self.bonus_date_tolerance_input.setAccessibleName("特典登记日允许相差")
+        self.bonus_date_tolerance_input.setToolTip("填 0 只匹配同日登记的候选作品。")
+        preferences = QGridLayout()
+        preferences.setHorizontalSpacing(12)
+        preferences.addWidget(_label("作品信息语言"), 0, 0)
+        preferences.addWidget(self.metadata_locale_input, 0, 1)
+        preferences.addWidget(_label("特典登记日允许相差"), 0, 2)
+        preferences.addWidget(self.bonus_date_tolerance_input, 0, 3)
+        preferences.setColumnStretch(1, 1)
+        preferences.setColumnStretch(3, 1)
+        form.addLayout(preferences)
+        layout.addWidget(query)
 
-        data_box = QGroupBox("数据与诊断")
-        data_layout = QFormLayout(data_box)
-        data_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        config_row, self.config_path_label, self.open_config_button = self._path_row(
-            self._settings_service.config_path, "打开所在文件夹"
+        cache, options = _card()
+        self.cache_enabled = QCheckBox("缓存作品信息")
+        self.cache_enabled.setObjectName("cacheEnabledInput")
+        ttl, self.cache_ttl_input = self._numeric_setting_row("cacheTtlInput", "小时")
+        self.cache_ttl_input.setAccessibleName("缓存有效期")
+        header = QHBoxLayout()
+        header.addWidget(_label("本地缓存", "sectionLabel"))
+        header.addStretch(1)
+        header.addWidget(_label("有效期"))
+        header.addWidget(ttl)
+        options.addLayout(header)
+        options.addWidget(self.cache_enabled)
+        self.allow_stale_input = QCheckBox("网络出错时使用已过期的缓存")
+        self.save_bonus_scan_metadata = QCheckBox("保留搜索特典时获取的作品信息")
+        self.save_bonus_scan_metadata.setObjectName("saveBonusScanMetadataInput")
+        options.addWidget(self.allow_stale_input)
+        options.addWidget(self.save_bonus_scan_metadata)
+        self.cache_enabled.toggled.connect(self._update_cache_controls)
+        layout.addWidget(cache)
+
+        network, connection = _card()
+        timeout, self.timeout_input = self._numeric_setting_row("timeoutInput", "秒")
+        self.timeout_input.setAccessibleName("请求超时")
+        self.timeout_input.setToolTip("大于 0，最长 120 秒")
+        row = QHBoxLayout()
+        row.addWidget(_label("网络", "sectionLabel"))
+        row.addStretch(1)
+        row.addWidget(_label("请求超时"))
+        row.addWidget(timeout)
+        connection.addLayout(row)
+        self.provider_section_input = _input("providerSectionInput", "站点分区")
+        self.provider_section_input.setPlaceholderText("maniax")
+        self.base_url_input = _input("providerBaseUrlInput", "站点地址")
+        self.base_url_input.setPlaceholderText("https://www.dlsite.com")
+        route = QGridLayout()
+        route.setHorizontalSpacing(12)
+        route.addWidget(_label("站点地址"), 0, 0)
+        route.addWidget(self.base_url_input, 0, 1)
+        route.addWidget(_label("分区"), 0, 2)
+        route.addWidget(self.provider_section_input, 0, 3)
+        route.setColumnStretch(1, 3)
+        route.setColumnStretch(3, 1)
+        connection.addLayout(route)
+        connection.addWidget(_label("站点地址和分区在重启后生效。"))
+        layout.addWidget(network)
+        return panel
+
+    def _data_section(self) -> QWidget:
+        panel, layout = _column()
+        config, self.config_path_label, self.open_config_button = self._path_row(
+            self._settings_service.config_path, "配置文件"
         )
-        database_row, self.database_path_label, self.open_database_button = self._path_row(
+        database, self.database_path_label, self.open_database_button = self._path_row(
             self._settings_service.settings.database_path,
-            "打开所在文件夹",
+            "作品缓存与重命名历史",
             path_getter=lambda: self._settings_service.settings.database_path,
         )
-        logs_row, self.logs_path_label, self.open_logs_button = self._path_row(
-            default_logs_path(), "打开日志文件夹"
+        logs, self.logs_path_label, self.open_logs_button = self._path_row(
+            default_logs_path(), "运行日志"
         )
-        data_layout.addRow("配置文件", config_row)
-        data_layout.addRow("SQLite 数据库", database_row)
-        data_layout.addRow("日志", logs_row)
-        content_layout.addWidget(data_box)
-        content_layout.addStretch(1)
-        scroll.setWidget(content)
-        page_layout.addWidget(scroll, 1)
+        for row in (config, database, logs):
+            layout.addWidget(row)
+        return panel
 
-        action_row = QHBoxLayout()
-        self.save_button = QPushButton("保存设置")
-        self.save_button.setObjectName("primaryButton")
-        self.save_button.setMinimumSize(112, 38)
-        set_button_role(self.save_button, ButtonRole.PRIMARY)
-        self.reset_button = QPushButton("恢复默认设置")
-        self.reset_button.setMinimumSize(124, 38)
-        set_button_role(self.reset_button, ButtonRole.QUIET)
-        self.settings_status_label = QLabel()
-        self.settings_status_label.setObjectName("statusLabel")
-        self.settings_status_label.setWordWrap(True)
-        action_row.addWidget(self.save_button)
-        action_row.addWidget(self.reset_button)
-        action_row.addWidget(self.settings_status_label, 1)
-        page_layout.addLayout(action_row)
+    def _path_row(
+        self,
+        path: Path,
+        title: str,
+        *,
+        path_getter: Callable[[], Path] | None = None,
+    ) -> tuple[QWidget, WrappedText, QPushButton]:
+        row, layout = _card()
+        header = QHBoxLayout()
+        header.addWidget(_label(title, "sectionLabel"))
+        header.addStretch(1)
+        button = QPushButton("打开文件夹")
+        button.setObjectName("openPathButton")
+        button.setAccessibleName(f"打开{title}所在文件夹")
+        set_button_role(button, ButtonRole.QUIET)
+        get_path = path_getter or (lambda: path)
+        button.clicked.connect(lambda _checked=False: self._open_path(get_path()))
+        header.addWidget(button)
+        layout.addLayout(header)
+        path_label = WrappedText("pathLabel", str(path))
+        path_label.setAccessibleName(title)
+        layout.addWidget(path_label)
+        return row, path_label, button
 
-        for widget in (
+    @staticmethod
+    def _numeric_setting_row(object_name: str, unit: str) -> tuple[QWidget, QLineEdit]:
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        field = QLineEdit()
+        field.setObjectName(object_name)
+        field.setAlignment(Qt.AlignmentFlag.AlignRight)
+        field.setFixedWidth(130)
+        unit_label = _label(unit)
+        unit_label.setObjectName(f"{object_name}Unit")
+        unit_label.setMinimumWidth(unit_label.fontMetrics().horizontalAdvance("小时") + 2)
+        row_layout.addWidget(field)
+        row_layout.addWidget(unit_label)
+        return row, field
+
+    def _update_cache_controls(self, enabled: bool) -> None:
+        self.allow_stale_input.setEnabled(enabled)
+        self.save_bonus_scan_metadata.setEnabled(enabled)
+        self.cache_ttl_input.setEnabled(enabled)
+
+    def _wire_fields(self) -> None:
+        self._loading = False
+        self.startup_modes.buttonClicked.connect(self._show_draft_status)
+        for field in (
             self.template_input,
             self.date_format_input,
             self.illegal_replacement_input,
@@ -490,50 +503,38 @@ class SettingsPage(QWidget):
             self.cv_suffix_input,
             self.tag_separator_input,
         ):
-            widget.textChanged.connect(self._refresh_preview)
-        self.max_tags_input.valueChanged.connect(self._refresh_preview)
-        self.hide_general_age.stateChanged.connect(self._refresh_preview)
-        self.save_button.clicked.connect(self.save_settings)
-        self.reset_button.clicked.connect(self.reset_defaults)
-        self.register_explorer_button.clicked.connect(self.register_explorer_integration)
-        self.remove_explorer_button.clicked.connect(self.remove_explorer_integration)
+            field.textChanged.connect(self._naming_edited)
+        self.max_tags_input.valueChanged.connect(self._naming_edited)
+        self.hide_general_age.toggled.connect(self._naming_edited)
+        for field in (
+            self.provider_section_input,
+            self.base_url_input,
+            self.cache_ttl_input,
+            self.timeout_input,
+        ):
+            field.textChanged.connect(self._show_draft_status)
+        for toggle in (
+            self.explorer_auto_wake,
+            self.cache_enabled,
+            self.allow_stale_input,
+            self.save_bonus_scan_metadata,
+        ):
+            toggle.toggled.connect(self._show_draft_status)
+        self.metadata_locale_input.currentIndexChanged.connect(self._show_draft_status)
+        self.bonus_date_tolerance_input.valueChanged.connect(self._show_draft_status)
 
-    def _path_row(
-        self,
-        path: Path,
-        button_text: str,
-        *,
-        path_getter: Callable[[], Path] | None = None,
-    ) -> tuple[QWidget, QLabel, QPushButton]:
-        row = QWidget()
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        path_label = QLabel(str(path))
-        path_label.setObjectName("pathLabel")
-        path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        path_label.setWordWrap(True)
-        button = QPushButton(button_text)
-        button.setObjectName("openPathButton")
-        set_button_role(button, ButtonRole.QUIET)
-        get_path = path_getter or (lambda: path)
-        button.clicked.connect(lambda _checked=False: self._open_path(get_path()))
-        row_layout.addWidget(path_label, 1)
-        row_layout.addWidget(button)
-        return row, path_label, button
+    def _load_settings(self, settings: AppSettings, *, draft: bool = False) -> None:
+        self._loading = True
+        try:
+            self._populate(settings)
+        finally:
+            self._loading = False
+        if not draft:
+            self._saved_values = self._collect_values()
+        self._refresh_preview()
+        self._show_draft_status()
 
-    def _numeric_setting_row(self, object_name: str, unit: str) -> tuple[QWidget, QLineEdit]:
-        row = QWidget()
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        input_field = QLineEdit()
-        input_field.setObjectName(object_name)
-        unit_label = QLabel(unit)
-        unit_label.setObjectName(f"{object_name}Unit")
-        row_layout.addWidget(input_field, 1)
-        row_layout.addWidget(unit_label)
-        return row, input_field
-
-    def _load_settings(self, settings: AppSettings) -> None:
+    def _populate(self, settings: AppSettings) -> None:
         self.template_input.setText(settings.naming_template)
         self.date_format_input.setText(settings.date_format)
         self.illegal_replacement_input.setText(settings.illegal_char_replacement)
@@ -546,250 +547,284 @@ class SettingsPage(QWidget):
         self.provider_section_input.setText(settings.provider.section)
         self.base_url_input.setText(settings.provider.base_url)
         self.metadata_locale_input.setCurrentIndex(
-            max(0, self.metadata_locale_input.findData(settings.provider.metadata_locale))
+            self.metadata_locale_input.findData(settings.provider.metadata_locale)
         )
         self.cache_enabled.setChecked(settings.cache.enabled)
-        self.cache_ttl_input.setText(repr(settings.cache.ttl_hours))
+        self.cache_ttl_input.setText(_numeric_text(settings.cache.ttl_hours))
         self.allow_stale_input.setChecked(settings.cache.allow_stale_on_error)
         self.save_bonus_scan_metadata.setChecked(settings.cache.save_bonus_scan_metadata)
         self.explorer_auto_wake.setChecked(settings.explorer_auto_wake)
         self.bonus_date_tolerance_input.setValue(settings.bonus_date_tolerance_days)
-        self.save_bonus_scan_metadata.setEnabled(settings.cache.enabled)
-        self.timeout_input.setText(repr(settings.provider.timeout_seconds))
-        self.startup_mode_input.setCurrentIndex(
-            max(0, self.startup_mode_input.findData(settings.startup_mode.value))
-        )
-        self.database_path_label.setText(str(settings.database_path))
+        self._update_cache_controls(settings.cache.enabled)
+        self.timeout_input.setText(_numeric_text(settings.provider.timeout_seconds))
+        mode = self.full_mode if settings.startup_mode is StartupMode.FULL else self.light_mode
+        mode.setChecked(True)
+        self.database_path_label.setPlainText(str(settings.database_path))
+
+    def set_preview_work(self, work: Work | None) -> None:
+        """Offer the current lookup locally without changing the active template."""
+        if self.sample_choice.count() > 2:
+            if work is None:
+                self.sample_choice.removeItem(2)
+            else:
+                self.sample_choice.setItemText(2, work.workno)
+                self.sample_choice.setItemData(2, work)
+        elif work is not None:
+            self.sample_choice.addItem(work.workno, work)
         self._refresh_preview()
 
-    def _on_service_settings_changed(self, settings: AppSettings) -> None:
-        """Keep the editor synchronized when another caller saves settings."""
-        self._load_settings(settings)
-
     def refresh_explorer_registration(self) -> ExplorerRegistration:
-        """Refresh the UI from the real registry state, never from TOML."""
         registration = self._explorer_integration_service.inspect()
         self._render_explorer_registration(registration)
         return registration
 
     @Slot()
     def register_explorer_integration(self) -> None:
-        try:
-            registration = self._explorer_integration_service.register_current_executable()
-        except ExplorerIntegrationError as exc:
-            self.explorer_feedback_label.setProperty("state", "error")
-            self.explorer_feedback_label.setText(exc.user_message)
-            self._refresh_status_style(self.explorer_feedback_label)
-            self.refresh_explorer_registration()
-            return
-        self._render_explorer_registration(registration)
-        if registration.state is ExplorerRegistrationState.CURRENT:
-            self.explorer_feedback_label.setProperty("state", "success")
-            self.explorer_feedback_label.setText("资源管理器右键菜单已注册到当前应用及其 helper。")
-        elif registration.state is ExplorerRegistrationState.UNSUPPORTED:
-            self.explorer_feedback_label.setProperty("state", "error")
-            self.explorer_feedback_label.setText("资源管理器右键菜单只能在打包版本中注册。")
-        self._refresh_status_style(self.explorer_feedback_label)
+        self._change_explorer_registration(register=True)
 
     @Slot()
     def remove_explorer_integration(self) -> None:
+        self._change_explorer_registration(register=False)
+
+    def _change_explorer_registration(self, *, register: bool) -> None:
+        integration = self._explorer_integration_service
         try:
-            registration = self._explorer_integration_service.unregister()
-        except ExplorerIntegrationError:
-            self.explorer_feedback_label.setProperty("state", "error")
-            self.explorer_feedback_label.setText("无法移除资源管理器右键菜单。")
-            self._refresh_status_style(self.explorer_feedback_label)
+            registration = (
+                integration.register_current_executable() if register else integration.unregister()
+            )
+        except ExplorerIntegrationError as exc:
             self.refresh_explorer_registration()
+            _set_status(self.explorer_feedback_label, exc.user_message, "error")
+            self.explorer_feedback_label.show()
             return
         self._render_explorer_registration(registration)
-        if registration.state is ExplorerRegistrationState.ABSENT:
-            self.explorer_feedback_label.setProperty("state", "success")
-            self.explorer_feedback_label.setText("资源管理器右键菜单已移除。")
-        elif registration.state is ExplorerRegistrationState.UNSUPPORTED:
-            self.explorer_feedback_label.setProperty("state", "error")
-            self.explorer_feedback_label.setText("资源管理器右键菜单只能在打包版本中移除。")
-        self._refresh_status_style(self.explorer_feedback_label)
 
     def _render_explorer_registration(self, registration: ExplorerRegistration) -> None:
+        state = registration.state
+        standby = state is ExplorerRegistrationState.ABSENT
+        current = state is ExplorerRegistrationState.CURRENT
+        unsupported = state is ExplorerRegistrationState.UNSUPPORTED
+        error = state is ExplorerRegistrationState.ERROR
         labels = {
-            ExplorerRegistrationState.ABSENT: "未注册",
-            ExplorerRegistrationState.CURRENT: "已注册",
+            ExplorerRegistrationState.ABSENT: "未添加",
+            ExplorerRegistrationState.CURRENT: "已添加",
             ExplorerRegistrationState.LEGACY: "需要更新",
             ExplorerRegistrationState.STALE: "需要更新",
-            ExplorerRegistrationState.UNSUPPORTED: "不支持",
+            ExplorerRegistrationState.UNSUPPORTED: "打包版可用",
             ExplorerRegistrationState.ERROR: "读取失败",
         }
-        self.explorer_status_label.setProperty(
-            "state",
-            "error"
-            if registration.state in {
-                ExplorerRegistrationState.LEGACY,
-                ExplorerRegistrationState.STALE,
-                ExplorerRegistrationState.UNSUPPORTED,
-                ExplorerRegistrationState.ERROR,
-            }
-            else "success"
-            if registration.state is ExplorerRegistrationState.CURRENT
-            else "",
+        level = "success" if current else ("error" if error else "")
+        _set_status(self.explorer_status_label, labels[state], level)
+        self.explorer_feedback_label.hide()
+        self.register_explorer_button.setText("添加到右键菜单" if standby else "更新")
+        self.register_explorer_button.setVisible(not (unsupported or current))
+        self.register_explorer_button.setEnabled(not unsupported)
+        self.remove_explorer_button.setEnabled(not (unsupported or standby))
+        self.remove_explorer_button.setVisible(not (unsupported or standby))
+        self.explorer_auto_wake.setVisible(not unsupported)
+        self.explorer_help.setText(
+            "在发布版中，可从右键菜单直接重命名一个或多个作品文件夹。"
+            if unsupported
+            else "选中一个或多个作品文件夹，右键直接重命名。"
         )
-        self.explorer_status_label.setText(f"状态：{labels[registration.state]}")
-
-        path_lines: list[str] = []
+        self.explorer_help.setToolTip("仅对当前 Windows 账户生效，部分系统需展开「显示更多选项」。")
+        paths = []
         if registration.registered_executable is not None:
-            path_lines.append(f"已注册应用：{registration.registered_executable}")
+            paths.append(f"已添加的程序：{registration.registered_executable}")
         if registration.registered_helper is not None:
-            path_lines.append(f"已注册 helper：{registration.registered_helper}")
+            paths.append(f"菜单组件：{registration.registered_helper}")
         if registration.current_executable is not None:
-            path_lines.append(f"当前程序：{registration.current_executable}")
-        if registration.state is ExplorerRegistrationState.UNSUPPORTED:
-            path_lines.append("资源管理器右键菜单只能在打包版本中注册。")
+            paths.append(f"当前程序：{registration.current_executable}")
         if registration.error:
-            path_lines.append(registration.error)
-        self.explorer_path_label.setText("\n".join(path_lines) or "—")
-        supported = registration.state is not ExplorerRegistrationState.UNSUPPORTED
-        self.register_explorer_button.setEnabled(supported)
-        self.remove_explorer_button.setEnabled(supported)
-        self._refresh_status_style(self.explorer_status_label)
+            paths.append(registration.error)
+        details = "\n".join(paths)
+        self.explorer_status_label.setToolTip(details)
+        self.explorer_path_label.setPlainText(details)
+        self.explorer_path_label.setVisible(
+            bool(details) and not (current or standby or unsupported)
+        )
 
     def _insert_variable(self, variable: str) -> None:
         self.template_input.insert(variable)
         self.template_input.setFocus()
 
-    def _collect_values(self) -> dict[str, Any]:
-        current = self._settings_service.settings.model_dump()
-        current.update(
-            {
-                "naming_template": self.template_input.text(),
-                "cv_separator": self.cv_separator_input.text(),
-                "cv_prefix": self.cv_prefix_input.text(),
-                "cv_suffix": self.cv_suffix_input.text(),
-                "tag_separator": self.tag_separator_input.text(),
-                "max_tags": self.max_tags_input.value(),
-                "hide_general_age": self.hide_general_age.isChecked(),
-                "date_format": self.date_format_input.text(),
-                "illegal_char_replacement": self.illegal_replacement_input.text(),
-                "startup_mode": self.startup_mode_input.currentData(),
-                "explorer_auto_wake": self.explorer_auto_wake.isChecked(),
-                "bonus_date_tolerance_days": self.bonus_date_tolerance_input.value(),
-            }
-        )
-        current["provider"] = {
-            **current["provider"],
-            "section": self.provider_section_input.text(),
-            "base_url": self.base_url_input.text(),
-            "timeout_seconds": self._numeric_value(self.timeout_input, "网络超时"),
-            "metadata_locale": self.metadata_locale_input.currentData(),
+    def _naming_values(self) -> dict[str, Any]:
+        return {
+            "cv_separator": self.cv_separator_input.text(),
+            "cv_prefix": self.cv_prefix_input.text(),
+            "cv_suffix": self.cv_suffix_input.text(),
+            "tag_separator": self.tag_separator_input.text(),
+            "max_tags": self.max_tags_input.value(),
+            "hide_general_age": self.hide_general_age.isChecked(),
+            "date_format": self.date_format_input.text(),
+            "illegal_char_replacement": self.illegal_replacement_input.text(),
         }
-        current["cache"] = {
-            **current["cache"],
-            "enabled": self.cache_enabled.isChecked(),
-            "ttl_hours": self._numeric_value(self.cache_ttl_input, "缓存 TTL"),
-            "allow_stale_on_error": self.allow_stale_input.isChecked(),
-            "save_bonus_scan_metadata": self.save_bonus_scan_metadata.isChecked(),
-        }
-        return current
 
-    @staticmethod
-    def _numeric_value(input_field: QLineEdit, label: str) -> float:
-        try:
-            return float(input_field.text())
-        except ValueError as exc:
-            raise ValueError(f"{label}必须是有效数字") from exc
+    def _collect_values(self) -> dict[str, Any]:
+        return {
+            **self._naming_values(),
+            "naming_template": self.template_input.text(),
+            "startup_mode": StartupMode.FULL
+            if self.full_mode.isChecked()
+            else StartupMode.LIGHTWEIGHT,
+            "explorer_auto_wake": self.explorer_auto_wake.isChecked(),
+            "bonus_date_tolerance_days": self.bonus_date_tolerance_input.value(),
+            "database_path": self._settings_service.settings.database_path,
+            "provider": {
+                "section": self.provider_section_input.text(),
+                "base_url": self.base_url_input.text(),
+                "timeout_seconds": self.timeout_input.text(),
+                "metadata_locale": self.metadata_locale_input.currentData(),
+            },
+            "cache": {
+                "enabled": self.cache_enabled.isChecked(),
+                "ttl_hours": self.cache_ttl_input.text(),
+                "allow_stale_on_error": self.allow_stale_input.isChecked(),
+                "save_bonus_scan_metadata": self.save_bonus_scan_metadata.isChecked(),
+            },
+        }
 
     def _settings_from_widgets(self) -> AppSettings:
         return AppSettings.model_validate(self._collect_values())
 
-    def _renderer_from_widgets(self) -> NamingService:
-        settings = self._settings_from_widgets()
-        return NamingService(
-            settings.naming_template,
-            cv_separator=settings.cv_separator,
-            cv_prefix=settings.cv_prefix,
-            cv_suffix=settings.cv_suffix,
-            tag_separator=settings.tag_separator,
-            max_tags=settings.max_tags,
-            hide_general_age=settings.hide_general_age,
-            date_format=settings.date_format,
-            illegal_char_replacement=settings.illegal_char_replacement,
-        )
+    @Slot()
+    def _naming_edited(self) -> None:
+        if not self._loading:
+            self._refresh_preview()
+            self._show_draft_status()
 
-    def _refresh_preview(self, *_args: object) -> None:
+    @Slot()
+    def _refresh_preview(self) -> None:
         try:
-            renderer = self._renderer_from_widgets()
-            sample = Work(
-                workno="RJ01234567",
-                title="Example Work",
-                maker_id="RG00001",
-                maker_name="Example Circle",
-                series_name="Example Series",
-                cvs=["Voice A", "Voice B"],
-                tags=["ASMR", "Binaural"],
-                age_category=AgeCategory.R18,
-                language=WorkLanguage.JPN,
-                release_date=date(2026, 8, 31),
-            )
+            renderer = NamingService(self.template_input.text(), **self._naming_values())
+            work = self.sample_choice.currentData()
+            result = renderer.format(work)
+        except NamingTemplateError as exc:
+            self.preview_label.clear()
+            self.template_error_label.setPlainText(str(exc))
+        else:
+            self.preview_label.setPlainText(result or "此示例没有可用的字段")
             self.template_error_label.clear()
-            self.preview_label.setText(f"实时预览（内置示例）：{renderer.format(sample)}")
-            self.save_button.setEnabled(True)
-        except (NamingTemplateError, ValidationError, ValueError) as exc:
-            message = _friendly_validation_error(exc)
-            self.template_error_label.setText(f"模板无效：{message}")
-            self.preview_label.setText("实时预览不可用。请修正后再保存。")
-            self.save_button.setEnabled(False)
+        has_error = bool(self.template_error_label.toPlainText())
+        self.template_error_label.setVisible(has_error)
+        self.preview_label.setVisible(not has_error)
+        self.save_button.setEnabled(not has_error)
+
+    @Slot()
+    def _show_draft_status(self) -> None:
+        if self._loading:
+            return
+        dirty = self._collect_values() != self._saved_values
+        self.discard_button.setVisible(dirty)
+        if self.template_error_label.toPlainText():
+            _set_status(self.settings_status_label, "请检查命名规则", "error")
+        else:
+            _set_status(self.settings_status_label, "更改尚未保存" if dirty else "")
+
+    @Slot()
+    def _discard_changes(self) -> None:
+        self._load_settings(self._settings_service.settings)
 
     @Slot()
     def save_settings(self) -> None:
         try:
             settings = self._settings_from_widgets()
             saved = self._settings_service.save(settings)
-        except (ValidationError, SettingsError, ValueError, OSError) as exc:
-            self.settings_status_label.setProperty("state", "error")
-            self.settings_status_label.setText(f"保存失败：{_friendly_validation_error(exc)}")
-            self._refresh_status_style()
+        except ValidationError as exc:
+            error = exc.errors(include_url=False)[0]
+            name = error["loc"][-1]
+            self._focus_error(name)
+            message = _VALIDATION_MESSAGES.get(
+                str(name), str(error["msg"]).removeprefix("Value error, ")
+            )
+            _set_status(self.settings_status_label, f"保存失败：{message}", "error")
             return
-        self.settings_status_label.setProperty("state", "success")
-        self.settings_status_label.setText("设置已保存；命名设置立即用于下一次预览或轻量模式操作。")
-        self._refresh_status_style()
+        except (SettingsError, OSError) as exc:
+            _set_status(self.settings_status_label, f"保存失败：{exc}", "error")
+            return
+        _set_status(self.settings_status_label, "设置已保存", "success")
         self.settings_saved.emit(saved)
+
+    def _focus_error(self, name: str | int) -> None:
+        fields = {
+            "naming_template": self.template_input,
+            "date_format": self.date_format_input,
+            "illegal_char_replacement": self.illegal_replacement_input,
+            "section": self.provider_section_input,
+            "base_url": self.base_url_input,
+            "ttl_hours": self.cache_ttl_input,
+            "timeout_seconds": self.timeout_input,
+        }
+        field = fields.get(str(name))
+        if field is None:
+            return
+        self.tabs.setCurrentIndex(1 if self.naming_box.isAncestorOf(field) else 2)
+        field.setEnabled(True)
+        field.setFocus()
+        field.selectAll()
+        self.scroll_area.ensureWidgetVisible(field)
 
     @Slot()
     def reset_defaults(self) -> None:
         answer = QMessageBox.question(
             self,
             "恢复默认设置",
-            "将默认值载入当前页面，尚不会写入 config.toml。确定继续吗？",
+            "用默认值替换当前设置？保存后生效。",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        defaults = self._settings_service.defaults().model_copy(
-            update={"database_path": self._settings_service.settings.database_path}
-        )
-        self._load_settings(defaults)
-        self.settings_status_label.setProperty("state", "success")
-        self.settings_status_label.setText("默认值已载入当前页面；点击“保存设置”后才会写入。")
-        self._refresh_status_style()
+        if answer == QMessageBox.StandardButton.Yes:
+            defaults = self._settings_service.defaults().model_copy(
+                update={"database_path": self._settings_service.settings.database_path}
+            )
+            self._load_settings(defaults, draft=True)
 
     @Slot()
     def _open_path(self, path: Path) -> None:
         target = path if path.is_dir() else path.parent
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(target))):
-            self.settings_status_label.setProperty("state", "error")
-            self.settings_status_label.setText(f"无法打开路径：{target}")
-            self._refresh_status_style()
-
-    def _refresh_status_style(self, label: QLabel | None = None) -> None:
-        target = label or self.settings_status_label
-        target.style().unpolish(target)
-        target.style().polish(target)
+            _set_status(self.settings_status_label, f"无法打开文件夹：{target}", "error")
 
 
-def _friendly_validation_error(error: Exception) -> str:
-    if isinstance(error, NamingTemplateError):
-        return str(error)
-    if isinstance(error, ValidationError):
-        first = error.errors()[0] if error.errors() else None
-        if first and first.get("msg"):
-            return str(first["msg"])
-    return str(error) or "输入值无效。"
+def _set_status(label: QLabel, text: str, state: str = "") -> None:
+    label.setText(text)
+    if label.property("state") != state:
+        label.setProperty("state", state)
+        label.style().unpolish(label)
+        label.style().polish(label)
+
+
+def _numeric_text(value: float) -> str:
+    return repr(value).removesuffix(".0")
+
+
+def _input(name: str, caption: str) -> QLineEdit:
+    field = QLineEdit()
+    field.setObjectName(name)
+    field.setAccessibleName(caption)
+    return field
+
+
+def _label(text: str, style: str = "pageDescription") -> QLabel:
+    label = QLabel()
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setObjectName(style)
+    label.setText(text)
+    return label
+
+
+def _column() -> tuple[QWidget, QVBoxLayout]:
+    group = QWidget()
+    layout = QVBoxLayout(group)
+    layout.setContentsMargins(0, 2, 0, 2)
+    layout.setSpacing(12)
+    return group, layout
+
+
+def _card() -> tuple[QFrame, QVBoxLayout]:
+    card = QFrame()
+    card.setObjectName("resultCard")
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(18, 14, 18, 16)
+    layout.setSpacing(10)
+    return card, layout

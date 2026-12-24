@@ -1,19 +1,18 @@
 from pathlib import Path
+from threading import Event
 
 import pytest
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QDoubleSpinBox,
-    QGroupBox,
-    QLabel,
     QLineEdit,
     QMessageBox,
-    QScrollArea,
-    QVBoxLayout,
 )
 from tests.services.test_lookup import FakeProvider
+from tests.ui.qt_wait import wait_until
 
 from dlsite_organizer.app.settings import (
     AppSettings,
@@ -31,7 +30,7 @@ from dlsite_organizer.services.explorer_integration import (
 from dlsite_organizer.services.lookup import LookupService
 from dlsite_organizer.services.naming import NamingService
 from dlsite_organizer.services.organizer import OrganizerService
-from dlsite_organizer.ui.main_window import MainWindow
+from dlsite_organizer.ui.main_window import MainPage, MainWindow
 from dlsite_organizer.ui.pages.organizer_page import PreviewStaleReason
 from dlsite_organizer.ui.pages.settings_page import SettingsPage
 
@@ -45,28 +44,23 @@ def test_settings_page_has_live_preview_and_rejects_invalid_template(
     )
     page = SettingsPage(service)
 
-    initial = page.preview_label.text()
+    initial = page.preview_label.toPlainText()
     page.template_input.setText("[{maker_name}][{series}] {title}")
-    changed = page.preview_label.text()
+    changed = page.preview_label.toPlainText()
     page.template_input.setText("{unknown_field}")
 
     assert initial != changed
-    assert "Example Circle" in changed
-    assert "模板无效" in page.template_error_label.text()
+    assert "雨音レコード" in changed
+    assert "unknown_field" in page.template_error_label.toPlainText()
     assert not page.save_button.isEnabled()
     assert page.open_config_button is not None
     assert page.open_database_button is not None
     assert page.open_logs_button is not None
-    assert "资源管理器集成" in [box.title() for box in page.findChildren(QGroupBox)]
-    assert any(
-        "右键菜单支持同时选择多个文件夹并作为一次 Quick Rename 请求处理。"
-        in label.text()
-        for label in page.findChildren(QLabel)
-    )
+    assert "多个作品文件夹" in page.explorer_help.text()
     assert "{workno}" in page.template_variable_buttons
     assert "{rjcode}" not in page.template_variable_buttons
     assert "RJ01234567" in initial
-    assert page.explorer_status_label.text() == "状态：不支持"
+    assert page.explorer_status_label.text() == "打包版可用"
     assert not page.register_explorer_button.isEnabled()
     assert not page.remove_explorer_button.isEnabled()
     page.close()
@@ -75,10 +69,10 @@ def test_settings_page_has_live_preview_and_rejects_invalid_template(
 @pytest.mark.parametrize(
     ("state", "label"),
     (
-        (ExplorerRegistrationState.ABSENT, "状态：未注册"),
-        (ExplorerRegistrationState.LEGACY, "状态：需要更新"),
-        (ExplorerRegistrationState.STALE, "状态：需要更新"),
-        (ExplorerRegistrationState.CURRENT, "状态：已注册"),
+        (ExplorerRegistrationState.ABSENT, "未添加"),
+        (ExplorerRegistrationState.LEGACY, "需要更新"),
+        (ExplorerRegistrationState.STALE, "需要更新"),
+        (ExplorerRegistrationState.CURRENT, "已添加"),
     ),
 )
 def test_settings_page_renders_explorer_registration_states(
@@ -101,32 +95,39 @@ def test_settings_page_renders_explorer_registration_states(
     )
 
     assert page.explorer_status_label.text() == label
+    assert page.register_explorer_button.isHidden() is (state is ExplorerRegistrationState.CURRENT)
+    assert page.remove_explorer_button.isHidden() is (state is ExplorerRegistrationState.ABSENT)
     page.close()
 
 
-def test_settings_quick_access_group_precedes_rename_and_metadata_groups(
-    qapp: QApplication, tmp_path: Path
-) -> None:
+def test_settings_sections_preserve_draft_and_expose_the_actions(qapp, tmp_path):
     service = SettingsService(
         AppSettings(database_path=tmp_path / "metadata.sqlite3"),
         config_path=tmp_path / "config.toml",
     )
     page = SettingsPage(service)
-
-    content = page.findChild(QScrollArea)
-    assert isinstance(content, QScrollArea)
-    content_widget = content.widget()
-    assert content_widget is not None
-    layout = content_widget.layout()
-    assert isinstance(layout, QVBoxLayout)
-
-    assert layout.indexOf(page.quick_access_box) < layout.indexOf(page.naming_box)
-    assert page.explorer_box.parentWidget() is page.quick_access_box
-    quick_layout = page.quick_access_box.layout()
-    assert isinstance(quick_layout, QVBoxLayout)
-    assert quick_layout.indexOf(page.explorer_box) == 0
-    assert quick_layout.indexOf(page.runtime_box) == 1
-    page.close()
+    page.resize(776, 600)
+    page.show()
+    try:
+        assert page.quick_access_box.isVisible() and page.explorer_box.isVisible()
+        page.full_mode.click()
+        for index, control in enumerate((
+            page.full_mode, page.template_input, page.cache_ttl_input, page.open_database_button
+        )):
+            page.tabs.setCurrentIndex(index)
+            qapp.processEvents()
+            assert control.isVisible()
+            assert page.save_button.isVisible()
+            assert page.discard_button.isVisible()
+            assert page.scroll_area.horizontalScrollBar().maximum() == 0
+            assert page.scroll_area.verticalScrollBar().value() == 0
+        assert not service.config_path.exists()
+        page.discard_button.click()
+        assert page.light_mode.isChecked()
+        assert page.discard_button.isHidden()
+        assert not service.config_path.exists()
+    finally:
+        page.close()
 
 
 def test_canonical_variable_button_inserts_workno_token(
@@ -142,7 +143,7 @@ def test_canonical_variable_button_inserts_workno_token(
     page.template_variable_buttons["{workno}"].click()
 
     assert page.template_input.text() == "{workno}"
-    assert "RJ01234567" in page.preview_label.text()
+    assert "RJ01234567" in page.preview_label.toPlainText()
     page.close()
 
 
@@ -231,7 +232,7 @@ def test_reset_defaults_requires_confirmation_and_does_not_write(
 
     defaults = AppSettings()
     assert page.template_input.text() == defaults.naming_template
-    assert page.startup_mode_input.currentData() == defaults.startup_mode.value
+    assert page._settings_from_widgets().startup_mode == defaults.startup_mode
     assert page.metadata_locale_input.currentData() == defaults.provider.metadata_locale
     assert not config_path.exists()
     page.close()
@@ -263,7 +264,7 @@ def test_settings_numeric_controls_display_and_collect_configured_values(
 
     assert _numeric_control_value(page.timeout_input) == timeout
     assert _numeric_control_value(page.cache_ttl_input) == ttl
-    collected = page._collect_values()
+    collected = page._settings_from_widgets().model_dump()
     assert collected["provider"]["timeout_seconds"] == timeout
     assert collected["cache"]["ttl_hours"] == ttl
     page.close()
@@ -350,6 +351,8 @@ def test_invalid_numeric_edit_is_rejected_without_saving_old_value(
 
     assert not config_path.exists()
     assert service.settings.provider.timeout_seconds == 15.0
+    assert page.tabs.currentIndex() == 2
+    assert input_widget.selectedText() == invalid_text
     assert page.settings_status_label.text().startswith("保存失败：")
     page.close()
 
@@ -421,8 +424,8 @@ def test_database_path_display_tracks_custom_configured_value(
     )
     page = SettingsPage(service)
 
-    assert page.database_path_label.text() == str(service.settings.database_path)
-    assert Path(page.database_path_label.text()) == custom_path
+    assert page.database_path_label.toPlainText() == str(service.settings.database_path)
+    assert Path(page.database_path_label.toPlainText()) == custom_path
     assert not custom_path.exists()
     page.close()
 
@@ -441,13 +444,13 @@ def test_reset_and_save_preserve_custom_database_path(
     )
 
     page.reset_defaults()
-    assert page.database_path_label.text() == str(custom_path)
+    assert page.database_path_label.toPlainText() == str(custom_path)
     assert page._collect_values()["database_path"] == custom_path
     page.save_settings()
 
     assert load_settings(config_path).database_path == custom_path
     assert service.settings.database_path == custom_path
-    assert page.database_path_label.text() == str(custom_path)
+    assert page.database_path_label.toPlainText() == str(custom_path)
     assert not custom_path.exists()
     page.close()
 
@@ -470,7 +473,7 @@ def test_cancelled_reset_preserves_custom_database_path_and_draft(
 
     page.reset_defaults()
 
-    assert page.database_path_label.text() == str(custom_path)
+    assert page.database_path_label.toPlainText() == str(custom_path)
     assert page.template_input.text() == "DRAFT {title}"
     assert page._collect_values()["database_path"] == custom_path
     assert not custom_path.exists()
@@ -492,7 +495,7 @@ def test_database_path_display_and_opener_follow_service_publication(
     service.save(service.settings.model_copy(update={"database_path": updated_path}))
     page.open_database_button.click()
 
-    assert page.database_path_label.text() == str(updated_path)
+    assert page.database_path_label.toPlainText() == str(updated_path)
     assert len(opened) == 1
     assert Path(opened[0].toLocalFile()) == updated_path.parent
     assert not initial_path.exists()
@@ -511,3 +514,123 @@ def _set_numeric_control_text(widget: QDoubleSpinBox | QLineEdit, text: str) -> 
         widget.lineEdit().setText(text)
     else:
         widget.setText(text)
+
+def test_local_paths_wrap_and_copy_verbatim_even_in_narrow_layout(qapp, tmp_path):
+    path = tmp_path / ("verylongname" * 14) / "library.sqlite3"
+    page = SettingsPage(SettingsService(
+        AppSettings(database_path=path), config_path=tmp_path / "config.toml"
+    ))
+    page.resize(776, 600)
+    page.show()
+    try:
+        page.tabs.setCurrentIndex(3)
+        label = page.database_path_label
+        qapp.processEvents()
+        block = label.document().firstBlock()
+        assert block.layout().lineCount() > 1
+        assert page.scroll_area.horizontalScrollBar().maximum() == 0
+        assert label.horizontalScrollBar().maximum() == label.verticalScrollBar().maximum() == 0
+        label.selectAll()
+        label.copy()
+        assert qapp.clipboard().text() == str(path)
+        assert not path.exists()
+    finally:
+        page.close()
+
+
+def test_network_draft_does_not_break_local_naming_and_save_focuses_invalid_field(qapp, tmp_path):
+    service = SettingsService(AppSettings(), config_path=tmp_path / "config.toml")
+    page = SettingsPage(service)
+    page.resize(776, 600)
+    page.show()
+    page.activateWindow()
+    try:
+        page.tabs.setCurrentIndex(2)
+        page.timeout_input.setText("bad")
+        page.tabs.setCurrentIndex(1)
+        page.template_input.setText("[{maker_name}]{title}")
+        page.sample_choice.setCurrentIndex(1)
+        assert page.preview_label.toPlainText() == "花と月とプラネタリウム"
+        assert page.save_button.isEnabled()
+        page.save_button.click()
+        qapp.processEvents()
+        assert page.tabs.currentIndex() == 2
+        assert page.timeout_input.hasFocus() and page.timeout_input.selectedText() == "bad"
+        assert not service.config_path.exists()
+        page.timeout_input.setText("1.25")
+        QTest.keyClick(page.timeout_input, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+        assert load_settings(service.config_path).provider.timeout_seconds == 1.25
+        assert not page.discard_button.isVisible()
+    finally:
+        page.close()
+
+
+def test_new_template_updates_displayed_and_previous_work_without_fetching_again(qapp, tmp_path):
+    calls = []
+
+    class Provider:
+        def fetch_work(self, workno):
+            calls.append(workno)
+            return Work(workno=workno, title=f"Title {workno}")
+
+    service = SettingsService(AppSettings(), config_path=tmp_path / "config.toml")
+    window = MainWindow(
+        LookupService(Provider(), NamingService()), CoverService(), settings_service=service
+    )
+    window.show()
+    try:
+        lookup = window.lookup_page
+        window.navigate_to(MainPage.LOOKUP)
+        for workno in ("RJ01000001", "RJ01000002"):
+            lookup.open_work(workno)
+            wait_until(qapp, lambda: not lookup.is_busy())
+        window.navigate_to(MainPage.SETTINGS)
+        page = window.settings_page
+        page.tabs.setCurrentIndex(1)
+        page.sample_choice.setCurrentIndex(2)
+        page.template_input.setText("{title}")
+        assert page.preview_label.toPlainText() == "Title RJ01000002"
+        assert lookup.name_output.text() != page.preview_label.toPlainText()
+        page.save_button.click()
+        window.navigate_to(MainPage.LOOKUP)
+        assert lookup.name_output.text() == "Title RJ01000002"
+        lookup.copy_name()
+        assert qapp.clipboard().text() == "Title RJ01000002"
+        lookup.back_button.click()
+        assert lookup.name_output.text() == "Title RJ01000001"
+        assert calls == ["RJ01000001", "RJ01000002"]
+    finally:
+        window.close()
+
+def test_template_saved_while_query_pending_applies_to_the_delivered_name(qapp, tmp_path):
+    entered, release = Event(), Event()
+    calls = []
+
+    class SlowProvider:
+        def fetch_work(self, workno):
+            calls.append(workno)
+            entered.set()
+            assert release.wait(5)
+            return Work(workno=workno, title="Returned work")
+
+    service = SettingsService(AppSettings(), config_path=tmp_path / "config.toml")
+    window = MainWindow(
+        LookupService(SlowProvider(), NamingService()), CoverService(), settings_service=service
+    )
+    page = window.lookup_page
+    try:
+        window.navigate_to(MainPage.LOOKUP)
+        page.open_work("RJ01234567")
+        wait_until(qapp, entered.is_set)
+        window.navigate_to(MainPage.SETTINGS)
+        window.settings_page.template_input.setText("{title}")
+        window.settings_page.save_settings()
+        release.set()
+        wait_until(qapp, lambda: not page.is_busy())
+        window.navigate_to(MainPage.LOOKUP)
+        assert page.name_output.text() == "Returned work"
+        assert calls == ["RJ01234567"]
+    finally:
+        release.set()
+        wait_until(qapp, lambda: not page.is_busy())
+        window.close()
