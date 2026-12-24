@@ -7,8 +7,8 @@ from threading import Event
 import pytest
 from PySide6.QtWidgets import QMessageBox
 from tests.services.test_undo_service import FailOnceFilesystem
-from tests.ui.test_organizer_page import _wait_for, _wait_for_scan_idle
-from tests.ui.test_organizer_reconciliation import checked_codes
+from tests.ui.organizer_fixtures import checked_codes
+from tests.ui.qt_helpers import wait_for_scan_idle, wait_until
 
 from dlsite_organizer.domain.organizer import RenamePlanStatus
 from dlsite_organizer.domain.rename_execution import TransactionStatus, UndoStatus
@@ -27,7 +27,7 @@ def test_undo_refreshes_preserved_scope_and_removes_completed(qapp, review, monk
     page.remove_selected()
     result = executor.execute(root, page.selected_ready_plans()[:2], confirmed=True)
     page._show_execution_result(result)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert len(page.state.review_scope) == 3
     assert sum(page.state.completed(i) for i in range(3)) == 2
     request = page.state.request_id
@@ -47,7 +47,7 @@ def test_undo_refreshes_preserved_scope_and_removes_completed(qapp, review, monk
         assert reverse.undo_status is UndoStatus.SUCCESS and reverse.undone_at is not None
         assert reverse.source_path.is_dir() and not reverse.target_path.exists()
     page._show_undo_result(undone)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert not page.state.stale and page.state.request_id == request + 1
     assert tuple(page.state.review_scope.values()) == original[:3]
     assert tuple(p.source_path for p in page.state.plans) == original[:3]
@@ -94,7 +94,7 @@ def execute_and_refresh(qapp, review, codes):
     checked_codes(page, codes)
     result = executor.execute(root, page.selected_ready_plans(), confirmed=True)
     page._show_execution_result(result)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     return result
 
 
@@ -107,7 +107,7 @@ def test_partial_undo_maps_only_success_and_resume_is_idempotent(qapp, review):
     )
     partial = undo.undo(result.transaction_id, confirmed=True)
     page._show_undo_result(partial)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert tuple(page.state.review_scope.values()) == (
         before[0],
         result.operations[1].source_path,
@@ -122,7 +122,7 @@ def test_partial_undo_maps_only_success_and_resume_is_idempotent(qapp, review):
     page._show_undo_result(rejected)
     assert page.state.request_id == request and page.preview is preview and not page.state.stale
     page._show_undo_result(undo.undo(result.transaction_id, confirmed=True))
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert tuple(page.state.review_scope.values())[:2] == tuple(
         op.source_path for op in result.operations
     )
@@ -138,7 +138,7 @@ def test_latest_transaction_only_completed_and_hidden_page_input(qapp, review, m
     page.set_root_path(root.parent / "next-scan")
     monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: QMessageBox.StandardButton.Yes)
     page.undo_button.click()  # real Undo action worker -> scan worker chain
-    _wait_for(qapp, service.entered.is_set)
+    wait_until(qapp, service.entered.is_set)
     assert page.is_busy() and not page.execute_button.isEnabled()
     assert not page.state.checks_editable
     assert page.status_banner.title_label.text() == "撤销完成，正在刷新预览…"
@@ -146,7 +146,7 @@ def test_latest_transaction_only_completed_and_hidden_page_input(qapp, review, m
     page.hide()
     request = page.state.request_id
     service.release.set()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     page.show()
     assert page.state.request_id == request and not page.state.stale
     assert page.state.completed(0) and not page.state.completed(1)
@@ -175,7 +175,7 @@ def test_off_scope_undo_refreshes_without_reintroducing_and_removes_overlay(
 
     monkeypatch.setattr(service, "refresh_preview_scope", scoped)
     page._show_undo_result(UndoService(journal).undo(result.transaction_id, confirmed=True))
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert calls == [(root, scope)]
     assert tuple(page.state.review_scope.values()) == scope
     assert tuple(p.source_path for p in page.state.plans) == scope
@@ -212,7 +212,7 @@ def test_undo_refresh_failure_retry_preserves_truth_and_scope(qapp, review, part
     undone = undo.undo(result.transaction_id, confirmed=True)
     service.fail = True
     page._show_undo_result(undone)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     scope = tuple(page.state.review_scope.values())
     assert page.preview is original and page.state.last_undo_result is undone
     assert journal.get_transaction(result.transaction_id).operations == undone.operations
@@ -231,13 +231,13 @@ def test_undo_refresh_failure_retry_preserves_truth_and_scope(qapp, review, part
     assert ("本轮已完成 1" in page.summary_label.text()) == partial
     service.fail = False
     page.retry_refresh_button.click()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert tuple(p.source_path for p in page.state.plans) == scope
     assert len(scope) == 3 and not page.state.stale
     assert page.state.completed(0) == partial
     page.set_root_path(root)
     page.scan_button.click()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert len(page.state.plans) == 4 and not page.state.completed_targets
 
 
@@ -289,7 +289,7 @@ def test_undo_refresh_ownership_and_cancel_reject_old_truth(qapp, review, obsole
     preview = page.preview
     service.entered, service.release = Event(), Event()
     page._show_undo_result(UndoService(journal).undo(result.transaction_id, confirmed=True))
-    _wait_for(qapp, service.entered.is_set)
+    wait_until(qapp, service.entered.is_set)
     request, revision = page.state.request_id, page.state.preview_revision
     if obsolete == "settings":
         service.generation += 1
@@ -301,7 +301,7 @@ def test_undo_refresh_ownership_and_cancel_reject_old_truth(qapp, review, obsole
     else:
         page.cancel_scan()
     service.release.set()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.preview is preview and page.state.stale
     assert page.state.reconciliation_root == root and page.retry_refresh_button.isEnabled()
     assert not page.state.completed_targets
@@ -340,7 +340,7 @@ def test_same_root_off_scope_restoration_changes_real_sibling_conflict(qapp, rev
     assert page.state.plans[0].status is RenamePlanStatus.READY
     request = page.state.request_id
     page._show_undo_result(UndoService(journal).undo(execution.transaction_id, confirmed=True))
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.state.request_id == request + 1
     assert tuple(page.state.review_scope.values()) == (a.source_path,)
     assert page.state.plans[0].status is RenamePlanStatus.CONFLICT
@@ -373,13 +373,13 @@ def test_resumed_partial_first_failure_does_not_refresh_old_successes(qapp, revi
         execution.transaction_id, confirmed=True
     )
     page._show_undo_result(first)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     page._undo_service = UndoService(journal, filesystem=FailOnceFilesystem(name))
     monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: QMessageBox.StandardButton.Yes)
     preview, request = page.preview, page.state.request_id
     completed, scope = set(page.state.completed_targets), dict(page.state.review_scope)
     page.undo_button.click()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.state.last_undo_result.success_count == 1  # Historical, not this attempt.
     assert page.preview is preview and not page.state.stale and page.state.request_id == request
     assert page.state.completed_targets == completed and page.state.review_scope == scope
@@ -393,7 +393,7 @@ def test_unrelated_undo_preserves_partial_undo_refresh_retry_context(qapp, revie
     ).undo(execution.transaction_id, confirmed=True)
     service.fail = True
     page._show_undo_result(partial)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     title, scope, request = (
         page.status_banner.title_label.text(),
         dict(page.state.review_scope),
@@ -409,5 +409,5 @@ def test_unrelated_undo_preserves_partial_undo_refresh_retry_context(qapp, revie
     assert page.state.review_scope == scope and page.state.request_id == request
     assert page.state.reconciliation_undo_result is partial
     page.retry_refresh()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert "剩余可撤销 1 项" in page.status_label.text()

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 from tests.services.test_lookup import FakeProvider
-from tests.ui.qt_wait import wait_until
+from tests.ui.qt_helpers import wait_until
 
 from dlsite_organizer.app.settings import (
     AppSettings,

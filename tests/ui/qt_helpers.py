@@ -1,4 +1,4 @@
-"""Process Qt events until an observable state is reached."""
+"""Shared Qt interactions and bounded waits for observable UI states."""
 
 from __future__ import annotations
 
@@ -6,9 +6,12 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 if TYPE_CHECKING:
+    from dlsite_organizer.ui.main_window import MainWindow
+    from dlsite_organizer.ui.pages.organizer_page import OrganizerPage
     from dlsite_organizer.ui.pages.rename_history_page import RenameHistoryPage
 
 
@@ -29,3 +32,20 @@ def wait_for_paths(page: RenameHistoryPage) -> None:
     app = QApplication.instance()
     assert isinstance(app, QApplication)
     wait_until(app, lambda: not page.checking_paths(), timeout_seconds=5)
+
+
+def select_navigation_label(window: MainWindow, label: str) -> None:
+    (item,) = window.navigation_list.findItems(label, Qt.MatchFlag.MatchExactly)
+    window.navigation_list.setCurrentItem(item)
+
+
+def wait_for_scan_idle(qapp: QApplication, page: OrganizerPage) -> None:
+    wait_until(
+        qapp,
+        lambda: (
+            not page.is_busy()
+            and page.scan_button.isEnabled()
+            and not page.cancel_button.isEnabled()
+        ),
+        timeout_seconds=3,
+    )

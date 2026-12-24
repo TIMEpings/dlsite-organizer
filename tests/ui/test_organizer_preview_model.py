@@ -7,10 +7,9 @@ import pytest
 from PySide6.QtCore import QModelIndex, Qt
 from PySide6.QtTest import QAbstractItemModelTester, QSignalSpy
 from PySide6.QtWidgets import QApplication
+from tests.ui.organizer_fixtures import synthetic_preview
 
-from dlsite_organizer.domain.organizer import RenamePlan, RenamePlanStatus, ScanResult
-from dlsite_organizer.domain.work import Work
-from dlsite_organizer.services.organizer import OrganizerPreview
+from dlsite_organizer.domain.organizer import RenamePlanStatus
 from dlsite_organizer.services.rename_paths import normalized_path_identity
 from dlsite_organizer.ui.models.organizer_preview_model import OrganizerPreviewModel
 from dlsite_organizer.ui.state.organizer_state import (
@@ -19,16 +18,6 @@ from dlsite_organizer.ui.state.organizer_state import (
     PreviewStaleReason,
     ScanMode,
 )
-
-
-def synthetic_preview(root: Path, count: int) -> OrganizerPreview:
-    work = Work(workno="RJ000001", title="中文作品・日本語 title", maker_name="社团")
-    plans = tuple(RenamePlan(
-        source_path=root / f"old-{i}", current_name=f"old-{i}",
-        work_code=work.workno, work=work, proposed_name=f"新名称-{i}",
-        target_path=root / f"新名称-{i}", status=RenamePlanStatus.READY,
-    ) for i in range(count))
-    return OrganizerPreview(root, ScanResult(root, (), ()), (), plans)
 
 
 def test_roles_headers_unicode_full_paths_and_diagnostics(qapp: QApplication, tmp_path: Path):

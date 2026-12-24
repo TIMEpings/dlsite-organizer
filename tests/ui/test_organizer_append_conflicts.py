@@ -7,8 +7,8 @@ import pytest
 from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtTest import QTest
-from tests.ui.test_organizer_page import FakeLookupService, _wait_for, _wait_for_scan_idle
-from tests.ui.test_organizer_reconciliation import ControlledOrganizer
+from tests.ui.organizer_fixtures import ControlledOrganizer, FakeLookupService
+from tests.ui.qt_helpers import wait_for_scan_idle, wait_until
 
 from dlsite_organizer.domain.organizer import RenamePlanStatus
 from dlsite_organizer.domain.rename_execution import TransactionStatus
@@ -30,11 +30,11 @@ def test_individual_drop_detects_duplicate_before_execute(qapp, tmp_path):
     page = OrganizerPage(OrganizerService(FakeLookupService()))
     try:
         page.drop_zone.paths_dropped.emit([paths[0]])
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert page.state.plans[0].status is RenamePlanStatus.READY
         assert page.state.checked(0)
         page.drop_zone.paths_dropped.emit([paths[1]])
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert page.state.plans[0].target_path == page.state.plans[1].target_path
         assert [p.status for p in page.state.plans] == [RenamePlanStatus.CONFLICT] * 2
         assert not any(page.state.checked(i) for i in range(2))
@@ -49,7 +49,7 @@ def test_manual_scan_then_append_conflict(qapp, tmp_path):
     page.set_root_path(tmp_path)
     try:
         page.scan_button.click()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert page.state.plans[0].status is RenamePlanStatus.READY
         b.mkdir()
         drop(qapp, page, b)
@@ -120,7 +120,7 @@ def test_execution_preflight_still_rejects_external_occupancy(qapp, tmp_path):
         success = executor.execute(root, page.selected_ready_plans(), confirmed=True)
         assert success.status is TransactionStatus.COMPLETED and success.success_count == 1
         page._show_execution_result(success)
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert page.state.completed(0) and page.state.preview_current
     finally:
         page.close()
@@ -129,7 +129,7 @@ def test_execution_preflight_still_rejects_external_occupancy(qapp, tmp_path):
 
 def drop(qapp, page, path):
     page.drop_zone.paths_dropped.emit([path])
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -310,7 +310,7 @@ def test_real_qt_drop_routes_share_batch_reconciliation(qapp, tmp_path, surface)
                                Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
             qapp.sendEvent(target, event)
             assert event.isAccepted()
-            _wait_for_scan_idle(qapp, page)
+            wait_for_scan_idle(qapp, page)
         assert [p.status for p in page.state.plans] == [RenamePlanStatus.CONFLICT] * 2
     finally:
         page.close()
@@ -349,7 +349,7 @@ def test_append_ownership_accepts_once_or_rejects_before_reconciliation(
         page.hide()
     try:
         service.release.set()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         if condition == "hidden":
             assert len(calls) == 1
             assert [p.status for p in page.state.plans] == [RenamePlanStatus.CONFLICT] * 2
@@ -436,17 +436,17 @@ def test_combined_reconciliation_runs_once_off_gui_thread(qapp, tmp_path, monkey
     monkeypatch.setattr(service, "reevaluate_preview", blocked)
     page.drop_zone.paths_dropped.emit([b])
     try:
-        _wait_for(qapp, entered.is_set)
+        wait_until(qapp, entered.is_set)
         assert page.is_busy() and not page.state.checks_editable
         assert page.preview is original and len(page.state.plans) == 1
         assert threads == [threads[0]] and threads[0] != get_ident()
         release.set()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert len(threads) == 1 and lookup.calls == ["RJ000001", "RJ000001"]
         assert [p.status for p in page.state.plans] == [RenamePlanStatus.CONFLICT] * 2
     finally:
         release.set()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         page.close()
 
 

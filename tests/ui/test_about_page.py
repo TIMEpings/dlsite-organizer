@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyleOptionButton,
 )
-from tests.ui.qt_wait import wait_until
+from tests.ui.qt_helpers import wait_until
 
 from dlsite_organizer import __version__
 from dlsite_organizer.services.update_checker import (

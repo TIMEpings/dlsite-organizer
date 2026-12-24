@@ -6,8 +6,13 @@ from threading import Event
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QPushButton
-from tests.ui.test_organizer_page import FakeLookupService, _wait_for, _wait_for_scan_idle
-from tests.ui.test_organizer_preview_model import synthetic_preview
+from tests.ui.organizer_fixtures import (
+    ControlledOrganizer,
+    FakeLookupService,
+    checked_codes,
+    synthetic_preview,
+)
+from tests.ui.qt_helpers import wait_for_scan_idle, wait_until
 
 from dlsite_organizer.domain.organizer import RenamePlanStatus
 from dlsite_organizer.domain.rename_execution import (
@@ -26,25 +31,6 @@ from dlsite_organizer.ui.models.organizer_preview_model import OrganizerPreviewM
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage
 from dlsite_organizer.ui.state.organizer_state import OrganizerState, ScanMode
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorkerResult
-
-
-class ControlledOrganizer(OrganizerService):
-    generation = 0
-    fail = False
-    entered: Event | None = None
-    release: Event | None = None
-
-    @property
-    def settings_generation(self):
-        return self.generation
-
-    def _preview_scan(self, scan, **kwargs):
-        if self.entered is not None and self.release is not None:
-            self.entered.set()
-            assert self.release.wait(3)
-        if self.fail:
-            raise RuntimeError("controlled refresh failure")
-        return super()._preview_scan(scan, **kwargs)
 
 
 @pytest.fixture
@@ -67,18 +53,9 @@ def review(qapp, tmp_path):
     finally:
         if service.release is not None:
             service.release.set()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         page.close()
         database.dispose()
-
-
-def checked_codes(page, codes):
-    for row, plan in enumerate(page.state.plans):
-        if plan.status is RenamePlanStatus.READY:
-            page.preview_model.setData(page.preview_model.index(row, 0),
-                                       Qt.CheckState.Checked if plan.work_code in codes
-                                       else Qt.CheckState.Unchecked,
-                                       Qt.ItemDataRole.CheckStateRole)
 
 
 def test_finalized_conflicts_are_not_reversible_by_finalize_alone(tmp_path):
@@ -152,7 +129,7 @@ def test_real_execute_refresh_two_batches_navigation_and_manual_reset(qapp, revi
     old_request = page.state.request_id
     page.execute_rename()
     page.hide()  # The persistent page/state accepts results while another page is visible.
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     page.show()
     result = page.state.last_execution_result
     assert result is not None and result.success_count == 2
@@ -172,12 +149,12 @@ def test_real_execute_refresh_two_batches_navigation_and_manual_reset(qapp, revi
     assert page.undo_button.isEnabled()
     checked_codes(page, {"RJ000003"})
     page.execute_rename()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert sum(page.state.completed(i) for i in range(len(page.state.plans))) == 3
     assert page.state.checked_ready_count == 0
     page.set_root_path(root)
     page.scan_button.click()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert not page.state.completed_targets
     assert all(not page.state.completed(i) for i in range(len(page.state.plans)))
     assert page.undo_button.isEnabled()
@@ -188,7 +165,7 @@ def test_refresh_failure_truth_retry_and_clear(qapp, review):
     result = executor.execute(root, page.selected_ready_plans()[:1], confirmed=True)
     service.fail = True
     page._show_execution_result(result)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.state.last_execution_result is result
     assert journal.get_transaction(result.transaction_id).status is TransactionStatus.COMPLETED
     assert page.state.stale and page.state.checked_ready_count == 0
@@ -202,7 +179,7 @@ def test_refresh_failure_truth_retry_and_clear(qapp, review):
     page.set_root_path(root.parent / "different-next-input")
     service.fail = False
     page.retry_refresh_button.click()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert not page.state.stale and page.state.reconciliation_root is None
     assert page.state.checked_ready_count == 0
     assert sum(page.state.completed(i) for i in range(len(page.state.plans))) == 1
@@ -228,7 +205,7 @@ def test_deterministic_partial_success_replans_failed_and_unattempted(qapp, revi
     assert result.status is TransactionStatus.PARTIAL
     assert (result.success_count, result.failed_count, result.not_executed_count) == (1, 1, 1)
     page._show_execution_result(result)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     successes = {normalized_path_identity(op.source_path): op.target_path
                  for op in result.operations if op.status is ExecutionStatus.SUCCESS}
     assert tuple(page.state.review_scope.values()) == tuple(
@@ -249,7 +226,7 @@ def test_refresh_ownership_rejection_and_busy_scan_policy(qapp, review, conditio
     old_preview = page.preview
     service.entered, service.release = Event(), Event()
     page._show_execution_result(result)
-    _wait_for(qapp, service.entered.is_set)
+    wait_until(qapp, service.entered.is_set)
     request, revision = page.state.request_id, page.state.preview_revision
     assert not page.scan_button.isEnabled()
     page.start_scan()
@@ -263,7 +240,7 @@ def test_refresh_ownership_rejection_and_busy_scan_policy(qapp, review, conditio
         page.state.request_id += 1
     service.release.set()
     scope = dict(page.state.review_scope)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.preview is old_preview and page.state.stale
     assert page.state.review_scope == scope
     assert page.state.checked_ready_count == 0
@@ -274,7 +251,7 @@ def test_refresh_ownership_rejection_and_busy_scan_policy(qapp, review, conditio
     assert page.preview is old_preview
     service.entered = service.release = None
     page.retry_refresh()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert not page.state.stale and page.state.completed_targets
     assert page.state.checked_ready_count == 0
 
@@ -427,7 +404,7 @@ def test_empty_reconciliation_and_unmatched_targets_are_not_fabricated(qapp, rev
     for child in root.iterdir():
         child.rmdir()
     page._show_execution_result(result)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert not page.state.plans and not page.state.stale
     assert len(page.state.review_scope) == 4  # Omission doesn't silently change review intent.
     assert page.clear_button.isEnabled()
@@ -441,11 +418,11 @@ def test_append_during_completed_session_and_cross_root_rejection(qapp, review):
     page, _service, executor, _journal, root, _lookup = review
     result = executor.execute(root, page.selected_ready_plans()[:1], confirmed=True)
     page._show_execution_result(result)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     appended = root / "new RJ000006"
     appended.mkdir()
     page._handle_drop_paths([appended])
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert sum(page.state.completed(i) for i in range(len(page.state.plans))) == 1
     assert page.state.checked_ready_count == 0
     outside = root.parent / "other-root" / "other RJ000007"
@@ -462,13 +439,13 @@ def test_refresh_cancel_failure_clear_and_obsolete_error(qapp, review):
     result = executor.execute(root, page.selected_ready_plans()[:1], confirmed=True)
     service.entered, service.release = Event(), Event()
     page._show_execution_result(result)
-    _wait_for(qapp, service.entered.is_set)
+    wait_until(qapp, service.entered.is_set)
     request, revision = page.state.request_id, page.state.preview_revision
     assert "正在刷新预览" in page.status_banner.title_label.text()
     assert "执行前的预览" in page.status_banner.message_label.text()
     page.cancel_scan()
     service.release.set()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.state.stale and page.state.reconciliation_root == root
     page.clear_preview()
     assert not page.state.completed_targets and page.state.reconciliation_root is None
@@ -504,13 +481,13 @@ def test_undo_after_failed_forward_refresh_retries_reversed_scope(qapp, review):
     result = executor.execute(root, page.selected_ready_plans()[:1], confirmed=True)
     service.fail = True
     page._show_execution_result(result)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.state.reconciliation_root == root and page.undo_button.isEnabled()
     request = page.state.request_id
     undone = UndoService(journal).undo(result.transaction_id, confirmed=True)
     assert undone.status is TransactionStatus.UNDONE
     page._show_undo_result(undone)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.state.stale and page.state.reconciliation_root == root
     assert not page.state.reconciliation_pending and not page.retry_refresh_button.isHidden()
     assert page.state.request_id == request + 1 and not page.is_busy()
@@ -519,5 +496,5 @@ def test_undo_after_failed_forward_refresh_retries_reversed_scope(qapp, review):
     assert not page.state.completed_targets
     service.fail = False
     page.retry_refresh()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert not page.state.stale and page.state.reconciliation_root is None

@@ -16,8 +16,8 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent, QPainter, QPixmap
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QStyle, QStyleOptionViewItem, QWidget
-from tests.ui.test_organizer_page import FakeLookupService, _wait_for, _wait_for_scan_idle
-from tests.ui.test_organizer_preview_model import synthetic_preview
+from tests.ui.organizer_fixtures import FakeLookupService, synthetic_preview
+from tests.ui.qt_helpers import wait_for_scan_idle, wait_until
 
 from dlsite_organizer.domain.organizer import RenamePlanStatus
 from dlsite_organizer.persistence.database import Database
@@ -156,9 +156,9 @@ def test_scan_cancel_roles_and_keyboard_bulk_activation(qapp, tmp_path):
             QTest.keyClick(page.bulk_menu, Qt.Key.Key_Return)
         QTimer.singleShot(20, clear_from_menu)
         QTest.keyClick(button, Qt.Key.Key_Space)
-        _wait_for(qapp, lambda: page.state.checked_ready_count == 0)
+        wait_until(qapp, lambda: page.state.checked_ready_count == 0)
         QTest.keyClick(button, Qt.Key.Key_Return)
-        _wait_for(qapp, page.bulk_menu.isVisible)
+        wait_until(qapp, page.bulk_menu.isVisible)
         QTest.keyClick(page.bulk_menu, Qt.Key.Key_Escape)
         QTest.keyClick(button, Qt.Key.Key_Tab)
         assert qapp.focusWidget() is not button
@@ -199,14 +199,14 @@ def test_workspace_drop_routes_to_existing_append(qapp, tmp_path, region):
                           Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
         QCoreApplication.sendEvent(target, drop)
         assert drop.isAccepted() and not page.drop_overlay.isVisible()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert page.preview is not None
         expected = [second] if region == "empty" else [first, second]
         assert [plan.source_path for plan in page.preview.plans] == expected
         if region != "empty":
             assert page.state.checked(0) and not page.state.checked(1)
     finally:
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         page.close()
 
 

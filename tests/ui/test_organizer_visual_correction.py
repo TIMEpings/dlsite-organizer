@@ -6,8 +6,8 @@ import pytest
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QMessageBox, QStyle, QStyleOptionViewItem
-from tests.ui.test_organizer_page import FakeLookupService, _wait_for_scan_idle
-from tests.ui.test_organizer_preview_model import synthetic_preview
+from tests.ui.organizer_fixtures import FakeLookupService, synthetic_preview
+from tests.ui.qt_helpers import wait_for_scan_idle
 
 from dlsite_organizer.domain.organizer import RenamePlanStatus
 from dlsite_organizer.persistence.database import Database
@@ -105,55 +105,55 @@ def test_fresh_first_worker_scan_without_resize_and_second_scan(qapp, tmp_path):
         original_size = page.size()
         page.set_root_path(tmp_path)
         page.scan_button.click()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         settle(qapp)
         assert page.size() == original_size
         assert_fills_viewport(page)
         first_widths = [page.table.columnWidth(i) for i in range(5)]
         page.scan_button.click()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         settle(qapp)
         assert first_widths == [page.table.columnWidth(i) for i in range(5)]
     finally:
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         page.close()
 
 
-@pytest.mark.parametrize("checked", [False, True])
 @pytest.mark.parametrize("blocked", [None, "stale", "busy", "non-ready"])
-def test_centered_check_geometry_and_disabled_projection(qapp, tmp_path, checked, blocked):
+def test_checkboxes_stay_centered_and_reflect_editability(qapp, tmp_path, blocked):
     page = OrganizerPage(OrganizerService(FakeLookupService()))
-    page.set_preview(synthetic_preview(tmp_path, 1))
-    index = page.preview_model.index(0, 0)
-    page.preview_model.setData(index, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked,
-                               Qt.ItemDataRole.CheckStateRole)
+    preview = synthetic_preview(tmp_path, 2)
+    page.set_preview(preview)
+    page.preview_model.setData(
+        page.preview_model.index(0, 0), Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole,
+    )
+    assert not page.state.checked(0) and page.state.checked(1)
     if blocked == "stale":
         page.invalidate_preview()
     elif blocked == "busy":
         page.state.busy = BusyOperation.SCAN
         page._set_loading(True)
     elif blocked == "non-ready":
-        assert page.preview is not None
-        page.set_preview(replace(page.preview, plans=(replace(
-            page.preview.plans[0], status=RenamePlanStatus.CONFLICT,
-        ),)))
+        plans = tuple(replace(plan, status=RenamePlanStatus.CONFLICT) for plan in preview.plans)
+        page.set_preview(replace(preview, plans=plans))
     page.resize(1160, 800)
     page.show()
     try:
         settle(qapp)
-        option = QStyleOptionViewItem()
-        option.initFrom(page.table)
-        option.rect = page.table.visualRect(index)
         delegate = page.table.itemDelegateForColumn(0)
         assert isinstance(delegate, OrganizerCheckDelegate)
-        rect = delegate.indicator_rect(option)
-        assert rect.center() == option.rect.center()
-        assert option.rect.contains(rect.adjusted(-3, -3, 3, 3))
-        actual, editable = delegate.check_projection(index, option)
-        assert actual == (checked and blocked != "non-ready")
-        assert editable == (blocked is None)
-        page.table.viewport().grab()  # Exercise all four drawing combinations.
-        assert actual == page.state.checked(0)
+        for row in range(2):
+            index = page.preview_model.index(row, 0)
+            option = QStyleOptionViewItem()
+            option.initFrom(page.table)
+            option.rect = page.table.visualRect(index)
+            rect = delegate.indicator_rect(option)
+            assert rect.center() == option.rect.center()
+            assert option.rect.contains(rect.adjusted(-3, -3, 3, 3))
+            checked, editable = delegate.check_projection(index, option)
+            assert checked == page.state.checked(row) == (row == 1 and blocked != "non-ready")
+            assert editable == (blocked is None)
+        assert not page.table.viewport().grab().isNull()
     finally:
         page.state.finish_operation()
         page.close()
@@ -196,33 +196,38 @@ def test_check_click_space_enter_and_highlight_are_independent(qapp, tmp_path):
         page.close()
 
 
-@pytest.mark.parametrize("status", [
-    RenamePlanStatus.READY, RenamePlanStatus.UNCHANGED, RenamePlanStatus.CONFLICT,
-    RenamePlanStatus.AMBIGUOUS_CODE, RenamePlanStatus.LOOKUP_FAILED,
-    RenamePlanStatus.INVALID_TARGET,
-])
-@pytest.mark.parametrize("warnings", [(), ("独立警告",)])
-def test_status_warning_vocabulary_and_concise_tooltips(qapp, tmp_path, status, warnings):
+def test_status_tooltips_and_details_follow_selection_across_warnings(qapp, tmp_path):
     page = OrganizerPage(OrganizerService(FakeLookupService()))
-    preview = synthetic_preview(tmp_path, 1)
-    normal = status in (RenamePlanStatus.READY, RenamePlanStatus.UNCHANGED)
-    plan = replace(preview.plans[0], status=status, warnings=warnings,
-                   error=None if normal else "真实阻止原因")
-    page.set_preview(replace(preview, plans=(plan,)))
+    preview = synthetic_preview(tmp_path, 2 * len(RenamePlanStatus))
+    normal = {RenamePlanStatus.READY, RenamePlanStatus.UNCHANGED}
+    plans = tuple(
+        replace(
+            preview.plans[index * 2 + int(warn)],
+            status=status,
+            warnings=("独立警告",) if warn else (),
+            error=None if status in normal else "真实阻止原因",
+        )
+        for index, status in enumerate(RenamePlanStatus)
+        for warn in (False, True)
+    )
+    page.set_preview(replace(preview, plans=plans))
     try:
-        mark, _ = OrganizerStatusDelegate._mark(plan)
-        assert mark == (status.value if normal else "blocked")
-        assert OrganizerStatusDelegate.additional_warning_marker(plan) == bool(
-            status is RenamePlanStatus.READY and warnings)
-        tip = page.preview_model.index(0, 1).data(Qt.ItemDataRole.ToolTipRole)
-        if not warnings and normal:
-            assert tip is None
-        else:
-            assert tip and ("独立警告" if normal else "真实阻止原因") in tip
-            assert all(filler not in tip for filler in ("悬停查看", "点击查看"))
-        page.table.setCurrentIndex(page.preview_model.index(0, 1))
-        assert ("独立警告" in page.detail_diagnostics.toPlainText()) == bool(warnings)
-        assert page.state.plans[0] is plan
+        for row, plan in enumerate(plans):
+            mark, _ = OrganizerStatusDelegate._mark(plan)
+            assert mark == (plan.status.value if plan.status in normal else "blocked")
+            assert OrganizerStatusDelegate.additional_warning_marker(plan) == (
+                plan.status is RenamePlanStatus.READY and bool(plan.warnings)
+            )
+            index = page.preview_model.index(row, 1)
+            tip = index.data(Qt.ItemDataRole.ToolTipRole)
+            if not plan.warnings and plan.status in normal:
+                assert tip is None
+            else:
+                assert tip and ("独立警告" if plan.status in normal else "真实阻止原因") in tip
+                assert all(filler not in tip for filler in ("悬停查看", "点击查看"))
+            page.table.setCurrentIndex(index)
+            assert ("独立警告" in page.detail_diagnostics.toPlainText()) == bool(plan.warnings)
+            assert page.state.plans[row] is plan
     finally:
         page.close()
 

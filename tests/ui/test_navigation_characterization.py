@@ -1,15 +1,13 @@
 import threading
 import time
 from itertools import pairwise
-from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
-from tests.services.test_lookup import FakeProvider
-from tests.ui.qt_wait import wait_until
+from tests.ui.qt_helpers import select_navigation_label, wait_until
 
 from dlsite_organizer.domain.work import Work
 from dlsite_organizer.services.cover import CoverService
@@ -17,16 +15,6 @@ from dlsite_organizer.services.lookup import LookupService
 from dlsite_organizer.services.naming import NamingService
 from dlsite_organizer.ui.main_window import MainWindow
 from dlsite_organizer.ui.pages.lookup_page import LookupPage
-
-
-def _select_navigation_label(window: MainWindow, label: str) -> None:
-    matches = [
-        window.navigation_list.item(index)
-        for index in range(window.navigation_list.count())
-        if window.navigation_list.item(index).text() == label
-    ]
-    assert len(matches) == 1
-    window.navigation_list.setCurrentItem(matches[0])
 
 
 class BlockingLookupProvider:
@@ -222,52 +210,6 @@ def test_lookup_history_rejects_late_metadata_when_navigating(qapp: QApplication
         page.close()
 
 
-def test_public_destinations_round_trip_and_reuse_the_same_page_instances(
-    qapp: QApplication,
-    tmp_path: Path,
-) -> None:
-    provider = FakeProvider()
-    lookup_service = LookupService(provider, NamingService())
-    window = MainWindow(lookup_service, CoverService())
-    root = tmp_path / "library"
-    root.mkdir()
-    preview = window.organizer_page._organizer_service.preview(root)
-    window.organizer_page.set_preview(preview)
-
-    pages = (
-        window.organizer_page,
-        window.lookup_page,
-        window.rename_history_page,
-        window.settings_page,
-        window.about_page,
-    )
-    page_ids = tuple(id(page) for page in pages)
-    preview_before = window.organizer_page.preview
-    revision_before = window.organizer_page.state.preview_revision
-
-    try:
-        assert window.pages.currentWidget() is window.organizer_page
-        _select_navigation_label(window, "查询")
-        assert window.pages.currentWidget() is window.lookup_page
-        _select_navigation_label(window, "重命名历史")
-        assert window.pages.currentWidget() is window.rename_history_page
-        window.show_settings_page()
-        assert window.pages.currentWidget() is window.settings_page
-        window.about_button.click()
-        assert window.pages.currentWidget() is window.about_page
-        _select_navigation_label(window, "整理")
-        assert window.pages.currentWidget() is window.organizer_page
-
-        assert tuple(id(page) for page in pages) == page_ids
-        assert window.organizer_page.preview is preview_before
-        assert window.organizer_page.state.preview_revision == revision_before
-        assert provider.received_workno is None
-        assert not window.organizer_page.is_busy()
-        assert not window.lookup_page.is_busy()
-    finally:
-        window.close()
-
-
 def test_lookup_worker_continues_while_another_page_is_selected(
     qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
@@ -290,7 +232,7 @@ def test_lookup_worker_continues_while_another_page_is_selected(
         assert provider.started.wait(timeout=2)
         active_thread = window.lookup_page._thread
 
-        _select_navigation_label(window, "整理")
+        select_navigation_label(window, "整理")
         assert window.pages.currentWidget() is window.organizer_page
         assert window.lookup_page is lookup_page
         assert window.lookup_page._thread is active_thread
@@ -307,7 +249,7 @@ def test_lookup_worker_continues_while_another_page_is_selected(
         assert provider.calls == ["RJ01609020"]
         assert window.lookup_page.workno_value.text() == "RJ01609020"
 
-        _select_navigation_label(window, "查询")
+        select_navigation_label(window, "查询")
         assert window.pages.currentWidget() is lookup_page
         assert window.lookup_page.workno_value.text() == "RJ01609020"
     finally:

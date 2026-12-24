@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QHeaderView, QSplitter, QStyleOptionViewItem, QWidget
-from tests.ui.qt_wait import wait_for_paths
+from tests.ui.qt_helpers import wait_for_paths
 
 from dlsite_organizer.domain.rename_execution import RenameTransaction, TransactionStatus
 from dlsite_organizer.persistence.database import Database

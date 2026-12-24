@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 from sqlalchemy import delete
 from tests.services.test_lookup import FakeProvider
-from tests.ui.qt_wait import wait_until
+from tests.ui.qt_helpers import wait_until
 
 from dlsite_organizer.domain.bonus import BonusMatch
 from dlsite_organizer.domain.manual_review import CandidateReviewOutcome

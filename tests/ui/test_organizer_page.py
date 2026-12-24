@@ -1,9 +1,7 @@
 import threading
-import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event
 from typing import cast
 
 import pytest
@@ -16,6 +14,8 @@ from tests.services.test_lookup_cache import (
     make_lookup,
     open_service,
 )
+from tests.ui.organizer_fixtures import BlockingLookupService, FakeLookupService
+from tests.ui.qt_helpers import wait_for_scan_idle
 
 from dlsite_organizer.domain.organizer import RenamePlanStatus
 from dlsite_organizer.domain.rename_execution import RenameExecutionResult, TransactionStatus
@@ -27,33 +27,6 @@ from dlsite_organizer.services.organizer import OrganizerPreview, OrganizerServi
 from dlsite_organizer.services.rename_executor import RenameExecutor
 from dlsite_organizer.services.undo_service import UndoService
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage, PreviewStaleReason
-
-
-class FakeLookupService:
-    def __init__(self) -> None:
-        self.calls: list[str] = []
-        self.thread_ids: list[int] = []
-
-    def lookup(self, raw_workno: str) -> LookupResult:
-        self.calls.append(raw_workno)
-        self.thread_ids.append(threading.get_ident())
-        work = Work(workno=raw_workno, title="Preview Title", maker_name="Circle")
-        return LookupResult(work=work, formatted_name=f"[Circle][{raw_workno}] Preview Title")
-
-
-class BlockingLookupService(FakeLookupService):
-    def __init__(self) -> None:
-        super().__init__()
-        self.entered = Event()
-        self.release = Event()
-        self.block_next = True
-
-    def lookup(self, raw_workno: str) -> LookupResult:
-        if self.block_next:
-            self.block_next = False
-            self.entered.set()
-            self.release.wait(timeout=5)
-        return super().lookup(raw_workno)
 
 
 class FlakyOrganizerService:
@@ -76,28 +49,6 @@ class FlakyOrganizerService:
         return self._fallback.preview_paths(root_path, paths, **kwargs)
 
 
-def _wait_for(qapp: QApplication, predicate, *, timeout_seconds: float = 3.0) -> None:
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        qapp.processEvents()
-        if predicate():
-            return
-        time.sleep(0.01)
-    qapp.processEvents()
-    assert predicate(), "timed out waiting for organizer UI state"
-
-
-def _wait_for_scan_idle(qapp: QApplication, page: OrganizerPage) -> None:
-    _wait_for(
-        qapp,
-        lambda: (
-            not page.is_busy()
-            and page.scan_button.isEnabled()
-            and not page.cancel_button.isEnabled()
-        ),
-    )
-
-
 def test_organizer_page_scan_button_empty_root_completes_and_clears_busy(
     qapp: QApplication, tmp_path: Path
 ) -> None:
@@ -109,7 +60,7 @@ def test_organizer_page_scan_button_empty_root_completes_and_clears_busy(
 
     try:
         page.scan_button.click()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
 
         assert page.preview is not None
         assert page.preview.scan.candidates == ()
@@ -145,7 +96,7 @@ def test_organizer_page_scan_button_uses_fresh_cache_without_provider_call(
 
     try:
         page.scan_button.click()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
 
         assert provider.calls == []
         assert page.preview is not None
@@ -168,7 +119,7 @@ def test_organizer_page_scan_lookup_runs_outside_gui_thread(
 
     try:
         page.scan_button.click()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
 
         assert lookup.thread_ids
         assert all(thread_id != gui_thread_id for thread_id in lookup.thread_ids)
@@ -194,7 +145,7 @@ def test_organizer_page_cancel_is_cooperative_and_leaves_idle_state(
         page.cancel_button.click()
         assert not page.cancel_button.isEnabled()
         lookup.release.set()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
 
         assert page.preview is not None
         assert page.preview.cancelled
@@ -220,12 +171,12 @@ def test_organizer_page_cancel_then_rescan_succeeds(
         assert lookup.entered.wait(timeout=2)
         page.cancel_button.click()
         lookup.release.set()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
 
         lookup.entered.clear()
         lookup.release.clear()
         page.scan_button.click()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
 
         assert page.preview is not None
         assert not page.preview.cancelled
@@ -244,7 +195,7 @@ def test_organizer_page_repeated_scans_do_not_leave_stale_workers(
     try:
         for _ in range(5):
             page.scan_button.click()
-            _wait_for_scan_idle(qapp, page)
+            wait_for_scan_idle(qapp, page)
             assert not page.is_busy()
     finally:
         page.close()
@@ -259,11 +210,11 @@ def test_organizer_page_scan_exception_clears_busy_and_allows_retry(
 
     try:
         page.scan_button.click()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert "扫描时发生意外错误" in page.status_label.text()
 
         page.scan_button.click()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert not page.empty_state.isHidden()
         assert page.status_label.isHidden()
     finally:
@@ -312,7 +263,7 @@ def test_choose_directory_scans_once_and_only_previews(qapp, tmp_path, monkeypat
         assert not page.is_busy() and not page.preview
         assert page.open_folder_button.isVisible()
         page.open_folder_button.click()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert lookup.calls == ["RJ01609020"]
         assert page.preview is not None and page.preview.root_path == tmp_path
         assert page.preview_model.rowCount() == 1
@@ -338,7 +289,7 @@ def test_keyboard_path_entry_and_preview_search_preserve_checks(qapp, tmp_path):
         page.enter_path_button.click()
         page.root_input.setText(str(tmp_path))
         QTest.keyClick(page.root_input, Qt.Key.Key_Return)
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert page.preview_model.rowCount() == 3
         page.preview_model.setData(page.preview_model.index(1, 0), Qt.CheckState.Unchecked,
                                    Qt.ItemDataRole.CheckStateRole)
@@ -500,7 +451,7 @@ def test_organizer_page_shows_recent_transaction_and_disables_undo_after_success
     execution = executor.execute(tmp_path, page.selected_ready_plans(), confirmed=True)
 
     page._show_execution_result(execution)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert not page.preview_stale
     assert page.state.completed(0)
     assert page.undo_button.isEnabled()
@@ -508,7 +459,7 @@ def test_organizer_page_shows_recent_transaction_and_disables_undo_after_success
 
     undone = undo_service.undo(execution.transaction_id, confirmed=True)
     page._show_undo_result(undone)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
 
     assert undone.status is TransactionStatus.UNDONE
     assert not page.preview_stale
@@ -829,12 +780,12 @@ def test_full_mode_drop_appends_and_redrop_upserts_without_reordering(
     page.set_preview(service.preview_paths(tmp_path, (sources[0], sources[1])))
 
     page._handle_drop_paths((sources[2],))
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.preview is not None
     assert [plan.source_path for plan in page.preview.plans] == sources
 
     page._handle_drop_paths((str(sources[1]).upper(),))
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.preview is not None
     assert [plan.source_path for plan in page.preview.plans] == sources
     assert page.preview_model.rowCount() == 3
@@ -855,7 +806,7 @@ def test_full_mode_root_drop_appends_and_button_scan_replaces(
     page.set_preview(service.preview_paths(tmp_path, (first,)))
 
     page._handle_drop_paths((tmp_path,))
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.preview is not None
     assert [plan.current_name for plan in page.preview.plans] == [
         first.name,
@@ -869,7 +820,7 @@ def test_full_mode_root_drop_appends_and_button_scan_replaces(
     replacement.mkdir()
     page.set_root_path(replacement_root)
     page.scan_button.click()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert page.preview is not None
     assert [plan.current_name for plan in page.preview.plans] == [replacement.name]
     page.close()
@@ -903,7 +854,7 @@ def test_append_failure_preserves_existing_preview(
     page.set_preview(fallback.preview_paths(tmp_path, (first,)))
 
     page._handle_drop_paths((second,))
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
 
     assert page.preview is not None
     assert [plan.source_path for plan in page.preview.plans] == [first]
@@ -929,7 +880,7 @@ def test_append_cancel_preserves_existing_preview(
         assert lookup.entered.wait(timeout=2)
         page.cancel_button.click()
         lookup.release.set()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert page.preview is not None
         assert [plan.source_path for plan in page.preview.plans] == [first]
     finally:
@@ -949,7 +900,7 @@ def test_scan_failure_preserves_existing_preview_until_replacement_succeeds(
     page.set_preview(fallback.preview(tmp_path))
 
     page.scan_button.click()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
 
     assert page.preview is not None
     assert [plan.source_path for plan in page.preview.plans] == [source]
@@ -983,7 +934,7 @@ def test_stale_preview_rejects_append_but_can_be_cleared(
     assert not page.preview_stale
     assert page.preview_stale_reason is None
     page._handle_drop_paths((second,))
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     preview = cast(OrganizerPreview, page.preview)
     assert [plan.source_path for plan in preview.plans] == [second]
     page.close()
@@ -1010,7 +961,7 @@ def test_empty_preview_resets_settings_stale_and_accepts_new_root_drop(
         assert page.preview_stale_reason is None
 
         page._handle_drop_paths((source,))
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
 
         assert page.preview is not None
         assert page.preview.root_path == new_root.absolute()
@@ -1037,7 +988,7 @@ def test_stale_preview_explicit_scan_replaces_and_allows_later_append(
 
     try:
         page.scan_button.click()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
 
         assert page.preview is not None
         assert not page.preview_stale
@@ -1048,7 +999,7 @@ def test_stale_preview_explicit_scan_replaces_and_allows_later_append(
             third.absolute(),
         ]
         page._handle_drop_paths((third,))
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert page.preview is not None
         assert not page.preview_stale
     finally:

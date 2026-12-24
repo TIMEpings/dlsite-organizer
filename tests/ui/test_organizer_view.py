@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from tests.services.test_lookup import FakeProvider
-from tests.ui.test_organizer_page import FakeLookupService, _wait_for_scan_idle
-from tests.ui.test_organizer_preview_model import synthetic_preview
+from tests.ui.organizer_fixtures import FakeLookupService, synthetic_preview
+from tests.ui.qt_helpers import wait_for_scan_idle
 
 from dlsite_organizer.services.cover import CoverService
 from dlsite_organizer.services.lookup import LookupService
@@ -136,12 +136,12 @@ def test_drop_zone_event_appends_without_table_consuming_drop(qapp, tmp_path):
         QCoreApplication.sendEvent(page.drop_zone, drop)
         assert drop.isAccepted()
         assert not page.drop_overlay.isVisible()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert page.preview is not None
         assert [plan.source_path for plan in page.preview.plans] == [first, second]
         assert page.state.checked(0) and not page.state.checked(1)
     finally:
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         page.close()
 
 

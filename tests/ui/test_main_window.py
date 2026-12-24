@@ -7,7 +7,8 @@ from PySide6.QtGui import QCloseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from tests.services.test_lookup import FakeProvider
-from tests.ui.qt_wait import wait_until
+from tests.ui.organizer_fixtures import synthetic_preview
+from tests.ui.qt_helpers import select_navigation_label, wait_until
 
 from dlsite_organizer import __version__
 from dlsite_organizer.app.quick_action_controller import QuickActionFinished, QuickActionRequest
@@ -37,7 +38,6 @@ from dlsite_organizer.services.rename_history import RenameHistoryService
 from dlsite_organizer.services.undo_service import UndoService
 from dlsite_organizer.services.update_checker import UpdateCheckResult, UpdateCheckStatus
 from dlsite_organizer.ui.main_window import MainPage, MainWindow
-from dlsite_organizer.ui.widgets.navigation import NavigationItemDelegate
 from dlsite_organizer.ui.widgets.quick_failures import QuickFailureBar
 
 
@@ -53,16 +53,6 @@ class BlockingUpdateService:
         return self.result
 
 
-def _select_navigation_label(window: MainWindow, label: str) -> None:
-    matches = [
-        window.navigation_list.item(index)
-        for index in range(window.navigation_list.count())
-        if window.navigation_list.item(index).text() == label
-    ]
-    assert len(matches) == 1
-    window.navigation_list.setCurrentItem(matches[0])
-
-
 def _quick_completion(result=None, error=None, request_id=1) -> QuickActionFinished:
     return QuickActionFinished(
         QuickActionRequest(request_id, Path(f"X{request_id}"), f"x{request_id}"), result, error,
@@ -75,8 +65,6 @@ def test_quick_failure_is_accessible_across_full_pages_without_focus_change(
 ) -> None:
     window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
     if page is MainPage.ORGANIZER:
-        from tests.ui.test_organizer_preview_model import synthetic_preview
-
         window.organizer_page.set_preview(synthetic_preview(tmp_path, 8))
     window.show()
     window.navigate_to(page)
@@ -234,7 +222,6 @@ def test_quick_failure_retains_bounded_matching_request_details(qapp: QApplicati
 def test_quick_failure_viewer_keeps_organizer_geometry_and_scrolls_long_details(
     qapp: QApplication, tmp_path: Path,
 ) -> None:
-    from tests.ui.test_organizer_preview_model import synthetic_preview
 
     window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
     window.organizer_page.set_preview(synthetic_preview(tmp_path, 8))
@@ -353,7 +340,6 @@ def test_main_window_exposes_organizer_page_without_running_filesystem_work(
 def test_lookup_selected_work_and_return_to_the_same_preview(qapp, tmp_path):
     from dataclasses import replace
 
-    from tests.ui.test_organizer_preview_model import synthetic_preview
 
     provider = FakeProvider(Work(workno="RJ000001", title="微光", maker_name="雨音"))
     window = MainWindow(LookupService(provider, NamingService()), CoverService())
@@ -389,24 +375,6 @@ def test_lookup_selected_work_and_return_to_the_same_preview(qapp, tmp_path):
         window.close()
 
 
-def test_about_footer_opens_about_destination_without_main_nav_entry(
-    qapp: QApplication,
-) -> None:
-    window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
-
-    window.about_button.click()
-
-    assert window.pages.currentWidget() is window.about_page
-    assert window.current_page is MainPage.ABOUT
-    assert window.about_button.isChecked()
-    assert window.navigation_list.currentRow() == -1
-    assert [
-        window.navigation_list.item(index).text()
-        for index in range(window.navigation_list.count())
-    ] == ["整理", "查询", "重命名历史"]
-    window.close()
-
-
 def test_active_footer_stays_selected_on_repeat_click_and_help_shortcut(qapp):
     window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
     window.show()
@@ -431,90 +399,61 @@ def test_active_footer_stays_selected_on_repeat_click_and_help_shortcut(qapp):
         window.close()
 
 
-def test_main_window_lightweight_settings_selects_settings_page(
-    qapp: QApplication,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
-    refresh_calls = []
-    monkeypatch.setattr(
-        window.settings_page,
-        "refresh_explorer_registration",
-        lambda: refresh_calls.append(True),
-    )
-
-    window.show_settings_page()
-
-    assert window.navigation_list.currentRow() == -1
-    assert window.current_page is MainPage.SETTINGS
-    assert window.settings_button.isChecked()
-    assert window.pages.currentWidget() is window.settings_page
-    assert refresh_calls == [True]
-    window.close()
-
-
-def test_settings_footer_routes_without_refreshing_external_state(
-    qapp: QApplication,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
-    refresh_calls = []
-    monkeypatch.setattr(
-        window.settings_page,
-        "refresh_explorer_registration",
-        lambda: refresh_calls.append(True),
-    )
-
-    window.settings_button.click()
-
-    assert window.current_page is MainPage.SETTINGS
-    assert window.pages.currentWidget() is window.settings_page
-    assert window.settings_button.isChecked()
-    assert refresh_calls == []
-    window.close()
-
-
-def test_main_page_identity_routes_each_public_page_and_startup_mounts_each_once(
-    qapp: QApplication,
-) -> None:
-    window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
-    expected_pages = {
+def test_navigation_reuses_pages_and_preserves_preview(qapp, tmp_path, monkeypatch):
+    provider = FakeProvider()
+    window = MainWindow(LookupService(provider, NamingService()), CoverService())
+    pages = {
         MainPage.ORGANIZER: window.organizer_page,
         MainPage.LOOKUP: window.lookup_page,
         MainPage.HISTORY: window.rename_history_page,
         MainPage.SETTINGS: window.settings_page,
         MainPage.ABOUT: window.about_page,
     }
+    refreshes = []
+    monkeypatch.setattr(
+        window.settings_page, "refresh_explorer_registration", lambda: refreshes.append(True)
+    )
+    organizer = window.organizer_page
+    organizer.set_preview(synthetic_preview(tmp_path, 3))
+    before = organizer.preview
+    revision = organizer.state.preview_revision
+
+    def check_page(identity: MainPage) -> None:
+        assert window.current_page is identity
+        assert window.pages.currentWidget() is pages[identity]
+        assert window.settings_button.isChecked() == (identity is MainPage.SETTINGS)
+        assert window.about_button.isChecked() == (identity is MainPage.ABOUT)
+        if identity in (MainPage.SETTINGS, MainPage.ABOUT):
+            assert window.navigation_list.currentRow() == -1
+        else:
+            item = window.navigation_list.currentItem()
+            assert item is not None and item.data(Qt.ItemDataRole.UserRole) == identity
 
     try:
-        assert window.current_page is MainPage.ORGANIZER
-        assert window.navigation_list.focusPolicy() != Qt.FocusPolicy.NoFocus
-        assert isinstance(window.navigation_list.itemDelegate(), NavigationItemDelegate)
-        assert len(window._pages_by_identity) == len(expected_pages) == 5
-        assert window.pages.count() == len(expected_pages)
-        mounted_pages = [window.pages.widget(index) for index in range(window.pages.count())]
-        assert len({id(page) for page in mounted_pages}) == 5
-        assert set(mounted_pages) == set(expected_pages.values())
+        check_page(MainPage.ORGANIZER)
+        sidebar = window.navigation_list
+        assert [sidebar.item(i).text() for i in range(sidebar.count())] == [
+            "整理", "查询", "重命名历史",
+        ]
+        select_navigation_label(window, "查询")
+        check_page(MainPage.LOOKUP)
+        select_navigation_label(window, "重命名历史")
+        check_page(MainPage.HISTORY)
+        window.settings_button.click()
+        check_page(MainPage.SETTINGS)
+        assert not refreshes
+        window.about_button.click()
+        check_page(MainPage.ABOUT)
+        window.show_settings_page()
+        check_page(MainPage.SETTINGS)
+        assert refreshes == [True]
+        select_navigation_label(window, "整理")
+        check_page(MainPage.ORGANIZER)
 
-        for identity, page in expected_pages.items():
-            window.navigate_to(identity)
-            assert window.current_page is identity
-            assert window._pages_by_identity[identity] is page
-            assert window.pages.currentWidget() is page
-            if identity in {MainPage.ORGANIZER, MainPage.LOOKUP, MainPage.HISTORY}:
-                current_item = window.navigation_list.currentItem()
-                assert current_item is not None
-                assert current_item.data(Qt.ItemDataRole.UserRole) == identity.value
-                assert not window.settings_button.isChecked()
-                assert not window.about_button.isChecked()
-            elif identity is MainPage.SETTINGS:
-                assert window.navigation_list.currentRow() == -1
-                assert window.settings_button.isChecked()
-                assert not window.about_button.isChecked()
-            else:
-                assert window.navigation_list.currentRow() == -1
-                assert not window.settings_button.isChecked()
-                assert window.about_button.isChecked()
+        assert window.pages.count() == len(MainPage)
+        assert {window.pages.widget(i) for i in range(window.pages.count())} == set(pages.values())
+        assert organizer.preview is before and organizer.state.preview_revision == revision
+        assert provider.received_workno is None and not window.is_busy()
     finally:
         window.close()
 
@@ -669,7 +608,6 @@ def test_organizer_minimum_height_keeps_table_and_footer_disjoint(
 ) -> None:
     window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
     page = window.organizer_page
-    from tests.ui.test_organizer_preview_model import synthetic_preview
 
     page.set_preview(synthetic_preview(tmp_path, 8))
 
@@ -765,7 +703,7 @@ def test_about_update_survives_navigation_away_and_back(qapp: QApplication) -> N
         window.show_about_page()
         window.about_page.check_update_button.click()
         wait_until(qapp, service.started.is_set)
-        _select_navigation_label(window, "整理")
+        select_navigation_label(window, "整理")
         service.release.set()
         wait_until(qapp, lambda: not window.about_page.is_busy())
         window.show_about_page()

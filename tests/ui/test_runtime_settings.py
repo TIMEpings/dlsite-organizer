@@ -3,9 +3,9 @@
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 from tests.services.test_runtime_settings import RecordingProvider, initial_settings, runtime
+from tests.ui.qt_helpers import wait_until
 
 from dlsite_organizer.app.settings import ProviderSettings
 from dlsite_organizer.persistence.database import Database
@@ -17,69 +17,6 @@ from dlsite_organizer.ui.main_window import MainWindow
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage
 from dlsite_organizer.ui.state.organizer_state import ScanMode, merge_previews
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorkerResult
-
-
-def wait_idle(page: OrganizerPage) -> None:
-    loop = QEventLoop()
-    poll = QTimer()
-    poll.setInterval(1)
-    poll.timeout.connect(lambda: loop.quit() if not page.is_busy() else None)
-    timeout = QTimer()
-    timeout.setSingleShot(True)
-    timeout.timeout.connect(loop.quit)
-    poll.start()
-    timeout.start(5000)
-    if page.is_busy():
-        loop.exec()
-    poll.stop()
-    timeout.stop()
-    assert not page.is_busy(), "scan did not complete"
-
-
-class _ScanCleanupState:
-    """Record whether bounded GUI pumping observed the organizer page idle."""
-
-    def __init__(self) -> None:
-        self.idle_observed = False
-
-
-def _drain_scan(provider: RecordingProvider, page: OrganizerPage, state: _ScanCleanupState) -> None:
-    provider.release.set()
-    wait_idle(page)
-    if page.is_busy():
-        raise RuntimeError("scan cleanup returned without observing an idle page")
-    state.idle_observed = True
-
-
-def _close_window_if_idle(
-    window: MainWindow, page: OrganizerPage, state: _ScanCleanupState
-) -> None:
-    if not state.idle_observed or page.is_busy():
-        raise RuntimeError("window close skipped because scan cleanup did not establish idle")
-    if not window.close():
-        raise RuntimeError("MainWindow rejected close after scan cleanup")
-
-
-def _register_database_cleanup(request: pytest.FixtureRequest, database: Database) -> None:
-    request.addfinalizer(database.dispose)
-
-
-def _register_window_cleanup(
-    request: pytest.FixtureRequest,
-    window: MainWindow,
-    page: OrganizerPage,
-    state: _ScanCleanupState,
-) -> None:
-    request.addfinalizer(lambda: _close_window_if_idle(window, page, state))
-
-
-def _register_scan_cleanup(
-    request: pytest.FixtureRequest,
-    provider: RecordingProvider,
-    page: OrganizerPage,
-    state: _ScanCleanupState,
-) -> None:
-    request.addfinalizer(lambda: _drain_scan(provider, page, state))
 
 
 @pytest.mark.parametrize("mode", ["replace-empty", "replace-existing", "append"])
@@ -103,7 +40,7 @@ def test_settings_save_invalidates_inflight_result_and_next_scan_is_current(
     lookup, persistence = runtime(settings, provider, tmp_path)
     organizer = OrganizerService(lookup)
     database = Database(tmp_path / "journal.sqlite3")
-    _register_database_cleanup(request, database)
+    request.addfinalizer(database.dispose)
     database.initialize()
     window = MainWindow(
         lookup,
@@ -113,9 +50,13 @@ def test_settings_save_invalidates_inflight_result_and_next_scan_is_current(
         rename_executor=RenameExecutor(TransactionJournal(database)),
     )
     page = window.organizer_page
-    cleanup_state = _ScanCleanupState()
-    _register_window_cleanup(request, window, page, cleanup_state)
-    _register_scan_cleanup(request, provider, page, cleanup_state)
+
+    def finish_scan_and_close() -> None:
+        provider.release.set()
+        wait_until(qapp, lambda: not page.is_busy(), timeout_seconds=5)
+        assert window.close()
+
+    request.addfinalizer(finish_scan_and_close)
     page.set_root_path(root)
     if mode != "replace-empty":
         page.set_preview(organizer.preview_paths(root, (first,)))
@@ -150,7 +91,7 @@ def test_settings_save_invalidates_inflight_result_and_next_scan_is_current(
     if cancel:
         page.cancel_scan()
     provider.release.set()
-    wait_idle(page)
+    wait_until(qapp, lambda: not page.is_busy(), timeout_seconds=5)
     assert delivered and delivered[0].preview.settings_generation == generation
     assert all(
         plan.proposed_name.startswith("OLD-")
@@ -163,7 +104,7 @@ def test_settings_save_invalidates_inflight_result_and_next_scan_is_current(
     assert not page.execute_button.isEnabled()
     assert not page.selected_ready_plans()
     page.start_scan()
-    wait_idle(page)
+    wait_until(qapp, lambda: not page.is_busy(), timeout_seconds=5)
     assert page.preview is not None and page.preview.settings_generation == generation + 2
     assert not page.preview_stale and page.execute_button.isEnabled()
     expected = (

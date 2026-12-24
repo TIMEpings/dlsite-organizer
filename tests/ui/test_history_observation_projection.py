@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Event, get_ident
 from unittest.mock import patch
 
-from tests.ui.qt_wait import wait_for_paths
+from tests.ui.qt_helpers import wait_for_paths
 
 from dlsite_organizer.domain.rename_execution import TransactionStatus
 from dlsite_organizer.persistence.database import Database

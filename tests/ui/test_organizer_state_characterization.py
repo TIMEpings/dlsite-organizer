@@ -7,12 +7,8 @@ import pytest
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import QApplication
 from tests.services.test_lookup import FakeProvider
-from tests.ui.test_navigation_characterization import _select_navigation_label
-from tests.ui.test_organizer_page import (
-    BlockingLookupService,
-    FakeLookupService,
-    _wait_for_scan_idle,
-)
+from tests.ui.organizer_fixtures import BlockingLookupService, FakeLookupService
+from tests.ui.qt_helpers import select_navigation_label, wait_for_scan_idle
 
 from dlsite_organizer.domain.organizer import RenamePlanStatus
 from dlsite_organizer.services.cover import CoverService
@@ -163,8 +159,8 @@ def test_navigation_retains_check_highlight_current_and_hidden_worker_commits_on
     page.table.selectRow(1)
     revision = page.state.preview_revision
     current = page.table.currentIndex()
-    _select_navigation_label(window, "查询")
-    _select_navigation_label(window, "整理")
+    select_navigation_label(window, "查询")
+    select_navigation_label(window, "整理")
     assert page.state.preview_revision == revision
     assert page.table.currentIndex() == current
     assert not checked(page, 1)
@@ -178,15 +174,15 @@ def test_navigation_retains_check_highlight_current_and_hidden_worker_commits_on
         page.start_scan()
         assert lookup.entered.wait(2)
         thread = page._thread
-        _select_navigation_label(window, "查询")
+        select_navigation_label(window, "查询")
         assert page._thread is thread and page.state.preview_revision == revision
         lookup.release.set()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         assert len(delivered) == 1 and page.state.preview_revision == revision + 1
-        _select_navigation_label(window, "整理")
+        select_navigation_label(window, "整理")
         assert window.organizer_page is page
         assert [checked(page, row) for row in range(4)] == [True] * 4
     finally:
         lookup.release.set()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
         window.close()

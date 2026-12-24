@@ -4,9 +4,8 @@ import pytest
 from PySide6.QtCore import QItemSelectionModel, QPoint, QRect, QRectF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QStyleOptionViewItem
-from tests.ui.test_organizer_page import FakeLookupService, _wait_for_scan_idle
-from tests.ui.test_organizer_preview_model import synthetic_preview
-from tests.ui.test_organizer_reconciliation import checked_codes
+from tests.ui.organizer_fixtures import FakeLookupService, checked_codes, synthetic_preview
+from tests.ui.qt_helpers import wait_for_scan_idle
 
 from dlsite_organizer.domain.organizer import RenamePlanStatus
 from dlsite_organizer.services.folder_scanner import FolderScanFailure
@@ -33,7 +32,7 @@ def test_scoped_refresh_excludes_removed_members(qapp, review):
     assert len(page.state.plans) == 4
     result = executor.execute(root, page.selected_ready_plans()[:1], confirmed=True)
     page._show_execution_result(result)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert len(page.state.plans) == 4
     assert not {"RJ000006", "RJ000007"} & {p.work_code for p in page.state.plans}
     assert tuple(page.state.review_scope.values()) == tuple(p.source_path for p in page.state.plans)
@@ -108,13 +107,13 @@ def test_canonical_scope_retry_second_execution_append_and_manual_rescan(
     page.set_root_path(parent.parent / "next-input")
     page._show_execution_result(result)
     page.hide()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert tuple(page.state.review_scope.values()) == expected
     if refresh_fails:
         assert page.state.stale and page.undo_button.isEnabled()
         service.fail = False
         page.retry_refresh()
-        _wait_for_scan_idle(qapp, page)
+        wait_for_scan_idle(qapp, page)
     page.show()
     assert tuple(p.source_path for p in page.state.plans) == expected
     assert page.state.completed(0) and page.state.checked_ready_count == 0
@@ -124,17 +123,17 @@ def test_canonical_scope_retry_second_execution_append_and_manual_rescan(
     checked_codes(page, {"RJ000002"})
     second = executor.execute(root, page.selected_ready_plans(), confirmed=True)
     page._show_execution_result(second)
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert tuple(page.state.review_scope.values()) == (
         target, second.operations[0].target_path, paths[2])
     assert sum(page.state.completed(i) for i in range(3)) == 2
     page._handle_drop_paths([paths[3]])
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert tuple(page.state.review_scope.values())[-1] == paths[3]
     assert len(page.state.plans) == 4 and not page.state.checked(3)
     page.set_root_path(root)
     page.scan_button.click()
-    _wait_for_scan_idle(qapp, page)
+    wait_for_scan_idle(qapp, page)
     assert len(page.state.plans) == 5 and not page.state.completed_targets
     assert set(page.state.review_scope.values()) == set(root.iterdir())
     assert len(lookup.calls) > 5  # Fresh evaluation performed, not old-plan editing.

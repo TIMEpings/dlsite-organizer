@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -11,6 +10,7 @@ from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 from tests.services.test_lookup import FakeProvider
 from tests.services.test_undo_service import FailOnceFilesystem
+from tests.ui.qt_helpers import wait_until
 
 from dlsite_organizer.app.runtime import RuntimeSignals
 from dlsite_organizer.app.settings import AppSettings, SettingsService
@@ -34,17 +34,6 @@ class FakeOrganizerLookup:
     def lookup(self, raw_workno: str) -> LookupResult:
         work = Work(workno=raw_workno, title="Target", maker_name="Circle")
         return LookupResult(work=work, formatted_name=f"[{raw_workno}] Target")
-
-
-def _wait_for(qapp: QApplication, predicate, *, timeout_seconds: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        qapp.processEvents()
-        if predicate():
-            return
-        time.sleep(0.01)
-    qapp.processEvents()
-    assert predicate(), "timed out waiting for Qt state"
 
 
 def _windows(tmp_path: Path) -> tuple[
@@ -184,7 +173,7 @@ def test_organizer_undo_uses_result_despite_runtime_journal_notifications(
 
         monkeypatch.setattr(page, "_invalidate_preview", invalidated)
         page.undo_button.click()
-        _wait_for(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         result = page.state.last_undo_result
         no_mutation = outcome in {"preflight", "cancel", "first_failure", "resumed_failure"}
         if outcome != "cancel":
@@ -206,8 +195,11 @@ def test_organizer_undo_uses_result_despite_runtime_journal_notifications(
             assert page.state.stale_reason is None and page.status_banner.isHidden()
             assert page.execute_button.isEnabled() == eligible and page.state.checks_editable
             if outcome == "preflight":
-                # Process the actual 6500 ms timer, queued runtime signals and worker cleanup.
-                _wait_for(qapp, lambda: not page._feedback_timer.isActive(), timeout_seconds=8)
+                # Exercise the actual connected timer after observing its live message.
+                timer = page._feedback_timer
+                assert timer.isActive() and timer.isSingleShot()
+                timer.setInterval(1)
+                wait_until(qapp, lambda: not timer.isActive())
                 qapp.processEvents()
                 assert not page.status_label.text()
                 assert page.state.preview_current and page.state.stale_reason is None
@@ -238,7 +230,7 @@ def test_organizer_undo_uses_result_despite_runtime_journal_notifications(
                 assert page.state.checks_editable
                 assert page.execute_button.isEnabled() == page.state.can_execute
     finally:
-        _wait_for(qapp, lambda: not page.is_busy())
+        wait_until(qapp, lambda: not page.is_busy())
         full.close()
         lightweight.close()
         database.dispose()
@@ -260,7 +252,7 @@ def test_quick_rename_then_full_mode_undo_needs_no_restart(
         lightweight.show()
 
         lightweight.start_quick_rename(source)
-        _wait_for(qapp, lambda: lightweight._last_result is not None and not lightweight.is_busy())
+        wait_until(qapp, lambda: lightweight._last_result is not None and not lightweight.is_busy())
 
         result = lightweight._last_result
         assert result is not None
@@ -273,7 +265,7 @@ def test_quick_rename_then_full_mode_undo_needs_no_restart(
         assert not source.exists()
 
         lightweight.full_mode_button.click()
-        _wait_for(qapp, lambda: full.isVisible() and not lightweight.isVisible())
+        wait_until(qapp, lambda: full.isVisible() and not lightweight.isVisible())
         assert full.organizer_page.undo_button.isEnabled()
         recent = full.organizer_page.recent_transaction_label
         assert result.transaction_id in recent.toolTip() and str(tmp_path) in recent.toolTip()
@@ -288,8 +280,8 @@ def test_quick_rename_then_full_mode_undo_needs_no_restart(
             lambda _dialog: QMessageBox.StandardButton.Yes,
         )
         full.organizer_page.undo_recent()
-        _wait_for(qapp, lambda: not full.organizer_page.is_busy())
-        _wait_for(qapp, lambda: not lightweight.undo_button.isEnabled())
+        wait_until(qapp, lambda: not full.organizer_page.is_busy())
+        wait_until(qapp, lambda: not lightweight.undo_button.isEnabled())
 
         assert source.is_dir()
         assert not target.exists()
@@ -304,7 +296,7 @@ def test_quick_rename_then_full_mode_undo_needs_no_restart(
         # stale rejection.
         full.organizer_page._handle_drop_paths((source,))
         assert full.organizer_page.is_busy()
-        _wait_for(qapp, lambda: not full.organizer_page.is_busy())
+        wait_until(qapp, lambda: not full.organizer_page.is_busy())
 
         preview = cast(OrganizerPreview, full.organizer_page.preview)
         assert [plan.source_path for plan in preview.plans] == [source]
@@ -340,18 +332,18 @@ def test_existing_full_preview_becomes_filesystem_stale_after_quick_undo(
         assert not organizer.preview_stale
 
         full.lightweight_button.click()
-        _wait_for(qapp, lambda: lightweight.isVisible() and not full.isVisible())
+        wait_until(qapp, lambda: lightweight.isVisible() and not full.isVisible())
         lightweight.start_quick_rename(source)
-        _wait_for(qapp, lambda: lightweight._last_result is not None and not lightweight.is_busy())
+        wait_until(qapp, lambda: lightweight._last_result is not None and not lightweight.is_busy())
         assert lightweight._last_result is not None
         assert lightweight._last_result.status is QuickRenameStatus.SUCCESS
 
         lightweight.undo_recent()
-        _wait_for(qapp, lambda: not lightweight.is_busy())
+        wait_until(qapp, lambda: not lightweight.is_busy())
         assert source.is_dir()
 
         lightweight.full_mode_button.click()
-        _wait_for(qapp, lambda: full.isVisible() and not lightweight.isVisible())
+        wait_until(qapp, lambda: full.isVisible() and not lightweight.isVisible())
 
         assert organizer.preview is not None
         assert organizer.preview_stale
@@ -388,7 +380,7 @@ def test_full_mode_rename_then_lightweight_undo_is_immediately_available(
             lambda _dialog: QMessageBox.StandardButton.Yes,
         )
         organizer.execute_rename()
-        _wait_for(qapp, lambda: not organizer.is_busy())
+        wait_until(qapp, lambda: not organizer.is_busy())
 
         execution = organizer.state.last_execution_result
         assert execution is not None
@@ -396,11 +388,11 @@ def test_full_mode_rename_then_lightweight_undo_is_immediately_available(
         assert execution.operations[0].target_path.is_dir()
 
         full.lightweight_button.click()
-        _wait_for(qapp, lambda: lightweight.isVisible() and not full.isVisible())
+        wait_until(qapp, lambda: lightweight.isVisible() and not full.isVisible())
         assert lightweight.undo_button.isEnabled()
 
         lightweight.undo_recent()
-        _wait_for(qapp, lambda: not lightweight.is_busy())
+        wait_until(qapp, lambda: not lightweight.is_busy())
         assert source.is_dir()
         assert not lightweight.undo_button.isEnabled()
     finally:
