@@ -68,7 +68,10 @@ from dlsite_organizer.ui.delegates.organizer_delegates import (
     OrganizerWorkDelegate,
 )
 from dlsite_organizer.ui.formatting import local_datetime
-from dlsite_organizer.ui.models.organizer_preview_model import OrganizerPreviewModel
+from dlsite_organizer.ui.models.organizer_preview_model import (
+    OrganizerPreviewModel,
+    plan_status_label,
+)
 from dlsite_organizer.ui.organizer_feedback import operation_feedback
 from dlsite_organizer.ui.state.organizer_state import (
     BusyOperation,
@@ -132,6 +135,7 @@ class OrganizerPage(QWidget):
         self._next_scan_mode = ScanMode.REPLACE
         self._ready_count = 0
         self._issue_rows: list[int] = []
+        self._status_kinds: set[RenamePlanStatus] = set()
         self._build_ui()
         self._install_workspace_drop_routing()
 
@@ -1503,7 +1507,9 @@ class OrganizerPage(QWidget):
         self.search.set_plans(plans)
         ready = blocked = warning = unchanged = completed = 0
         self._issue_rows.clear()
+        self._status_kinds.clear()
         for row, plan in enumerate(plans):
+            self._status_kinds.add(plan.status)
             if plan.status is RenamePlanStatus.READY:
                 ready += 1
                 warning += bool(plan.warnings)
@@ -1518,6 +1524,7 @@ class OrganizerPage(QWidget):
                 blocked += 1
                 self._issue_rows.append(row)
         self._ready_count = ready
+        self._schedule_column_layout()
         self.issue_button.setVisible(bool(self._issue_rows))
         if preview is None:
             self.summary_label.clear_counts()
@@ -1668,12 +1675,17 @@ class OrganizerPage(QWidget):
             return
         width = max(1, self.table.viewport().width())
         check_width = 44
-        status_width = min(164, max(144, round(width * 0.15)))
-        work_width = min(250, max(180, round(width * 0.22)))
+        metrics = self.table.fontMetrics()
+        # Reserve padding and the leading mark. READY also has a warning mark.
+        status_width = max(100, min(148, round(width * 0.12)))
+        for status in self._status_kinds:
+            space = 60 if status is RenamePlanStatus.READY else 38
+            status_width = max(status_width, metrics.horizontalAdvance(plan_status_label(status))
+                               + space)
+        work_width = min(250, max(140, round(width * 0.22)))
         remaining = max(2, width - check_width - status_width - work_width)
         # Measure a bounded sample once per layout pass. A folder named only by
         # its code can give space to a longer title, or vice versa.
-        metrics = self.table.fontMetrics()
         current = target = 96
         for plan in self.state.plans[:32]:
             current = max(current, metrics.horizontalAdvance(plan.current_name) + 20)

@@ -94,6 +94,30 @@ def test_preview_gives_more_space_to_longer_names_without_horizontal_scrolling(q
         page.close()
 
 
+def test_compact_table_reserves_only_the_width_needed_by_visible_statuses(qapp, tmp_path):
+    page = OrganizerPage(OrganizerService(FakeLookupService()))
+    preview = synthetic_preview(tmp_path, 50)
+    page.resize(704, 524)
+    page.set_preview(preview)
+    page.show()
+    try:
+        settle(qapp)
+        status_width = page.table.columnWidth(1)
+        name_width = page.table.columnWidth(4)
+        # A longer label beyond the initial viewport must still be readable.
+        ambiguous = replace(preview.plans[-1], status=RenamePlanStatus.AMBIGUOUS_CODE)
+        page.set_preview(replace(preview, plans=(*preview.plans[:-1], ambiguous)))
+        settle(qapp)
+        longest = page.preview_model.status_label(49)
+        assert page.table.columnWidth(1) >= page.table.fontMetrics().horizontalAdvance(longest) + 36
+        assert page.table.columnWidth(1) > status_width
+        assert page.table.columnWidth(4) < name_width
+        assert_fills_viewport(page)
+        assert page.table.horizontalScrollBar().maximum() == 0
+    finally:
+        page.close()
+
+
 def test_fresh_first_worker_scan_without_resize_and_second_scan(qapp, tmp_path):
     for code in ("RJ000001", "RJ000002", "RJ000003"):
         (tmp_path / f"old {code}").mkdir()

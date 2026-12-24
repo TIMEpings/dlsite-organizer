@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from dlsite_organizer.__main__ import _create_application
@@ -63,8 +64,8 @@ class DemoCovers(CoverService):
 
 def render(app: QApplication, output: Path, database: Database, width: int, height: int) -> None:
     def capture(name: str, window: QWidget) -> None:
-        for _ in range(4):
-            app.processEvents()
+        # Let Qt finish the clear-button fade before recording an input field.
+        QTest.qWait(250)
         dest = output / f"{name}.png"
         if not window.grab().save(str(dest)):
             raise OSError(f"Could not save {dest}")
