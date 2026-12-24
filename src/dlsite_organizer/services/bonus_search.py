@@ -517,9 +517,9 @@ class BonusSearchService:
         hits: set[str] = set()
         requests = 0
         deadline = monotonic() + BONUS_SEARCH_SECONDS
-        campaigns: list[BonusCampaign] = []
         fresh_campaign_at: datetime | None = None
         now = self._clock()
+        campaigns = _CampaignIndex((), now)
         session = self._scan_session
 
         def fresh(observed: datetime | None) -> bool:
@@ -571,10 +571,6 @@ class BonusSearchService:
             matched_entries = {
                 match.entry.model_dump_json() for match in matches.values() if match.entry
             }
-            latest_campaigns: dict[str, BonusCampaign] = {}
-            for campaign in sorted(campaigns, key=lambda item: item.observed_at, reverse=True):
-                if campaign.entry.model_dump(exclude_none=True):
-                    latest_campaigns.setdefault(campaign.entry.model_dump_json(), campaign)
             return BonusSearchResult(
                 main_workno=main,
                 matches=tuple(sorted(matches.values(), key=lambda match: (
@@ -585,14 +581,14 @@ class BonusSearchService:
                 notices=tuple(notices),
                 cancelled=cancelled(),
                 unmatched_entries=tuple(
-                    campaign.entry for key, campaign in latest_campaigns.items()
+                    campaign.entry for key, campaign in campaigns.latest.items()
                     if key not in matched_entries
                 ),
                 scan=scan_progress(final=True),
-                campaigns=tuple(latest_campaigns.values()),
+                campaigns=tuple(campaigns.latest.values()),
                 fresh_campaign_at=(
                     fresh_campaign_at if fresh_campaign_at is not None
-                    and evaluated_at - fresh_campaign_at < self._cache_ttl else None
+                    and timedelta(0) <= evaluated_at - fresh_campaign_at < self._cache_ttl else None
                 ),
                 used_local_results=used_local_results,
                 requests=requests,
@@ -660,7 +656,7 @@ class BonusSearchService:
             return result()
         progress("正在读取本体与历史特典记录…")
         observations = store.list_bonus_observations(main) if store else ()
-        campaigns = [
+        observations_by_entry = [
             BonusCampaign(entry, row.observed_at, row.source)
             for row in observations if row.evidence is not None
             for entry in row.evidence.entries
@@ -675,7 +671,7 @@ class BonusSearchService:
         if request.main_ajax_at is not None:
             main_ajax_at = max(filter(None, (main_ajax_at, request.main_ajax_at)))
         if request.main_evidence is not None and request.main_evidence_at is not None:
-            campaigns.extend(
+            observations_by_entry.extend(
                 BonusCampaign(entry, request.main_evidence_at, DLSITE_PRODUCT_INFO_AJAX)
                 for entry in request.main_evidence.entries
             )
@@ -683,6 +679,7 @@ class BonusSearchService:
                 filter(None, (latest_evidence_at, request.main_evidence_at))
             )
 
+        campaigns = _CampaignIndex(observations_by_entry, now)
         if latest_evidence_at == main_ajax_at and fresh(latest_evidence_at):
             fresh_campaign_at = latest_evidence_at
 
@@ -765,14 +762,7 @@ class BonusSearchService:
                 store and maker and day
             ) else ()
             summaries = {item.workno: item for item in local}
-            explicit = {code for campaign in campaigns if (code := campaign.workno) is not None}
-            titles = {
-                campaign.entry.title for campaign in campaigns
-                if _allows_title_match(campaign) and campaign.entry.is_current_at(now)
-            }
-            historical_titles = {
-                campaign.entry.title for campaign in campaigns if _allows_title_match(campaign)
-            }
+            explicit = campaigns.direct.keys()
             codes = explicit | set(summaries) | set(matches)
             if manual:
                 codes.add(manual)
@@ -781,8 +771,8 @@ class BonusSearchService:
                 key=lambda code: (
                     code != manual,
                     code not in explicit,
-                    code not in summaries or summaries[code].title not in titles,
-                    code not in summaries or summaries[code].title not in historical_titles,
+                    code not in summaries or summaries[code].title not in campaigns.active_titles,
+                    code not in summaries or summaries[code].title not in campaigns.by_title,
                     _date_distance(day, summaries.get(code)),
                     abs(int(code[2:]) - int(main[2:])),
                     code,
@@ -960,10 +950,11 @@ class BonusSearchService:
                 fresh_campaign_at = None
                 if live_main.bonus_evidence is not None:
                     fresh_campaign_at = main_listing.observed_at
-                    campaigns.extend(
+                    observations_by_entry.extend(
                         BonusCampaign(entry, fresh_campaign_at, live_main.source)
                         for entry in live_main.bonus_evidence.entries
                     )
+                    campaigns = _CampaignIndex(observations_by_entry, now)
                 discovered.clear()
                 listings.clear()
                 ordered = evaluate_local()
@@ -1100,8 +1091,28 @@ def _can_screen(listing: _Listing) -> bool:
     )
 
 
-def _allows_title_match(campaign: BonusCampaign) -> bool:
-    return not (campaign.entry.workno or campaign.entry.product_id or campaign.workno)
+class _CampaignIndex:
+    """Resolve each captured entry once, before screening any candidate listings."""
+
+    def __init__(self, campaigns: Iterable[BonusCampaign], now: datetime) -> None:
+        self.latest: dict[str, BonusCampaign] = {}
+        self.direct: dict[str, BonusCampaign] = {}
+        self.by_title: dict[str, BonusCampaign] = {}
+        self.active_titles: set[str] = set()
+        # Keep the same tie order as the observation log and prefer an explicit
+        # identifier even if there is a more recent title-only entry.
+        for campaign in sorted(campaigns, key=lambda item: item.observed_at, reverse=True):
+            entry = campaign.entry
+            key = entry.model_dump_json()
+            if key in self.latest or not entry.model_dump(exclude_none=True):
+                continue
+            self.latest[key] = campaign
+            if code := campaign.workno:
+                self.direct.setdefault(code, campaign)
+            elif entry.title and not (entry.workno or entry.product_id):
+                self.by_title.setdefault(entry.title, campaign)
+                if entry.is_current_at(now):
+                    self.active_titles.add(entry.title)
 
 
 def _can_auto_link(
@@ -1182,7 +1193,7 @@ def _within_date_tolerance(match: BonusMatch, days: int) -> bool:
 
 def _match(
     main: str, code: str, maker: str, day: date, days: int,
-    listing: _Listing, campaigns: list[BonusCampaign],
+    listing: _Listing, campaigns: _CampaignIndex,
 ) -> BonusMatch | None:
     snapshot = listing.snapshot
     if (
@@ -1218,12 +1229,8 @@ def _match(
             },
         ),
     ]
-    direct = [campaign for campaign in campaigns if campaign.workno == code]
-    exact = [
-        campaign for campaign in campaigns
-        if _allows_title_match(campaign) and campaign.entry.title == snapshot.title
-    ]
-    campaign = max(direct or exact, key=lambda item: item.observed_at, default=None)
+    direct = campaigns.direct.get(code)
+    campaign = direct or campaigns.by_title.get(snapshot.title)
     if campaign:
         if day == snapshot.regist_date:
             confidence = Confidence.CONFIRMED if direct else Confidence.HIGH

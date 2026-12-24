@@ -549,6 +549,24 @@ def test_local_preview_distinguishes_fresh_and_historical_campaigns(tmp_path):
     calls.clear()
     preview = lookup.preview_bonuses(lookup.lookup(MAIN))
     assert preview and preview.fresh_campaign_at == PRE and calls == []
+
+    # A clock correction while the local query is running must not make a
+    # future observation authoritative for the activity status.
+    current = PRE
+
+    def adjust_clock(_message):
+        nonlocal current
+        current = PRE - timedelta(minutes=1)
+
+    shifted = BonusSearchService(
+        None, store, None, clock=lambda: current, cache_ttl=timedelta(hours=24),
+    ).search(
+        BonusSearchRequest(MAIN, MAKER, DAY, local_only=True),
+        cancelled=lambda: False, progress=adjust_clock,
+    )
+    assert shifted.campaigns == preview.campaigns
+    assert shifted.fresh_campaign_at is None
+
     later = POST
     historical_lookup = LookupService(
         _provider({}, calls), NamingService(), metadata_store=store, clock=lambda: later,
