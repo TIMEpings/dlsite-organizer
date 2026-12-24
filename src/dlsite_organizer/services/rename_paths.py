@@ -5,6 +5,8 @@ from __future__ import annotations
 import ntpath
 import os
 import stat
+from collections import defaultdict
+from collections.abc import Mapping
 from pathlib import Path
 
 DirectoryIdentity = tuple[int, int, int | None]
@@ -72,31 +74,96 @@ def directory_identity(path: Path, role: str) -> DirectoryIdentity:
     return metadata.st_dev, metadata.st_ino, getattr(metadata, 'st_birthtime_ns', None)
 
 
-def entry_exists(root: Path, path: Path, case_insensitive: bool) -> bool:
-    """Check an occupied destination, including case aliases and reparse targets.
+def _occupied_destinations(
+    root: Path, paths: Mapping[int, Path], case_insensitive: bool,
+) -> set[int]:
+    """Read siblings once for these candidates. Never retain a listing across calls."""
+    occupied: set[int] = set()
+    names: dict[str, list[int]] = defaultdict(list)
+    for index, path in paths.items():
+        if os.path.lexists(path):  # Includes broken links and Windows short names.
+            occupied.add(index)
+        else:
+            names[path.name.casefold() if case_insensitive else path.name].append(index)
+    if not names:
+        return occupied
 
-    Re-enumerate on every call. Ordinary children have the same resolved parent,
-    so comparing their names suffices. Resolve links separately, including links
-    that would start pointing to the destination after the rename.
-    """
-    if os.path.lexists(path):
-        return True
+    # A differently named link could become live after one of these moves.
+    linked: set[str] = set()
     try:
-        name = path.name.casefold() if case_insensitive else path.name
-        destination = None
         with os.scandir(root) as children:
             for child in children:
-                if (child.name.casefold() if case_insensitive else child.name) == name:
-                    return True
+                name = child.name.casefold() if case_insensitive else child.name
+                if name in names:
+                    occupied.update(names[name])
                 if child.is_symlink() or (
                     os.name == "nt"
                     and child.stat(follow_symlinks=False).st_file_attributes
                     & stat.FILE_ATTRIBUTE_REPARSE_POINT
                 ):
-                    if destination is None:
-                        destination = path_key(path, case_insensitive)
-                    if path_key(Path(child.path), case_insensitive) == destination:
-                        return True
-    except (OSError, RuntimeError):
-        return True
-    return False
+                    linked.add(path_key(Path(child.path), case_insensitive))
+        if linked:
+            for index, path in paths.items():
+                if index not in occupied and path_key(path, case_insensitive) in linked:
+                    occupied.add(index)
+    except (OSError, RuntimeError) as exc:
+        raise RenamePreconditionError("无法检查目录内容，请检查访问权限。") from exc
+    return occupied
+
+
+def _occupied_message(path: Path) -> str:
+    return f"名称“{path.name}”已被占用，禁止覆盖。"
+
+
+def check_destination(root: Path, source: Path, target: Path, case_insensitive: bool) -> None:
+    """Fresh per-move check after the journal commit and immediately before rename."""
+    if source == target or path_key(source, case_insensitive) == path_key(target, case_insensitive):
+        raise RenamePreconditionError("名称相同或仅大小写不同。")
+    if _occupied_destinations(root, {0: target}, case_insensitive):
+        raise RenamePreconditionError(_occupied_message(target))
+
+
+def batch_conflicts(
+    root: Path, paths: Mapping[int, tuple[Path, Path]], case_insensitive: bool,
+) -> dict[int, str]:
+    """Check all current → destination pairs before recording rename or undo intent."""
+    sources: dict[str, set[int]] = defaultdict(set)
+    targets: dict[str, set[int]] = defaultdict(set)
+    destinations: dict[int, Path] = {}
+    issues: dict[int, list[str]] = defaultdict(list)
+    for index, (source, target) in paths.items():
+        try:
+            source_key = path_key(source, case_insensitive)
+            target_key = path_key(target, case_insensitive)
+        except (OSError, RuntimeError) as exc:
+            issues[index].append(f"无法检查文件夹。{exc}")
+            continue
+        if source == target or source_key == target_key:
+            issues[index].append("名称相同或仅大小写不同。")
+        sources[source_key].add(index)
+        targets[target_key].add(index)
+        destinations[index] = target
+
+    try:
+        occupied = _occupied_destinations(root, destinations, case_insensitive)
+    except RenamePreconditionError as exc:
+        for index in destinations:
+            issues[index].append(str(exc))
+    else:
+        for index in occupied:
+            issues[index].append(_occupied_message(destinations[index]))
+
+    for indexes in sources.values():
+        if len(indexes) > 1:
+            for index in indexes:
+                issues[index].append("同一批中重复选择了这个文件夹。")
+    for key, indexes in targets.items():
+        if len(indexes) > 1:
+            for index in indexes:
+                issues[index].append("同一批中有多个文件夹使用这个新名称。")
+        if key in sources:
+            involved = indexes | sources[key]
+            if len(involved) > 1:
+                for index in involved:
+                    issues[index].append("新名称与同批其他文件夹的现名重复。")
+    return {index: "".join(dict.fromkeys(messages)) for index, messages in issues.items()}

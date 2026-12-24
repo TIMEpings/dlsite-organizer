@@ -268,17 +268,59 @@ def test_symlink_source_is_rejected_when_platform_supports_directory_links(
     assert not (root / 'renamed').exists()
 
 
-def test_dangling_link_pointing_at_new_target_still_blocks_rename(tmp_path: Path) -> None:
+def test_preflight_and_final_check_both_reject_links_to_a_missing_target(tmp_path: Path) -> None:
     root = tmp_path / "library"
     root.mkdir()
-    (root / "source").mkdir()
-    make_directory_link(root / "alias", root / "destination")
-    result = RenameExecutor(_journal(tmp_path)).execute(
-        root, [_plan(root, "source", "destination")], confirmed=True,
-    )
-    assert result.operations[0].status is ExecutionStatus.PRECONDITION_FAILED
-    assert (root / "source").is_dir()
-    assert not (root / "destination").exists()
+    for name in ("A", "B", "C"):
+        (root / name).mkdir()
+    plans = [_plan(root, name, name + "2") for name in ("A", "B", "C")]
+    alias = root / "alias"
+    make_directory_link(alias, root / "B2")
+    executor = RenameExecutor(_journal(tmp_path))
+
+    blocked = executor.execute(root, plans, confirmed=True)
+    assert blocked.transaction is None
+    assert blocked.operations[1].status is ExecutionStatus.PRECONDITION_FAILED
+    assert blocked.error and "B2" in blocked.error
+    assert {p.name for p in root.iterdir()} == {"A", "B", "C", "alias"}
+    if os.name == "nt":
+        alias.rmdir()
+    else:
+        alias.unlink()
+
+    def add_alias(index: int, total: int, source: Path, target: Path) -> None:
+        if index == 2:
+            make_directory_link(alias, target)
+
+    partial = executor.execute(root, plans, confirmed=True, progress_callback=add_alias)
+    assert partial.status is TransactionStatus.PARTIAL
+    assert {p.name for p in root.iterdir()} == {"A2", "B", "C", "alias"}
+    assert not (root / "B2").exists()
+
+
+def test_unreadable_listing_stops_before_creating_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "library"
+    root.mkdir()
+    (root / "A").mkdir()
+    (root / "B").mkdir()
+    journal = _journal(tmp_path)
+    scandir = os.scandir
+
+    def denied(path):
+        if Path(path) == root:
+            raise PermissionError("listing unavailable")
+        return scandir(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", denied)
+        result = RenameExecutor(journal).execute(
+            root, [_plan(root, "A", "A2"), _plan(root, "B", "B2")], confirmed=True
+        )
+    assert result.transaction is None and not journal.list_transactions(limit=1)
+    assert result.error and "无法" in result.error and "占用" not in result.error
+    assert {p.name for p in root.iterdir()} == {"A", "B"}
 
 
 def test_existing_target_is_never_overwritten(tmp_path: Path) -> None:

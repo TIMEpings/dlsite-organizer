@@ -33,8 +33,9 @@ from dlsite_organizer.services.rename_paths import (
     DirectoryIdentity,
     RenamePreconditionError,
     absolute_path,
+    batch_conflicts,
+    check_destination,
     directory_identity,
-    entry_exists,
     path_key,
 )
 
@@ -272,6 +273,9 @@ class UndoService:
                     root_identity=preflight.root_identity,
                     current_identity=preflight.current_identities[operation.sequence],
                 )
+                check_destination(
+                    root, operation.target_path, operation.source_path, self._case_insensitive,
+                )
                 filesystem.rename(operation.target_path, operation.source_path)
             except Exception as exc:
                 error = _undo_filesystem_error(exc, operation.target_path, operation.source_path)
@@ -444,12 +448,6 @@ def _undo_operation_identity(
     observed_current = directory_identity(current, '当前文件夹')
     if current_identity is not None and observed_current != current_identity:
         raise RenamePreconditionError('当前目录身份已改变。')
-    if entry_exists(root, original, case_insensitive):
-        raise RenamePreconditionError(f'原名“{original.name}”已被占用，禁止覆盖。')
-    if current == original or path_key(current, case_insensitive) == path_key(
-        original, case_insensitive,
-    ):
-        raise RenamePreconditionError('名称相同或仅大小写不同。')
     return observed_current
 
 
@@ -459,12 +457,9 @@ def _undo_preflight(
     *,
     case_insensitive: bool,
 ) -> _UndoPreflight:
-    issues: dict[int, list[str]] = {}
+    issues: dict[int, str] = {}
+    paths: dict[int, tuple[Path, Path]] = {}
     current_identities: dict[int, DirectoryIdentity] = {}
-
-    def add(sequence: int, message: str) -> None:
-        issues.setdefault(sequence, []).append(message)
-
     try:
         root_identity = directory_identity(root, '根目录')
     except (OSError, RenamePreconditionError) as exc:
@@ -472,42 +467,18 @@ def _undo_preflight(
             {operation.sequence: str(exc) for operation in operations}, None, {},
         )
 
-    source_keys: dict[str, list[int]] = {}
-    target_keys: dict[str, list[int]] = {}
     for operation in operations:
-        current = absolute_path(operation.target_path)
-        original = absolute_path(operation.source_path)
         try:
             current_identities[operation.sequence] = _undo_operation_identity(
                 root, operation, case_insensitive=case_insensitive, root_identity=root_identity,
             )
-            source_key = path_key(original, case_insensitive)
-            target_key = path_key(current, case_insensitive)
-        except (OSError, RenamePreconditionError) as exc:
-            add(operation.sequence, str(exc))
-            continue
-        source_keys.setdefault(source_key, []).append(operation.sequence)
-        target_keys.setdefault(target_key, []).append(operation.sequence)
-
-    for values in source_keys.values():
-        if len(values) > 1:
-            for sequence in values:
-                add(sequence, '同一批中有多个文件夹使用这个原名。')
-    for values in target_keys.values():
-        if len(values) > 1:
-            for sequence in values:
-                add(sequence, '同一批中重复选择了这个文件夹。')
-    for target_key, target_sequences in target_keys.items():
-        for source_sequence in source_keys.get(target_key, []):
-            if source_sequence not in target_sequences:
-                add(source_sequence, '原名与同批其他文件夹的现名重复。')
-                for sequence in target_sequences:
-                    add(sequence, '原名与同批其他文件夹的现名重复。')
-    return _UndoPreflight(
-        {sequence: ''.join(dict.fromkeys(messages)) for sequence, messages in issues.items()},
-        root_identity,
-        current_identities,
-    )
+            paths[operation.sequence] = (
+                absolute_path(operation.target_path), absolute_path(operation.source_path),
+            )
+        except (OSError, RuntimeError) as exc:
+            issues[operation.sequence] = str(exc)
+    issues.update(batch_conflicts(root, paths, case_insensitive))
+    return _UndoPreflight(issues, root_identity, current_identities)
 
 
 def _read_or_local(

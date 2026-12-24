@@ -28,8 +28,9 @@ from dlsite_organizer.services.rename_paths import (
     DirectoryIdentity,
     RenamePreconditionError,
     absolute_path,
+    batch_conflicts,
+    check_destination,
     directory_identity,
-    entry_exists,
     path_key,
 )
 
@@ -439,11 +440,8 @@ def _preflight(
     *,
     case_insensitive: bool,
 ) -> _RenamePreflight:
-    issues: dict[int, list[str]] = {}
-
-    def add(index: int, message: str) -> None:
-        issues.setdefault(index, []).append(message)
-
+    issues: dict[int, str] = {}
+    paths: dict[int, tuple[Path, Path]] = {}
     try:
         root_identity = directory_identity(root, "根目录")
         root_key = path_key(root, case_insensitive)
@@ -452,59 +450,34 @@ def _preflight(
             {i: str(exc) for i in range(1, len(plans) + 1)}, None, {},
         )
     identities: dict[int, DirectoryIdentity] = {}
-    source_keys: dict[str, list[int]] = {}
-    target_keys: dict[str, list[int]] = {}
     for index, plan in enumerate(plans, start=1):
         if plan.status is not RenamePlanStatus.READY:
-            add(index, '这个文件夹无法重命名。')
+            issues[index] = "这个文件夹无法重命名。"
+            continue
         if plan.target_path is None:
-            add(index, '缺少目标路径。')
+            issues[index] = "缺少目标路径。"
             continue
         source = absolute_path(plan.source_path)
         target = absolute_path(plan.target_path)
         if not target.name or sanitize_windows_name(target.name) != target.name:
-            add(index, "目标名称不是有效的 Windows 文件夹名。")
+            issues[index] = "目标名称不是有效的 Windows 文件夹名。"
             continue
         try:
-            source_key = path_key(source, case_insensitive)
-            target_key = path_key(target, case_insensitive)
-            source_keys.setdefault(source_key, []).append(index)
-            target_keys.setdefault(target_key, []).append(index)
             if path_key(source.parent, case_insensitive) != root_key:
-                add(index, "源文件夹不在根目录下。")
+                issues[index] = "源文件夹不在根目录下。"
+                continue
             if path_key(target.parent, case_insensitive) != root_key:
-                add(index, "目标文件夹不在根目录下。")
-            if source_key == target_key:
-                add(index, "名称相同或仅大小写不同。")
+                issues[index] = "目标文件夹不在根目录下。"
+                continue
             identities[index] = directory_identity(source, "源文件夹")
-            if entry_exists(root, target, case_insensitive):
-                add(index, f"目标名称“{target.name}”已被占用。")
+            paths[index] = source, target
         except RenamePreconditionError as exc:
-            add(index, str(exc))
+            issues[index] = str(exc)
         except (OSError, RuntimeError) as exc:
-            add(index, f"无法检查文件夹。{exc}")
+            issues[index] = f"无法检查文件夹。{exc}"
 
-    for indexes in source_keys.values():
-        if len(indexes) > 1:
-            for index in indexes:
-                add(index, '同一批中重复选择了这个文件夹。')
-    for indexes in target_keys.values():
-        if len(indexes) > 1:
-            for index in indexes:
-                add(index, '同一批中有多个文件夹使用这个新名称。')
-    for target_key, target_indexes in target_keys.items():
-        source_indexes = source_keys.get(target_key, [])
-        for target_index in target_indexes:
-            for source_index in source_indexes:
-                if source_index != target_index:
-                    add(target_index, '新名称与同批其他文件夹的原名重复。')
-                    add(source_index, '新名称与同批其他文件夹的原名重复。')
-
-    return _RenamePreflight(
-        {index: ''.join(dict.fromkeys(messages)) for index, messages in issues.items()},
-        root_identity,
-        identities,
-    )
+    issues.update(batch_conflicts(root, paths, case_insensitive))
+    return _RenamePreflight(issues, root_identity, identities)
 
 
 def _uncommitted_operation(
@@ -568,11 +541,8 @@ def _validate_before_rename(
     root_key = path_key(root, case_insensitive)
     if any(path_key(path.parent, case_insensitive) != root_key for path in (source, target)):
         raise RenamePreconditionError("源文件夹或目标位置已离开根目录。")
-    if source == target or path_key(source, case_insensitive) == path_key(target, case_insensitive):
-        raise RenamePreconditionError("名称相同或仅大小写不同。")
     if directory_identity(source, "源文件夹") != checks.sources[operation.sequence]:
         raise RenamePreconditionError("源文件夹已被替换。")
     if not target.name or sanitize_windows_name(target.name) != target.name:
         raise RenamePreconditionError("目标名称不是有效的 Windows 文件夹名。")
-    if entry_exists(root, target, case_insensitive):
-        raise RenamePreconditionError("目标名称已被占用。")
+    check_destination(root, source, target, case_insensitive)
