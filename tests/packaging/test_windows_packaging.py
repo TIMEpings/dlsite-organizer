@@ -473,17 +473,47 @@ def test_audit_package_hygiene_rejects_native_test_and_build_tools(tmp_path: Pat
         windows_packaging.audit_package_hygiene(distribution)
 
 
-def test_windows_build_script_has_staging_guard_and_native_helper_step() -> None:
-    script = (_HELPER_PATH.parents[0] / "build-windows.ps1").read_text(encoding="utf-8")
+def test_distribution_zip_is_portable_and_preserves_previous_build(tmp_path: Path) -> None:
+    source = tmp_path / "staging [x64]"
+    files = {
+        "dlsite-organizer.exe": b"app",
+        "dlsite-shell-helper.exe": b"helper",
+        "_internal/assets/图标 [1].png": b"icon",
+        "licenses/.notice": b"notice",
+    }
+    for name, content in files.items():
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
 
-    assert "OutputRoot" in script
-    assert "StagingOnly" in script
-    assert "officialArchiveExpectedSha256" in script
-    assert "dlsite-shell-helper.exe" in script
-    assert "Resolve-NativeToolchain" in script
-    assert "Native CTest" in script
-    assert "DLSITE_PACKAGING_OUTPUT_ROOT" in script
-    assert "Compress-Archive" in script
+    target = tmp_path / "release.zip"
+    windows_packaging.write_distribution_archive(source, target)
+    with ZipFile(target) as archive:
+        assert archive.testzip() is None
+        assert {name: archive.read(name) for name in archive.namelist()} == files
+
+    original = target.read_bytes()
+    (source / "dlsite-organizer.exe").write_bytes(b"new version")
+    with pytest.raises(FileExistsError):
+        windows_packaging.write_distribution_archive(source, target)
+    assert target.read_bytes() == original
+
+
+def test_interrupted_package_write_leaves_no_partial_zip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "staging"
+    source.mkdir()
+    (source / "dlsite-organizer.exe").write_bytes(b"app")
+    target = tmp_path / "release.zip"
+
+    def interrupt(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ZipFile, "write", interrupt)
+    with pytest.raises(OSError, match="disk full"):
+        windows_packaging.write_distribution_archive(source, target)
+    assert not target.exists()
 
 
 def test_native_build_uses_static_msvc_runtime_and_production_only_package_target() -> None:

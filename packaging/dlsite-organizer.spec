@@ -63,7 +63,9 @@ analysis = Analysis(
         (str(project_root / "THIRD_PARTY_NOTICES.md"), "."),
         (str(_branding_png), str(Path("assets") / "branding")),
     ],
-    hiddenimports=collect_submodules("selectolax") + collect_submodules("sqlalchemy"),
+    # PyInstaller's SQLAlchemy hook handles the dialects. Collecting every module
+    # would also include its development suite and optional asynchronous drivers.
+    hiddenimports=collect_submodules("selectolax"),
     hookspath=[str(project_root / "packaging" / "hooks")],
     hooksconfig={},
     runtime_hooks=[],

@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from importlib import metadata
 from pathlib import Path
 from typing import Any
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 FOREIGN_PATH_COMPONENTS = frozenset(
     {
@@ -672,6 +672,29 @@ def audit_package_hygiene(distribution: Path) -> tuple[Path, ...]:
     return forbidden
 
 
+def write_distribution_archive(distribution: Path, destination: Path) -> None:
+    """Put the binaries at the ZIP root and preserve any existing build."""
+    if not (distribution / "dlsite-organizer.exe").is_file():
+        raise FileNotFoundError(f"Missing application in {distribution}")
+    if destination.resolve().is_relative_to(distribution.resolve()):
+        raise ValueError("The ZIP must be outside the application directory")
+
+    stream = destination.open("xb")
+    try:
+        with stream, ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
+            for path in sorted(distribution.rglob("*")):
+                if path.is_file():
+                    archive.write(path, path.relative_to(distribution).as_posix())
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
+
+
+def _command_archive(args: argparse.Namespace) -> int:
+    write_distribution_archive(args.dist, args.output)
+    return 0
+
+
 def _command_clean_path(args: argparse.Namespace) -> int:
     path, kept, removed = isolated_build_path(
         args.path,
@@ -774,6 +797,11 @@ def _command_audit_hygiene(args: argparse.Namespace) -> int:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    archive = subparsers.add_parser("archive")
+    archive.add_argument("--dist", type=Path, required=True)
+    archive.add_argument("--output", type=Path, required=True)
+    archive.set_defaults(handler=_command_archive)
 
     clean_path = subparsers.add_parser("clean-path")
     clean_path.add_argument("--path", required=True)

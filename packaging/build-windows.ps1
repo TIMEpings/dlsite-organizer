@@ -1,3 +1,5 @@
+#requires -Version 7.0
+
 param(
     [string]$Python = ".venv\Scripts\python.exe",
     [string]$OutputRoot = "",
@@ -6,96 +8,31 @@ param(
 
 $ErrorActionPreference = "Stop"
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot ".."))
-$pythonPath = Join-Path $projectRoot $Python
+$pythonPath = [IO.Path]::GetFullPath($Python, $projectRoot.Path)
 $packagingHelper = Join-Path $projectRoot "packaging\windows_packaging.py"
-$officialArchive = Join-Path $projectRoot "dist\dlsite-organizer-1.1.0-windows-x64.zip"
-$officialArchiveExpectedSize = 59437033
-$officialArchiveExpectedSha256 = "6E060328A87F363DFBB2128EAA6D7C371C0E31FD0578DC0E172BF59EB2331684"
 
-function Get-ArtifactFingerprint {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Path
-    )
-
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        return $null
+$useSeparateRoot = $StagingOnly.IsPresent -or -not [string]::IsNullOrWhiteSpace($OutputRoot)
+if ($useSeparateRoot) {
+    if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
+        $OutputRoot = "build\windows-staging"
     }
-    $item = Get-Item -LiteralPath $Path
-    return [pscustomobject]@{
-        Length = [int64]$item.Length
-        Sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToUpperInvariant()
-        LastWriteTimeUtc = $item.LastWriteTimeUtc
+    $buildRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($OutputRoot, $projectRoot.Path))
+    $projectDist = Join-Path $projectRoot "dist"
+    if ($buildRoot -eq $projectRoot.Path -or $buildRoot -eq $projectDist -or
+        $buildRoot.StartsWith("$projectDist\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Choose an independent output directory, e.g. -OutputRoot build\windows."
     }
-}
-
-function Assert-OfficialArtifactUnchanged {
-    param(
-        [Parameter(Mandatory = $true)]
-        [AllowNull()]
-        [object]$Before
-    )
-
-    if ($null -eq $Before) {
-        return
-    }
-    $after = Get-ArtifactFingerprint -Path $officialArchive
-    if ($null -eq $after -or
-        $after.Length -ne $Before.Length -or
-        $after.Sha256 -ne $Before.Sha256 -or
-        $after.LastWriteTimeUtc -ne $Before.LastWriteTimeUtc) {
-        throw "Official v1.1.0 artifact changed during the build: $officialArchive"
-    }
-}
-
-$officialArchiveBefore = Get-ArtifactFingerprint -Path $officialArchive
-if ($null -ne $officialArchiveBefore -and
-    ($officialArchiveBefore.Length -ne $officialArchiveExpectedSize -or
-     $officialArchiveBefore.Sha256 -ne $officialArchiveExpectedSha256)) {
-    throw "Official v1.1.0 artifact fingerprint is unexpected; refusing to continue: $officialArchive"
-}
-
-$stagingBuild = $StagingOnly.IsPresent -or -not [string]::IsNullOrWhiteSpace($OutputRoot)
-if ($stagingBuild -and [string]::IsNullOrWhiteSpace($OutputRoot)) {
-    $OutputRoot = Join-Path $projectRoot "build\audit-v12-phase3-package"
-}
-if ($stagingBuild) {
-    if ([IO.Path]::IsPathRooted($OutputRoot)) {
-        $outputRootPath = [IO.Path]::GetFullPath($OutputRoot)
-    }
-    else {
-        $outputRootPath = [IO.Path]::GetFullPath((Join-Path $projectRoot $OutputRoot))
-    }
-    $projectDistPath = [IO.Path]::GetFullPath((Join-Path $projectRoot "dist"))
-    if ($outputRootPath.TrimEnd('\') -eq $projectDistPath.TrimEnd('\')) {
-        throw "Staging OutputRoot must not be the official dist directory."
-    }
-    $outputRoot = $outputRootPath
+    $pyInstallerDistRoot = Join-Path $buildRoot "dist"
+    $nativeBuildRoot = Join-Path $buildRoot "native-build"
 }
 else {
-    $outputRoot = $projectRoot.Path
+    $buildRoot = Join-Path $projectRoot "build"
+    $pyInstallerDistRoot = Join-Path $projectRoot "dist"
+    $nativeBuildRoot = Join-Path $buildRoot "native\shell_helper"
 }
-
-$pyInstallerDistRoot = Join-Path $outputRoot "dist"
-$pyInstallerWorkRoot = if ($stagingBuild) {
-    Join-Path $outputRoot "pyinstaller-work"
-}
-else {
-    Join-Path $projectRoot "build\pyinstaller-work"
-}
-$nativeBuildRoot = if ($stagingBuild) {
-    Join-Path $outputRoot "native-build"
-}
-else {
-    Join-Path $projectRoot "build\native\shell_helper"
-}
+$pyInstallerWorkRoot = Join-Path $buildRoot "pyinstaller-work"
 $distribution = Join-Path $pyInstallerDistRoot "dlsite-organizer"
-$provenance = if ($stagingBuild) {
-    Join-Path $outputRoot "dlsite-organizer-binary-provenance.json"
-}
-else {
-    Join-Path $projectRoot "build\dlsite-organizer-binary-provenance.json"
-}
+$provenance = Join-Path $buildRoot "dlsite-organizer-binary-provenance.json"
 
 if (-not (Test-Path -LiteralPath $pythonPath -PathType Leaf)) {
     throw "Canonical Python executable not found: $pythonPath"
@@ -246,8 +183,9 @@ try {
     }
 
     $version = (& $pythonPath -c "from dlsite_organizer import __version__; print(__version__)").Trim()
-    if (-not $stagingBuild -and $version -eq "1.1.0") {
-        throw "Refusing to emit a v1.1.0 release artifact during a release build. Use -OutputRoot <staging-path> -StagingOnly."
+    $archive = Join-Path $pyInstallerDistRoot "dlsite-organizer-$version-windows-x64.zip"
+    if (-not $StagingOnly -and (Test-Path -LiteralPath $archive)) {
+        throw "ZIP already exists at $archive. Choose a new -OutputRoot."
     }
 
     $nativeToolchain = Resolve-NativeToolchain
@@ -284,10 +222,8 @@ try {
     }
     Write-Output ("Packaging PATH entries retained: {0}" -f @($pathIsolation.kept).Count)
 
-    New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
-    $provenanceOutputRoot = Split-Path -Parent $provenance
-    New-Item -ItemType Directory -Force -Path $provenanceOutputRoot | Out-Null
-    $env:DLSITE_PACKAGING_OUTPUT_ROOT = $provenanceOutputRoot
+    New-Item -ItemType Directory -Force -Path $buildRoot | Out-Null
+    $env:DLSITE_PACKAGING_OUTPUT_ROOT = $buildRoot
     $packagingOutputRootWasSet = $true
 
     Invoke-NativeTool -Executable $nativeToolchain.CMake -Description "Native CMake configure" -Arguments @(
@@ -388,12 +324,7 @@ try {
 
     # Run the TLS checks in a separate frozen runtime using the same custom
     # certifi hook.  This is a packaging gate only and is not shipped to users.
-    $tlsSmokeRoot = if ($stagingBuild) {
-        Join-Path $outputRoot "tls-runtime-smoke"
-    }
-    else {
-        Join-Path $projectRoot "build\tls-runtime-smoke"
-    }
+    $tlsSmokeRoot = Join-Path $buildRoot "tls-runtime-smoke"
     $tlsSmokeDist = Join-Path $tlsSmokeRoot "dist"
     $tlsSmokeWork = Join-Path $tlsSmokeRoot "work"
     $tlsSmokeSpec = Join-Path $tlsSmokeRoot "spec"
@@ -464,20 +395,17 @@ try {
         "audit-resources",
         "--dist", $distribution
     )
-    if ($stagingBuild) {
-        Write-Output "Staging-only Windows distribution: $distribution"
-        Write-Output "Official v1.1.0 ZIP was not written."
-    }
-    else {
-        $archive = Join-Path $projectRoot ("dist\dlsite-organizer-{0}-windows-x64.zip" -f $version)
-        if (Test-Path -LiteralPath $archive) {
-            Remove-Item -LiteralPath $archive -Force
-        }
-        Compress-Archive -Path (Join-Path $distribution "*") -DestinationPath $archive
+    Write-Output "Windows distribution: $distribution"
+    if (-not $StagingOnly) {
+        Invoke-IsolatedPython @(
+            $packagingHelper,
+            "archive",
+            "--dist", $distribution,
+            "--output", $archive
+        )
         Get-FileHash -Algorithm SHA256 -LiteralPath $archive
-        Write-Output "Windows distribution: $archive"
+        Write-Output "Windows ZIP: $archive"
     }
-    Assert-OfficialArtifactUnchanged -Before $officialArchiveBefore
 }
 finally {
     if ($packagingOutputRootWasSet) {
