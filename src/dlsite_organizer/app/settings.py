@@ -5,7 +5,6 @@ from __future__ import annotations
 import ctypes
 import json
 import os
-import re
 import tempfile
 import tomllib
 from collections.abc import Callable, Mapping
@@ -20,11 +19,14 @@ from dlsite_organizer.domain.bonus import (
     DEFAULT_BONUS_DATE_TOLERANCE_DAYS,
     MAX_BONUS_DATE_TOLERANCE_DAYS,
 )
-from dlsite_organizer.services.naming import DEFAULT_NAMING_TEMPLATE, NamingService
+from dlsite_organizer.services.naming import (
+    DEFAULT_NAMING_TEMPLATE,
+    NamingService,
+    validate_date_format,
+    validate_replacement,
+)
 
 _SUPPORTED_METADATA_LOCALES = frozenset(SUPPORTED_METADATA_LOCALES)
-_WINDOWS_ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_DATE_DIRECTIVES = frozenset("aAbBcdHIjmMpSUwWxXyYZ%")
 
 
 class _Guid(ctypes.Structure):
@@ -105,26 +107,19 @@ class AppSettings(BaseModel):
     @field_validator("naming_template")
     @classmethod
     def validate_naming_template(cls, value: str) -> str:
-        # Keep settings-file validation and the live preview on exactly the
-        # same renderer implementation.
-        NamingService(value)
+        NamingService.template_fields(value)
         return value
 
     @field_validator("illegal_char_replacement")
     @classmethod
     def validate_illegal_char_replacement(cls, value: str) -> str:
-        if len(value) != 1 or _WINDOWS_ILLEGAL.search(value):
-            raise ValueError("illegal_char_replacement must be one safe character")
+        validate_replacement(value)
         return value
 
     @field_validator("date_format")
     @classmethod
-    def validate_date_format(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("date_format must not be empty")
-        for match in re.finditer(r"%(.)", value):
-            if match.group(1) not in _DATE_DIRECTIVES:
-                raise ValueError(f"unsupported date format directive: %{match.group(1)}")
+    def check_date_format(cls, value: str) -> str:
+        validate_date_format(value)
         return value
 
 

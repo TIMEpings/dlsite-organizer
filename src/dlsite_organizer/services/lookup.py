@@ -136,6 +136,13 @@ class LookupConfiguration:
     settings: AppSettings | None = None
 
 
+def _cache_window(hours: float) -> timedelta:
+    # TOML accepts inf. Keep the configured value and saturate only the comparison window.
+    if hours >= (timedelta.max.days + 1) * 24:
+        return timedelta.max
+    return timedelta(hours=hours)
+
+
 def operation_settings_key(settings: AppSettings) -> tuple[object, ...]:
     """Launch-time fields do not change the active profile or provider route."""
     cache = settings.cache
@@ -191,8 +198,8 @@ class LookupService:
             naming=naming,
             provider=provider,
             metadata_store=metadata_store if settings is None or settings.cache.enabled else None,
-            cache_ttl=timedelta(
-                hours=settings.cache.ttl_hours if settings is not None else cache_ttl_hours
+            cache_ttl=_cache_window(
+                settings.cache.ttl_hours if settings is not None else cache_ttl_hours
             ),
             allow_stale_on_error=(
                 settings.cache.allow_stale_on_error if settings is not None else allow_stale_on_error
@@ -478,7 +485,9 @@ class LookupService:
             if current.settings is not None and (
                 operation_settings_key(current.settings) == operation_settings_key(settings)
             ):
-                if current.settings.cache.save_bonus_scan_metadata != settings.cache.save_bonus_scan_metadata:
+                # Bonus matching preferences affect future reviews without invalidating
+                # the active folder preview or mutating previously dispatched snapshots.
+                if current.settings != settings:
                     self._configuration = replace(current, settings=settings)
                 return
             naming = copy(current.naming)
@@ -489,7 +498,7 @@ class LookupService:
                 naming=naming,
                 provider=provider,
                 metadata_store=self._store if settings.cache.enabled else None,
-                cache_ttl=timedelta(hours=settings.cache.ttl_hours),
+                cache_ttl=_cache_window(settings.cache.ttl_hours),
                 allow_stale_on_error=settings.cache.allow_stale_on_error,
                 cache_enabled=settings.cache.enabled,
                 settings=settings,

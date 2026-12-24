@@ -11,6 +11,11 @@ _WINDOWS_RESERVED = re.compile(
 )
 
 
+def is_valid_replacement(value: str) -> bool:
+    """The replacement must be a single legal filename character."""
+    return len(value) == 1 and not _WINDOWS_ILLEGAL.search(value)
+
+
 def sanitize_windows_name(value: str, replacement: str = "_") -> str:
     """Return a predictable Windows-safe file or directory name."""
     sanitized = _WINDOWS_ILLEGAL.sub(replacement, value)

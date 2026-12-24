@@ -591,7 +591,20 @@ def test_narrowing_tolerance_keeps_manual_decisions_and_saved_links(tmp_path):
     pairs = {match.relation.target_workno: match for match in result.matches}
     service.review_match(pairs[accepted], CandidateReviewOutcome.RELATED)
     service.review_match(pairs[rejected], CandidateReviewOutcome.NOT_RELATED)
-    strict = _service(store, {}, calls, PRE, manual, days=0)
+    # Editing only the matching window must affect the next request, while a
+    # previously dispatched review keeps its own settings and manual decisions.
+    settings = AppSettings(bonus_date_tolerance_days=7)
+    lookup = LookupService(
+        _provider({}, calls), NamingService(), metadata_store=store,
+        manual_review_service=manual, clock=lambda: PRE, settings=settings,
+    )
+    in_flight = lookup.snapshot()
+    lookup.apply_settings(settings.model_copy(update={"bonus_date_tolerance_days": 0}))
+    assert lookup.settings_generation == in_flight.settings_generation
+    assert pending in {
+        p.match.relation.target_workno for p in in_flight.bonus_search().pairs_for_work(MAIN)
+    }
+    strict = lookup.bonus_search()
     calls.clear()
     pairs = {pair.match.relation.target_workno: pair for pair in strict.pairs_for_work(MAIN)}
     assert pending not in pairs
@@ -959,3 +972,17 @@ def test_timeout_stops_online_search_and_keeps_local_candidates(tmp_path):
     assert any("超时" in notice for notice in result.notices)
     assert [match.relation.target_workno for match in result.matches] == [BONUS]
     database.dispose()
+
+def test_unbounded_cache_window_accepts_a_bonus_scan_without_date_underflow(tmp_path):
+    db, store = _store(tmp_path)
+    calls = []
+    try:
+        lookup = LookupService(
+            _provider({MAIN: _listing("Main"), BONUS: _listing()}, calls),
+            NamingService(), metadata_store=store, clock=lambda: POST,
+            settings=AppSettings(cache=CacheSettings(ttl_hours=float("inf"))),
+        )
+        _search(lookup.bonus_search(), offsets=(9, 9), online=True)
+        assert BONUS in calls
+    finally:
+        db.dispose()

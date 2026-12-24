@@ -142,3 +142,17 @@ def test_missing_optional_fields_cleanup_and_unknown_language_are_safe() -> None
 def test_invalid_templates_are_rejected(template: str) -> None:
     with pytest.raises(NamingTemplateError):
         NamingService(template)
+
+@pytest.mark.parametrize("unsupported", ["%Y%", "%%%", "%Q", "%\n"])
+def test_date_directives_are_validated_before_publication(unsupported):
+    from pydantic import ValidationError
+
+    from dlsite_organizer.app.settings import AppSettings
+
+    naming = NamingService("{release_date}", date_format="%Y%%")
+    with pytest.raises(NamingTemplateError):
+        naming.configure(template="{title}", date_format=unsupported)
+    with pytest.raises(ValidationError):
+        AppSettings(date_format=unsupported)
+    work = Work(workno="RJ01234567", title="work", release_date=date(2026, 5, 16))
+    assert naming.format(work) == "2026%"

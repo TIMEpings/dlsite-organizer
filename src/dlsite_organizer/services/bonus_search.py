@@ -230,17 +230,17 @@ class BonusScanSession:
         self.unverified: dict[str, dict[str, tuple[_Unverified, datetime]]] = {}
         self.listings: dict[str, dict[str, _Listing]] = {}
 
-    def discard_expired(self, cutoff: datetime) -> None:
+    def discard_expired(self, now: datetime, ttl: timedelta) -> None:
         # Called under lock. Persistent listings keep their existing SQLite TTL.
         for main, attempts in tuple(self.unverified.items()):
             for code, (_, observed) in tuple(attempts.items()):
-                if observed <= cutoff:
+                if now - observed >= ttl:
                     del attempts[code]
             if not attempts:
                 del self.unverified[main]
         for main, listings in tuple(self.listings.items()):
             for code, listing in tuple(listings.items()):
-                if listing.observed_at <= cutoff:
+                if now - listing.observed_at >= ttl:
                     del listings[code]
             if not listings:
                 del self.listings[main]
@@ -516,7 +516,7 @@ class BonusSearchService:
 
         with session.lock:
             if range_codes:
-                session.discard_expired(now - self._cache_ttl)
+                session.discard_expired(now, self._cache_ttl)
             unresolved = {
                 code: state for code, (state, observed) in session.unverified.get(main, {}).items()
                 if range_codes is not None and code in range_codes and fresh(observed)

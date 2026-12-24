@@ -490,3 +490,29 @@ def test_default_client_factory_binds_to_snapshot_timeout(tmp_path: Path) -> Non
     with old_provider._new_client() as old_client, current_provider._new_client() as current_client:
         assert old_client.timeout.read == 15
         assert current_client.timeout.read == 30
+
+@pytest.mark.parametrize("hours", [float("inf"), 1e20])
+def test_unbounded_cache_window_survives_publication_and_restart(tmp_path, hours):
+    settings = initial_settings(tmp_path, enabled=True)
+    db = Database(settings.database_path)
+    db.initialize()
+    store = MetadataStore(db)
+    now = datetime.now(UTC)
+    stored = Work(workno="RJ000001", title="cached")
+    store.save(stored, None, source="fixture", fetched_at=now - timedelta(days=3650))
+    provider = RecordingProvider()
+    try:
+        lookup = LookupService(provider, NamingService(), metadata_store=store, settings=settings)
+        persistence = SettingsService(settings, config_path=tmp_path / "config.toml")
+        persistence.subscribe(lookup.apply_settings)
+        persistence.save(settings.model_copy(update={"cache": CacheSettings(ttl_hours=hours)}))
+        assert lookup.lookup("RJ000001").freshness is LookupFreshness.CACHE_FRESH
+        reloaded = load_settings(persistence.config_path)
+        assert reloaded.cache.ttl_hours == hours
+        restarted = LookupService(
+            provider, NamingService(), metadata_store=store, settings=reloaded
+        )
+        assert restarted.lookup("RJ000001").work == stored
+        assert provider.calls == []
+    finally:
+        db.dispose()
