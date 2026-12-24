@@ -795,7 +795,11 @@ def _relation_context_predicate(model, workno: str):
     references = select(1).select_from(values).where(
         values.c.type == "text", func.instr(func.upper(values.c.value), workno) > 0
     ).exists()
-    return or_(func.instr(func.upper(model.workno), workno) > 0, references)
+    # A row with no translation payload cannot contribute either direction.
+    return and_(
+        model.translation_json.is_not(None),
+        or_(func.instr(func.upper(model.workno), workno) > 0, references),
+    )
 
 
 def _as_utc(value: datetime | None) -> datetime | None:

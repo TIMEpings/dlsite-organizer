@@ -20,7 +20,11 @@ from dlsite_organizer.domain.candidate import (
     CandidateSearchState,
     KnownWorkSnapshot,
 )
-from dlsite_organizer.domain.manual_review import CandidateReviewOutcome, ManualReviewEvent
+from dlsite_organizer.domain.manual_review import (
+    CandidateReviewOutcome,
+    ManualReviewEvent,
+    latest_reviews_by_pair,
+)
 from dlsite_organizer.domain.work_code import WorkCodeError, normalize_workno
 from dlsite_organizer.services.historical_relations import (
     HistoricalRelations,
@@ -44,6 +48,11 @@ class CurrentRelationRepository(Protocol):
 
 class ManualReviewLookup(Protocol):
     def latest_review_for_pair(self, workno_a: str, workno_b: str) -> ManualReviewEvent | None: ...
+
+
+@runtime_checkable
+class WorkReviewLookup(Protocol):
+    def reviews_for_work(self, workno: str) -> tuple[ManualReviewEvent, ...]: ...
 
 
 class CandidateSearchPolicy:
@@ -182,6 +191,15 @@ class CandidateRelationService:
             )
 
         excluded = self._confirmed_pairs(normalized, historical_relations)
+        reviews = self._manual_reviews
+        if isinstance(reviews, WorkReviewLookup):
+            latest = latest_reviews_by_pair(reviews.reviews_for_work(normalized))
+            excluded.update(
+                pair for pair, (event, _) in latest.items()
+                if event.outcome is CandidateReviewOutcome.RELATED
+            )
+            # Pair-only repositories still use their original access pattern.
+            reviews = None
         maker_count = sum(1 for item in snapshots if _same_maker(source, item))
         day_count = sum(
             1
@@ -192,10 +210,12 @@ class CandidateRelationService:
         for target in snapshots:
             if target.workno == normalized or not self._policy.eligible(source, target):
                 continue
-            if tuple(sorted((normalized, target.workno))) in excluded:
+            if _canonical_pair(normalized, target.workno) in excluded:
                 continue
-            if self._is_manually_related(normalized, target.workno):
-                continue
+            if reviews is not None:
+                review = reviews.latest_review_for_pair(normalized, target.workno)
+                if review and review.outcome is CandidateReviewOutcome.RELATED:
+                    continue
             supporting = self._evaluator.evaluate(source, target)
             context = (
                 CandidateEvidence(
@@ -266,12 +286,6 @@ class CandidateRelationService:
                 provider = cast(Callable[[], tuple[tuple[str, str], ...]], current_pairs)
                 pairs.update(_canonical_pair(left, right) for left, right in provider())
         return pairs
-
-    def _is_manually_related(self, left: str, right: str) -> bool:
-        if self._manual_reviews is None:
-            return False
-        review = self._manual_reviews.latest_review_for_pair(left, right)
-        return review is not None and review.outcome is CandidateReviewOutcome.RELATED
 
     def _now(self) -> datetime:
         value = self._clock()

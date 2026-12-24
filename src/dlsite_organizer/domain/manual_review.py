@@ -8,7 +8,7 @@ canonical unordered pair when they need the current annotation.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
 from types import MappingProxyType
@@ -164,17 +164,12 @@ class ManualReviewEvent(BaseModel):
         if isinstance(values, dict):
             a, b = values.get("workno_a"), values.get("workno_b")
             if a is not None and b is not None:
-                a = str(WorkCode.parse(a))
-                b = str(WorkCode.parse(b))
-                if a > b:
-                    values = dict(values)
-                    values["workno_a"], values["workno_b"] = b, a
+                values = dict(values)
+                values["workno_a"], values["workno_b"] = canonical_pair(a, b)
         return values
 
     @model_validator(mode="after")
     def validate_contract(self) -> ManualReviewEvent:
-        if self.workno_a == self.workno_b:
-            raise ValueError("A work cannot be reviewed against itself")
         for field_name in ("subject_workno", "target_workno"):
             value = getattr(self, field_name)
             if value is not None and value not in {self.workno_a, self.workno_b}:
@@ -210,3 +205,20 @@ def canonical_pair(left: str, right: str) -> tuple[str, str]:
     if a == b:
         raise ValueError("A work cannot be reviewed against itself")
     return (a, b) if a < b else (b, a)
+
+
+def latest_reviews_by_pair(
+    events: Iterable[ManualReviewEvent],
+) -> dict[tuple[str, str], tuple[ManualReviewEvent, int]]:
+    """Return the most recent decision and number of events for each canonical pair."""
+    latest: dict[tuple[str, str], tuple[ManualReviewEvent, int]] = {}
+    for event in events:
+        pair = (event.workno_a, event.workno_b)
+        if pair not in latest:
+            latest[pair] = (event, 1)
+            continue
+        previous, count = latest[pair]
+        if (event.reviewed_at, event.id or -1) >= (previous.reviewed_at, previous.id or -1):
+            previous = event
+        latest[pair] = (previous, count + 1)
+    return latest

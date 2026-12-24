@@ -256,6 +256,37 @@ def test_manual_related_candidate_is_excluded_but_other_outcomes_remain_candidat
     assert len(unsure.candidates) == 1
 
 
+def test_scoped_reviews_use_latest_event_for_each_candidate_without_per_pair_reads():
+    class Reviews(InMemoryReviewStore):
+        def latest_for_pair(self, workno_a, workno_b):
+            pytest.fail("Review history was already available for the whole work")
+
+        def reviews_for_work(self, workno):
+            # Equal timestamps and newest first exercise the event id tie-break.
+            return tuple(reversed(super().reviews_for_work(workno)))
+
+    first = candidate()
+    second = candidate(target_workno="RJ00000003")
+
+    class KnownWorks:
+        def list_known_work_summaries(self):
+            assert first.source_snapshot and first.target_snapshot and second.target_snapshot
+            return (first.source_snapshot, first.target_snapshot, second.target_snapshot)
+
+    manual = ManualReviewService(Reviews(), clock=lambda: WHEN)
+    for item in (first, second):
+        submit(
+            manual, CandidateReviewOutcome.RELATED,
+            candidate_value=item, relation_type=ManualRelationType.OTHER,
+        )
+    submit(manual, CandidateReviewOutcome.UNSURE, candidate_value=first)
+    service = CandidateRelationService(KnownWorks(), manual_reviews=manual)
+
+    assert [item.target_workno for item in service.for_work(first.source_workno).candidates] == [
+        first.target_workno
+    ]
+
+
 def test_repository_failure_is_not_hidden_by_the_service() -> None:
     class FailingStore(InMemoryReviewStore):
         def append(self, event: ManualReviewEvent) -> ManualReviewEvent:

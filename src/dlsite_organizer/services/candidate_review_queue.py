@@ -19,7 +19,11 @@ from dlsite_organizer.domain.candidate import (
     CandidateReviewQueueResult,
     KnownWorkSnapshot,
 )
-from dlsite_organizer.domain.manual_review import ManualReviewEvent, canonical_pair
+from dlsite_organizer.domain.manual_review import (
+    ManualReviewEvent,
+    canonical_pair,
+    latest_reviews_by_pair,
+)
 from dlsite_organizer.services.candidate_relations import (
     CandidateEvidenceEvaluator,
     CandidateSearchPolicy,
@@ -198,20 +202,8 @@ class CandidateReviewQueueService:
             getter = getattr(self._manual_reviews, "list_reviews", None)
         if not callable(getter):
             return {}
-        latest: dict[tuple[str, str], tuple[ManualReviewEvent, int]] = {}
         review_events = cast(Callable[[], tuple[ManualReviewEvent, ...]], getter)()
-        for event in review_events:
-            pair = canonical_pair(event.workno_a, event.workno_b)
-            previous = latest.get(pair)
-            count = (previous[1] if previous else 0) + 1
-            if previous is None or (event.reviewed_at, event.id or -1) >= (
-                previous[0].reviewed_at,
-                previous[0].id or -1,
-            ):
-                latest[pair] = (event, count)
-            else:
-                latest[pair] = (previous[0], count)
-        return latest
+        return latest_reviews_by_pair(review_events)
 
     def _confirmed_pairs(
         self, snapshots: tuple[KnownWorkSnapshot, ...] = ()

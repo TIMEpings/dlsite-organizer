@@ -167,6 +167,23 @@ class Database:
                     "metadata_source": "VARCHAR(64)",
                 },
             )
+            # The same maker can appear in the current cache or only in older
+            # observations. Both contribute to the local candidate search.
+            for table in ("work_metadata_cache", "metadata_observations"):
+                connection.execute(text(
+                    f"CREATE INDEX IF NOT EXISTS ix_{table}_maker "
+                    f"ON {table} (maker_id, workno)"
+                ))
+            # Most works have no translation metadata. Keep the history scan
+            # ordered without visiting those rows or indexing the JSON itself.
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_metadata_observations_translations "
+                "ON metadata_observations (observed_at, id) WHERE translation_json IS NOT NULL"
+            ))
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_work_metadata_cache_translations "
+                "ON work_metadata_cache (workno) WHERE translation_json IS NOT NULL"
+            ))
         # Manual review events are initialized with the metadata subsystem so
         # the v0.7 minimum-core schema remains backwards compatible.
         from dlsite_organizer.persistence.manual_reviews import ManualRelationReviewRecord

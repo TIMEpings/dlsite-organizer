@@ -55,10 +55,14 @@ def test_related_accepts_every_declared_relation_type(
     assert event.relation_type is relation_type
 
 
-def test_direction_is_normalized_after_pair_canonicalization() -> None:
+@pytest.mark.parametrize("left, right", [
+    ("RJ00000002", "RJ00000001"),
+    (" rj00000001 ", "rj00000002"),
+])
+def test_direction_is_normalized_after_pair_canonicalization(left, right) -> None:
     event = ManualReviewEvent(
-        workno_a="RJ00000002",
-        workno_b="RJ00000001",
+        workno_a=left,
+        workno_b=right,
         outcome=CandidateReviewOutcome.RELATED,
         relation_type=ManualRelationType.BONUS_OF,
         subject_workno="rj00000002",
@@ -67,6 +71,7 @@ def test_direction_is_normalized_after_pair_canonicalization() -> None:
         reviewed_at=WHEN,
     )
 
+    assert (event.workno_a, event.workno_b) == ("RJ00000001", "RJ00000002")
     assert event.subject_workno == "RJ00000002"
     assert event.target_workno == "RJ00000001"
 
