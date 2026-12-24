@@ -459,6 +459,34 @@ def test_navigation_reuses_pages_and_preserves_preview(qapp, tmp_path, monkeypat
         window.close()
 
 
+def test_tab_to_sidebar_keeps_settings_until_a_page_is_chosen(qapp):
+    window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
+    window.show()
+    qapp.processEvents()
+    sidebar = window.navigation_list
+    try:
+        window.settings_button.setFocus()
+        QTest.keyClick(window.settings_button, Qt.Key.Key_Space)
+        QTest.keyClick(window.settings_button, Qt.Key.Key_Backtab)
+        assert sidebar.hasFocus()
+        assert window.current_page is MainPage.SETTINGS
+        assert window.settings_button.isChecked()
+        assert not sidebar.selectedItems()
+
+        QTest.keyClick(sidebar, Qt.Key.Key_Return)
+        assert window.current_page is MainPage.HISTORY
+        assert not window.settings_button.isChecked()
+        history = sidebar.item(2)
+        QTest.mouseClick(
+            sidebar.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier,
+            pos=sidebar.visualItemRect(history).center(),
+        )
+        assert window.current_page is MainPage.HISTORY
+        assert sidebar.selectedItems() == [history]
+    finally:
+        window.close()
+
+
 def test_sidebar_arrow_keys_keep_keyboard_navigation_functional(
     qapp: QApplication,
 ) -> None:

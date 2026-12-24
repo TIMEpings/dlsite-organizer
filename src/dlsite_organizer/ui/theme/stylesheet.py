@@ -70,10 +70,10 @@ QMainWindow, QStackedWidget {{ background: {colors.background}; }}
   font-weight: 600;
 }}
 #settingsButton, #aboutButton, #modeButton {{
-  font-size: 10.5pt;
+  font-size: 11pt;
   min-height: {Geometry.NAVIGATION_ITEM_HEIGHT - 2}px;
-  border-radius: {Shape.CONTROL_RADIUS}px;
-  padding: 0 {Spacing.MD}px;
+  border-radius: {Shape.SOFT_RADIUS}px;
+  padding: 0 {Spacing.MD + 2}px;
   text-align: left;
 }}
 #settingsButton, #aboutButton {{

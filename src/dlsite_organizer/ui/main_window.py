@@ -10,7 +10,6 @@ from PySide6.QtGui import QCloseEvent, QHideEvent, QKeySequence, QShortcut, QSho
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
-    QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
@@ -44,7 +43,7 @@ from dlsite_organizer.ui.theme import apply_light_theme, light_stylesheet
 from dlsite_organizer.ui.theme.icons import navigation_icon
 from dlsite_organizer.ui.theme.palette import use_custom_focus_border
 from dlsite_organizer.ui.theme.tokens import Geometry
-from dlsite_organizer.ui.widgets.navigation import NavigationItemDelegate
+from dlsite_organizer.ui.widgets.navigation import NavigationList
 from dlsite_organizer.ui.widgets.quick_failures import QuickFailureBar
 from dlsite_organizer.ui.widgets.title_bar import TitleBar
 from dlsite_organizer.ui.windows.native_chrome import WindowsChrome
@@ -126,11 +125,7 @@ class MainWindow(QMainWindow):
         nav_layout.setContentsMargins(12, 20, 12, 16)
         nav_layout.setSpacing(0)
 
-        self.navigation_list = QListWidget()
-        self.navigation_list.setObjectName("navigationList")
-        self.navigation_list.setSpacing(2)
-        self.navigation_list.setIconSize(QSize(18, 18))
-        self.navigation_list.setItemDelegate(NavigationItemDelegate(self.navigation_list))
+        self.navigation_list = NavigationList()
         nav_layout.addWidget(self.navigation_list, 1)
 
         self.settings_button = QPushButton("设置")
@@ -151,11 +146,11 @@ class MainWindow(QMainWindow):
         self.about_button.setToolTip(f"快捷键与版本信息  F1\nDLsite Organizer v{__version__}")
         self.about_button.clicked.connect(self.show_about_page)
         footer_group = QVBoxLayout()
-        footer_group.setContentsMargins(0, 0, 0, 0)
+        inset = self.navigation_list.spacing()
+        footer_group.setContentsMargins(inset, 0, inset, 0)
         footer_group.setSpacing(4)
         footer_group.addWidget(self.settings_button)
         footer_group.addWidget(self.about_button)
-        nav_layout.addLayout(footer_group)
 
         self.lightweight_button = QPushButton("轻量模式")
         self.lightweight_button.setIcon(navigation_icon("compact"))
@@ -163,9 +158,10 @@ class MainWindow(QMainWindow):
         self.lightweight_button.setAccessibleName("切换到轻量模式")
         self.lightweight_button.setToolTip("轻量模式下，拖入即重命名")
         self.lightweight_button.setObjectName("modeButton")
-        nav_layout.addSpacing(12)
+        footer_group.addSpacing(8)
         self.lightweight_button.clicked.connect(self.request_lightweight_mode)
-        nav_layout.addWidget(self.lightweight_button)
+        footer_group.addWidget(self.lightweight_button)
+        nav_layout.addLayout(footer_group)
 
         self.pages = QStackedWidget()
         self.lookup_page = LookupPage(lookup_service, cover_service)
@@ -220,7 +216,8 @@ class MainWindow(QMainWindow):
         self.organizer_page.lookup_requested.connect(self._lookup_work)
 
         self._current_page: MainPage | None = None
-        self.navigation_list.currentItemChanged.connect(self._navigation_item_changed)
+        self.navigation_list.itemSelectionChanged.connect(self._navigation_selection_changed)
+        self.navigation_list.itemActivated.connect(self._open_navigation_item)
         self.organizer_page.view_transaction_requested.connect(self.show_transaction_history)
         self.rename_history_page.organize_button.clicked.connect(
             lambda: self.navigate_to(MainPage.ORGANIZER)
@@ -274,14 +271,14 @@ class MainWindow(QMainWindow):
         assert self._current_page is not None
         return self._current_page
 
-    @Slot(object, object)
-    def _navigation_item_changed(
-        self,
-        current: QListWidgetItem | None,
-        _previous: QListWidgetItem | None,
-    ) -> None:
-        if current is not None:
-            self.navigate_to(MainPage(current.data(Qt.ItemDataRole.UserRole)))
+    @Slot()
+    def _navigation_selection_changed(self) -> None:
+        selected = self.navigation_list.selectedItems()
+        if selected:
+            self._open_navigation_item(selected[0])
+
+    def _open_navigation_item(self, item: QListWidgetItem) -> None:
+        self.navigate_to(MainPage(item.data(Qt.ItemDataRole.UserRole)))
 
     def navigate_to(self, page: MainPage) -> None:
         """Select a public destination by stable identity, preserving its instance."""
