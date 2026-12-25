@@ -6,15 +6,15 @@
 
 **`RJ01234567` → `[RJ01234567][雨音レコード]海辺の図書室`**
 
-[下载 Windows x64 便携版](https://github.com/TIMEpings/dlsite-organizer/releases/latest) · [使用指南](docs/guide.md) · [命名与设置](docs/settings.md) · [更新记录](CHANGELOG.md)
+[下载 Windows x64 便携版](https://github.com/TIMEpings/dlsite-organizer/releases/latest) · [从旧版升级](docs/settings.md#从旧版升级) · [使用指南](docs/guide.md) · [命名与设置](docs/settings.md) · [更新记录](CHANGELOG.md)
 
 ![在整理页按标题定位作品，并对照当前名称与目标名称](docs/images/organizer.png)
 
-*截图取自当前开发版，作品信息与封面均为虚构示例。*
+*DLsite Organizer v1.6.0，截图中的作品信息与封面均为虚构示例。*
 
 ## 开始使用
 
-完整解压 ZIP，运行 `dlsite-organizer.exe`。首次启动进入轻量模式。想先看效果，点击右下角的**完整模式**。
+下载 **`dlsite-organizer-1.6.0-windows-x64.zip`**，完整解压后运行 `dlsite-organizer.exe`。首次启动进入轻量模式。想先看效果，点击右下角的**完整模式**。
 
 | 想做什么 | 怎么做 |
 | --- | --- |
@@ -22,8 +22,7 @@
 | 直接改名 | 把作品文件夹拖到轻量窗口，**松手即执行**。一次最多 32 个，须位于同一父目录 |
 | 只查作品 | 在“查询”页粘贴编号、DLsite 作品链接或文件夹名，点击生成的名称即可复制 |
 | 撤销最近一次重命名 | 在整理页或轻量窗口按 `Ctrl+Z`，核对后恢复原名 |
-| 撤销指定批次或重新应用 | 在完整模式按 `Ctrl+3`，在“重命名历史”中选中批次，使用右上角的操作按钮 |
-| 查找改名记录 | 在完整窗口按 `Ctrl+3`，按原文件夹名找到批次，查看每一项的结果 |
+| 查找、撤销或重新应用某次改名 | 在完整模式按 `Ctrl+3`，按原文件夹名找到批次，点击**撤销本批**或**重新应用** |
 
 程序只更改作品文件夹的名字。扫描只看所选目录的下一层，遇到同名目标会保留原文件夹。
 

@@ -34,7 +34,8 @@ $py = ".\.venv\Scripts\python.exe"
 | --- | --- |
 | 设置布局、实时预览 | `tests/ui/test_settings_page.py` |
 | 启动尺寸、窗口缩放、首次悬停 | `tests/ui/test_window_startup.py`、`tests/ui/test_main_window.py`、`tests/ui/test_theme.py` |
-| 改名确认、撤销范围和历史标题 | `tests/ui/test_confirmations.py`、`tests/ui/test_rename_history_page.py` |
+| 改名确认、历史标题和路径明细 | `tests/ui/test_confirmations.py`、`tests/ui/test_rename_history_page.py` |
+| 指定批次撤销、重新应用与目录身份 | `tests/ui/test_history_actions.py`、`tests/services/test_history_actions.py`、`tests/services/test_rename_identity.py` |
 | 查询、复制与导航 | `tests/ui/test_lookup_page.py`、`tests/ui/test_name_copy.py` |
 | 语言版本、特典搜索 | `tests/ui/test_translation_lookup.py`、`tests/ui/test_bonus_lookup.py` |
 | 扫描与文件夹改名 | `tests/services/test_folder_scanner.py`、`tests/services/test_rename_executor.py` |
