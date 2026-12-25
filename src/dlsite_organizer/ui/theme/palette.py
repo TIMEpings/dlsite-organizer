@@ -54,6 +54,8 @@ def create_light_palette() -> QPalette:
         QPalette.ColorRole.ButtonText: colors.text_primary,
         QPalette.ColorRole.BrightText: colors.error,
         QPalette.ColorRole.Link: colors.accent,
+        QPalette.ColorRole.LinkVisited: colors.accent_pressed,
+        QPalette.ColorRole.Accent: colors.accent,
         QPalette.ColorRole.Highlight: colors.selection,
         QPalette.ColorRole.HighlightedText: colors.text_primary,
         QPalette.ColorRole.PlaceholderText: colors.text_muted,

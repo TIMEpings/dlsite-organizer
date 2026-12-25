@@ -85,8 +85,13 @@ class SemanticColors:
     background: str
     surface: str
     surface_secondary: str
+    alternate_row: str
     sidebar: str
     sidebar_hover: str
+    navigation_active: str
+    navigation_background: str
+    preview: str
+    preview_border: str
     border: str
     border_strong: str
     text_primary: str
@@ -104,25 +109,41 @@ class SemanticColors:
     stale: str
 
 
+class Artwork:
+    """Decorative colors from 收仓's coat and stack of folders."""
+
+    GOLD = "#FFAD18"
+    LIGHT_GOLD = "#FFD577"
+    TEAL = "#12A79A"
+    BLUE = "#3B84E4"
+    LIGHT_BLUE = "#9DBFE4"
+    PALE_BLUE = "#D2E5FA"
+
+
 LIGHT_COLORS = SemanticColors(
-    background="#F6F7FB",
+    background="#F4F8FB",
     surface="#FFFFFF",
-    surface_secondary="#F0F2F8",
+    surface_secondary="#ECF3F8",
+    alternate_row="#F7FAFD",
     sidebar="#FFFFFF",
-    sidebar_hover="#F3F4FA",
-    border="#E1E5F0",
-    border_strong="#C9D0E2",
-    text_primary="#1B2240",
-    text_secondary="#53607B",
-    text_muted="#6D7890",
-    accent="#4A50CB",
-    accent_hover="#3E42B8",
-    accent_pressed="#34369F",
-    selection="#EAEDFF",
-    focus="#7178E9",
-    success="#107653",
-    warning="#92530E",
-    error="#B63749",
-    blocked="#9C2C43",
-    stale="#85500F",
+    sidebar_hover="#EFF7F8",
+    navigation_active="#006864",
+    navigation_background="#DDF4F1",
+    preview="#FFF6E1",
+    preview_border="#F3DCA9",
+    border="#D9E5EF",
+    border_strong="#BBCFDF",
+    text_primary="#162B47",
+    text_secondary="#465E76",
+    text_muted="#5A6D82",
+    accent="#104CBA",
+    accent_hover="#0D40A2",
+    accent_pressed="#103681",
+    selection="#E3EFFD",
+    focus="#088D82",
+    success="#116D4E",
+    warning="#905004",
+    error="#AE3445",
+    blocked="#9D2B3F",
+    stale="#814A09",
 )

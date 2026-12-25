@@ -18,9 +18,10 @@ def test_light_theme_has_readable_text_and_action_contrast() -> None:
         return sum(c * w for c, w in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
 
     colors = LIGHT_COLORS
-    for text in (colors.text_primary, colors.text_secondary, colors.accent,
-                 colors.success, colors.error, colors.warning):
-        for canvas in (colors.background, colors.surface, colors.selection):
+    for text in (colors.text_primary, colors.text_secondary, colors.text_muted, colors.accent,
+                 colors.navigation_active, colors.success, colors.error, colors.warning):
+        for canvas in (colors.background, colors.surface, colors.selection,
+                       colors.navigation_background, colors.preview):
             assert (luminance(canvas) + 0.05) / (luminance(text) + 0.05) >= 4.5, (text, canvas)
 
 

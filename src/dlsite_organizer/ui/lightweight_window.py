@@ -527,7 +527,7 @@ _LIGHTWEIGHT_STYLES = f"""
 #applicationSurface {{ background: {LIGHT_COLORS.surface}; }}
 #unifiedDropZone {{ background: transparent; border: 0; }}
 QPushButton#lightweightAction {{
-  background: transparent; color: {LIGHT_COLORS.text_secondary};
+  background: transparent; color: {LIGHT_COLORS.accent};
   border: 1px solid transparent; border-radius: 8px; padding: 0 10px;
 }}
 QPushButton#lightweightAction:hover {{ background: {LIGHT_COLORS.selection}; }}
@@ -541,7 +541,7 @@ QPushButton#lightweightAction[modeSwitch="true"]:hover {{
   color: {LIGHT_COLORS.accent}; background: {LIGHT_COLORS.selection};
 }}
 QPushButton#lightweightAction[modeSwitch="true"]:focus {{ border-color: {LIGHT_COLORS.focus}; }}
-QPushButton#lightweightAction:disabled {{ color: #9099AD; }}
+QPushButton#lightweightAction:disabled {{ color: {LIGHT_COLORS.text_muted}; }}
 #quickOperationList {{ background: {LIGHT_COLORS.background}; border: 0; border-radius: 8px; }}
 #quickOperationList::item {{ padding: 3px 7px; color: {LIGHT_COLORS.text_secondary}; }}
 #quickOperationList::item:selected {{

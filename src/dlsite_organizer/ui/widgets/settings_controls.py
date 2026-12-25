@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from dlsite_organizer.app.settings import StartupMode
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
+from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Artwork
 
 
 class SettingsComboBox(QComboBox):
@@ -141,7 +141,7 @@ class StartupModeOption(QRadioButton):
             else (LIGHT_COLORS.focus if hovered else LIGHT_COLORS.border)
         )
         background = (
-            "#F1F3FF"
+            LIGHT_COLORS.selection
             if checked
             else (LIGHT_COLORS.sidebar_hover if hovered else LIGHT_COLORS.surface)
         )
@@ -189,27 +189,27 @@ def _window_preview(painter: QPainter, mode: StartupMode) -> None:
 
     compact = mode is StartupMode.LIGHTWEIGHT
     x, width = (24, 104) if compact else (5, 142)
-    ink, pale, light = "#737DE3", "#D9DFFF", "#F2F4FF"
-    block(x + 2, 10, width, 83, "#DFE3FA", 7)
-    block(x, 6, width, 83, "#B9C2F5", 7)
-    block(x + 1, 7, width - 2, 81, "#FFFFFF", 6)
-    block(x + 7, 12, 5, 5, ink, 2.5)
+    ink, pale, light = LIGHT_COLORS.accent, Artwork.PALE_BLUE, LIGHT_COLORS.background
+    block(x + 2, 10, width, 83, LIGHT_COLORS.border, 7)
+    block(x, 6, width, 83, Artwork.LIGHT_BLUE, 7)
+    block(x + 1, 7, width - 2, 81, LIGHT_COLORS.surface, 6)
+    block(x + 7, 12, 5, 5, Artwork.GOLD, 2.5)
     block(x + 15, 13, 24, 3, pale)
     block(x + width - 20, 13, 12, 3, pale)
     if compact:
-        block(32, 23, 88, 48, light, 4)
-        painter.setPen(QPen(QColor("#AAB4FC"), 1, Qt.PenStyle.DashLine))
+        block(32, 23, 88, 48, LIGHT_COLORS.navigation_background, 4)
+        painter.setPen(QPen(QColor(Artwork.LIGHT_BLUE), 1, Qt.PenStyle.DashLine))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(QRectF(32, 23, 88, 48), 4, 4)
-        block(62, 34, 13, 7, "#F4AB49")
-        block(62, 37, 28, 17, "#F4AB49", 3)
-        block(62, 40, 28, 15, "#FFD37D", 3)
-        block(57, 60, 38, 3, "#ADB7F4")
+        block(62, 34, 13, 7, Artwork.GOLD)
+        block(62, 37, 28, 17, Artwork.GOLD, 3)
+        block(62, 40, 28, 15, Artwork.LIGHT_GOLD, 3)
+        block(57, 60, 38, 3, Artwork.LIGHT_BLUE)
         block(34, 77, 20, 4, pale)
         block(99, 77, 19, 4, pale)
     else:
         block(11, 23, 28, 59, light, 3)
-        block(14, 28, 22, 7, "#CAD1FF")
+        block(14, 28, 22, 7, Artwork.TEAL)
         block(17, 40, 16, 3, pale)
         block(17, 48, 13, 3, pale)
         block(17, 75, 16, 3, pale)
@@ -217,6 +217,6 @@ def _window_preview(painter: QPainter, mode: StartupMode) -> None:
         for i, length in enumerate((24, 35, 29)):
             y = 38 + 11 * i
             block(46, y, 5, 5, ink if i != 1 else pale)
-            block(58, y + 1, length - 4, 3, "#BFC8F7")
+            block(58, y + 1, length - 4, 3, Artwork.LIGHT_BLUE)
             block(97, y + 1, length + 5, 3, pale)
         block(110, 73, 31, 9, ink, 3)

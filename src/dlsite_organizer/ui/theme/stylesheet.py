@@ -40,6 +40,11 @@ QToolTip {{
   padding: 5px 8px;
   border: 0;
 }}
+QMessageBox QLabel#qt_msgbox_label {{
+  color: {colors.text_primary};
+  font-size: 11pt;
+  font-weight: 600;
+}}
 QMenu {{
   background: {colors.surface};
   border: 1px solid {colors.border};
@@ -65,8 +70,8 @@ QMainWindow, QStackedWidget {{ background: {colors.background}; }}
 }}
 #navigationList::item:hover {{ background: {colors.sidebar_hover}; color: {colors.text_primary}; }}
 #navigationList::item:selected {{
-  background: {colors.selection};
-  color: {colors.accent};
+  background: {colors.navigation_background};
+  color: {colors.navigation_active};
   font-weight: 600;
 }}
 #settingsButton, #aboutButton, #modeButton {{
@@ -86,8 +91,8 @@ QMainWindow, QStackedWidget {{ background: {colors.background}; }}
   background: {colors.sidebar_hover};
 }}
 #settingsButton:checked, #aboutButton:checked {{
-  color: {colors.accent};
-  background: {colors.selection};
+  color: {colors.navigation_active};
+  background: {colors.navigation_background};
   font-weight: 600;
 }}
 #settingsButton:focus, #aboutButton:focus, #modeButton:focus,
@@ -118,9 +123,9 @@ QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{
   font-weight: {section_title.weight};
 }}
 #aboutHero {{
-  background: qlineargradient(x1:0, y1:0, x2:1, y2:0.8,
-    stop:0 {colors.selection}, stop:0.65 #F3F4FF, stop:1 {colors.surface});
-  border: 1px solid #D8DDFC;
+  background: qlineargradient(x1:0, y1:0, x2:1, y2:0.25,
+    stop:0 {colors.preview}, stop:0.5 {colors.surface}, stop:1 {colors.navigation_background});
+  border: 1px solid {colors.border};
   border-radius: {Shape.PANEL_RADIUS}px;
 }}
 #aboutVersion {{
@@ -186,12 +191,12 @@ QSlider#lookupBonusRange::groove:horizontal {{
   border-radius: 2px;
 }}
 QSlider#lookupBonusRange::sub-page:horizontal {{
-  background: {colors.accent};
+  background: {colors.navigation_active};
   border-radius: 2px;
 }}
 QSlider#lookupBonusRange::handle:horizontal {{
   background: {colors.surface};
-  border: 3px solid {colors.accent};
+  border: 3px solid {colors.navigation_active};
   width: 10px;
   margin: -6px 0;
   border-radius: 8px;
@@ -218,10 +223,15 @@ QToolButton#organizerDetailLookup:focus {{ border-color: {colors.focus}; }}
   border-radius: 12px;
   font-size: 9.5pt;
 }}
+#lookupFreshness[state="success"] {{
+  color: {colors.navigation_active};
+  background: {colors.navigation_background};
+  border-color: transparent;
+}}
 #lookupFreshness[state="stale"] {{
   color: {colors.stale};
-  background: #FFF4DB;
-  border-color: #F6DFA7;
+  background: {colors.preview};
+  border-color: {colors.preview_border};
 }}
 #bonusReviewRow {{
   background: {colors.background};
@@ -266,9 +276,9 @@ QTabBar#settingsTabs::tab {{
 }}
 QTabBar#settingsTabs::tab:hover {{ background: {colors.surface}; }}
 QTabBar#settingsTabs::tab:selected {{
-  color: {colors.accent};
+  color: {colors.navigation_active};
   font-weight: 600;
-  background: {colors.selection};
+  background: {colors.navigation_background};
 }}
 QTabBar#settingsTabs:focus::tab:selected {{ border-color: {colors.focus}; }}
 QPushButton#templateVariableButton {{
@@ -286,8 +296,8 @@ QPushButton#templateVariableButton:hover, QPushButton#templateVariableButton:foc
 }}
 QPushButton#templateVariableButton:pressed {{ background: {colors.border_strong}; }}
 #namePreview {{
-  background: {colors.selection};
-  border: 1px solid transparent;
+  background: {colors.preview};
+  border: 1px solid {colors.preview_border};
   border-radius: {Shape.CONTROL_RADIUS}px;
 }}
 QTextEdit[wrapText="true"] {{
@@ -298,8 +308,8 @@ QTextEdit[wrapText="true"] {{
   background: transparent;
 }}
 QTextBrowser#lookupFormattedName {{
-  background: {colors.background};
-  border: 1px solid {colors.border};
+  background: {colors.preview};
+  border: 1px solid {colors.preview_border};
   border-radius: {Shape.CONTROL_RADIUS}px;
   padding: 9px 0 9px 12px;
 }}

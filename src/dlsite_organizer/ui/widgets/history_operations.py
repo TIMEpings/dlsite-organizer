@@ -253,7 +253,7 @@ class _OperationRowDelegate(QStyledItemDelegate):
         background = (
             LIGHT_COLORS.selection
             if selected
-            else ("#F9FAFE" if index.row() % 2 else LIGHT_COLORS.surface)
+            else (LIGHT_COLORS.alternate_row if index.row() % 2 else LIGHT_COLORS.surface)
         )
         painter.fillRect(option.rect, QColor(background))
         display = str(index.data(Qt.ItemDataRole.DisplayRole) or "")

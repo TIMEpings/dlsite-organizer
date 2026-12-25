@@ -25,7 +25,7 @@ class CompactDirectoryDropArea(DirectoryDropZone):
               border-radius: {Shape.SOFT_RADIUS}px;
             }}
             QFrame#organizerInputPanel[dropActive="true"] {{
-              background: {colors.selection};
+              background: {colors.navigation_background};
               border: 1px solid {colors.focus};
             }}
             """

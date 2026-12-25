@@ -52,7 +52,7 @@ from dlsite_organizer.services.naming import (
 )
 from dlsite_organizer.ui.confirmations import confirm_action
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
-from dlsite_organizer.ui.theme.tokens import Geometry
+from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Geometry
 from dlsite_organizer.ui.widgets.constrained_content import (
     ConstrainedContent,
     ContentAlignment,
@@ -118,48 +118,48 @@ class SettingsPage(QWidget):
 
     def _build_ui(self) -> None:
         self.setStyleSheet(
-            """
-            QLineEdit, QComboBox, QSpinBox {
+            f"""
+            QLineEdit, QComboBox, QSpinBox {{
                 min-height: 26px;
                 padding: 4px 8px;
-            }
-            QComboBox::drop-down {
+            }}
+            QComboBox::drop-down {{
                 subcontrol-origin: padding;
                 subcontrol-position: top right;
                 width: 26px;
                 border: 0;
                 background: transparent;
-            }
-            QComboBox::drop-down:hover {
-                background: #EEF2F7;
+            }}
+            QComboBox::drop-down:hover {{
+                background: {LIGHT_COLORS.surface_secondary};
                 border-radius: 4px;
-            }
-            QComboBox::down-arrow, QSpinBox::up-arrow, QSpinBox::down-arrow {
+            }}
+            QComboBox::down-arrow, QSpinBox::up-arrow, QSpinBox::down-arrow {{
                 image: none;
                 width: 0;
                 height: 0;
-            }
-            QSpinBox::up-button, QSpinBox::down-button {
+            }}
+            QSpinBox::up-button, QSpinBox::down-button {{
                 subcontrol-origin: padding;
                 width: 26px;
                 margin: 2px;
                 border: 0;
                 background: transparent;
-            }
-            QSpinBox::up-button { subcontrol-position: top right; }
-            QSpinBox::down-button { subcontrol-position: bottom right; }
-            QSpinBox::up-button:hover, QSpinBox::down-button:hover {
-                background: #EEF2F7;
+            }}
+            QSpinBox::up-button {{ subcontrol-position: top right; }}
+            QSpinBox::down-button {{ subcontrol-position: bottom right; }}
+            QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
+                background: {LIGHT_COLORS.surface_secondary};
                 border-radius: 4px;
-            }
-            QSpinBox::up-button:pressed, QSpinBox::down-button:pressed {
-                background: #E6EDFF;
+            }}
+            QSpinBox::up-button:pressed, QSpinBox::down-button:pressed {{
+                background: {LIGHT_COLORS.selection};
                 border-radius: 4px;
-            }
+            }}
             QSpinBox::up-button:disabled, QSpinBox::down-button:disabled,
-            QSpinBox::up-button:off, QSpinBox::down-button:off {
+            QSpinBox::up-button:off, QSpinBox::down-button:off {{
                 background: transparent;
-            }
+            }}
             """
         )
         layout = self._page_layout = PageLayout(self)

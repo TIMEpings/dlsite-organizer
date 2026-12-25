@@ -22,7 +22,7 @@ def navigation_icon(name: str) -> QIcon:
 
     icon = QIcon()
     icon.addPixmap(_draw_icon(name, LIGHT_COLORS.text_secondary), QIcon.Mode.Normal)
-    active = _draw_icon(name, LIGHT_COLORS.accent)
+    active = _draw_icon(name, LIGHT_COLORS.navigation_active)
     icon.addPixmap(active, QIcon.Mode.Selected)
     icon.addPixmap(active, QIcon.Mode.Normal, QIcon.State.On)
     return icon

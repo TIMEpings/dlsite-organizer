@@ -48,7 +48,7 @@ class WorkCover(QLabel):
             painter.setBrush(QColor(LIGHT_COLORS.surface_secondary))
             painter.drawRoundedRect(self.rect(), 8, 8)
             painter.translate(self.width() / 2, self.height() / 2 - 13)
-            pen = QPen(QColor("#A0AEC9"), 2)
+            pen = QPen(QColor(LIGHT_COLORS.text_muted), 2)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)

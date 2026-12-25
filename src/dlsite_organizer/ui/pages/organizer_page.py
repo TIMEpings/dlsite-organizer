@@ -456,7 +456,7 @@ class OrganizerPage(QWidget):
             f"""
             QTableView#organizerTable {{
               background: {LIGHT_COLORS.surface};
-              alternate-background-color: #F9FAFD;
+              alternate-background-color: {LIGHT_COLORS.alternate_row};
               border: 1px solid {LIGHT_COLORS.border};
               border-radius: 7px;
               selection-background-color: {LIGHT_COLORS.selection};
@@ -1714,7 +1714,7 @@ class OrganizerPage(QWidget):
         self.drop_overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.drop_overlay.setStyleSheet(f"""
             QLabel#organizerDropOverlay {{
-              background: rgba(237, 245, 255, 225);
+              background: rgba(221, 244, 241, 230);
               color: {LIGHT_COLORS.text_primary};
               border: 1px solid {LIGHT_COLORS.focus};
               border-radius: 7px;

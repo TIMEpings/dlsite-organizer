@@ -8,7 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPaintEvent, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
+from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Artwork
 
 Scene = Literal["folder", "lookup", "history"]
 
@@ -40,16 +40,16 @@ class Illustration(QWidget):
             painter.scale(scale, scale)
             painter.translate(-100, -70)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#EFF1FF"))
+            painter.setBrush(QColor(LIGHT_COLORS.preview))
             painter.drawEllipse(QRectF(32, 4, 134, 130))
-            painter.setBrush(QColor("#E0E5FE"))
+            painter.setBrush(QColor(Artwork.PALE_BLUE))
             painter.drawEllipse(QRectF(38, 113, 128, 12))
-            _spark(painter, 35, 35, 8, "#FFBC46")
-            _spark(painter, 169, 68, 6, "#8996F5")
-            _spark(painter, 153, 20, 5, "#ABB7FF")
-            painter.setBrush(QColor("#A4B5F7"))
+            _spark(painter, 35, 35, 8, Artwork.GOLD)
+            _spark(painter, 169, 68, 6, Artwork.TEAL)
+            _spark(painter, 153, 20, 5, Artwork.BLUE)
+            painter.setBrush(QColor(Artwork.TEAL))
             painter.drawEllipse(QPointF(22, 75), 2.8, 2.8)
-            painter.setBrush(QColor("#F6B458"))
+            painter.setBrush(QColor(Artwork.GOLD))
             painter.drawEllipse(QPointF(175, 40), 3.2, 3.2)
             if self._scene == "folder":
                 _folder(painter)
@@ -73,7 +73,7 @@ def _sheet(painter: QPainter, angle: float, color: str) -> None:
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QColor(color))
     painter.drawRoundedRect(QRectF(-36, -44, 72, 90), 9, 9)
-    painter.setBrush(QColor("#B4C1FD"))
+    painter.setBrush(QColor(Artwork.LIGHT_BLUE))
     for y, width in ((-28, 26), (-16, 49), (-5, 42), (6, 46), (17, 27)):
         painter.drawRoundedRect(QRectF(-24, y, width, 5), 2.5, 2.5)
     painter.restore()
@@ -90,9 +90,9 @@ def _folder(painter: QPainter) -> None:
     back.quadTo(150, 118, 139, 118)
     back.lineTo(60, 118)
     back.quadTo(49, 118, 49, 107)
-    painter.fillPath(back, QColor("#5156C9"))
-    _sheet(painter, -11, "#D3DBFF")
-    _sheet(painter, 9, "#FFFFFF")
+    painter.fillPath(back, QColor(LIGHT_COLORS.accent_pressed))
+    _sheet(painter, -11, Artwork.TEAL)
+    _sheet(painter, 9, LIGHT_COLORS.surface)
     front = QPainterPath(QPointF(49, 59))
     front.lineTo(89, 59)
     front.cubicTo(96, 59, 98, 66, 105, 66)
@@ -105,15 +105,15 @@ def _folder(painter: QPainter) -> None:
     front.lineTo(40, 70)
     front.quadTo(38, 59, 49, 59)
     gradient = QLinearGradient(60, 56, 98, 124)
-    gradient.setColorAt(0, QColor("#97AAFF"))
-    gradient.setColorAt(1, QColor("#6874ED"))
+    gradient.setColorAt(0, QColor(Artwork.BLUE))
+    gradient.setColorAt(1, QColor(LIGHT_COLORS.accent))
     painter.fillPath(front, gradient)
-    painter.setBrush(QColor("#EBEEFF"))
+    painter.setBrush(QColor(LIGHT_COLORS.selection))
     painter.drawRoundedRect(QRectF(57, 76, 30, 6), 3, 3)
-    painter.setBrush(QColor("#FFC75A"))
+    painter.setBrush(QColor(Artwork.LIGHT_GOLD))
     painter.setPen(QPen(QColor("white"), 3))
     painter.drawEllipse(QPointF(141, 101), 21, 21)
-    painter.setPen(QPen(QColor("#8A4D10"), 3.2, Qt.PenStyle.SolidLine,
+    painter.setPen(QPen(QColor(LIGHT_COLORS.stale), 3.2, Qt.PenStyle.SolidLine,
                         Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
     painter.drawLine(141, 92, 141, 109)
     painter.drawLine(134, 102, 141, 109)
@@ -121,16 +121,16 @@ def _folder(painter: QPainter) -> None:
 
 
 def _record(painter: QPainter, *, clock: bool) -> None:
-    _sheet(painter, -12, "#879BFA")
-    painter.setPen(QPen(QColor("#D4DCFC"), 2))
-    painter.setBrush(QColor("#D4DCFC"))
+    _sheet(painter, -12, Artwork.TEAL)
+    painter.setPen(QPen(QColor(Artwork.PALE_BLUE), 2))
+    painter.setBrush(QColor(Artwork.PALE_BLUE))
     painter.drawRoundedRect(QRectF(61, 23, 74, 92), 10, 10)
-    _sheet(painter, 0, "#FFFFFF")
+    _sheet(painter, 0, LIGHT_COLORS.surface)
     painter.setPen(QPen(QColor("white"), 4))
     painter.setBrush(QColor(LIGHT_COLORS.accent))
     painter.drawEllipse(QPointF(130, 88), 28, 28)
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor("#E9EDFF"))
+    painter.setBrush(QColor(LIGHT_COLORS.selection))
     painter.drawEllipse(QPointF(130, 88), 20, 20)
     if clock:
         painter.setPen(QPen(QColor(LIGHT_COLORS.accent), 4, Qt.PenStyle.SolidLine,
@@ -141,4 +141,4 @@ def _record(painter: QPainter, *, clock: bool) -> None:
         painter.setPen(QPen(QColor(LIGHT_COLORS.accent), 10, Qt.PenStyle.SolidLine,
                             Qt.PenCapStyle.RoundCap))
         painter.drawLine(148, 106, 162, 120)
-        _spark(painter, 130, 88, 13, "#F4AF33")
+        _spark(painter, 130, 88, 13, Artwork.GOLD)

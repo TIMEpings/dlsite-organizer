@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from dlsite_organizer.app.branding import load_branding_pixmap
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
+from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Artwork
 
 
 class DirectoryDropZone(QFrame):
@@ -220,8 +220,13 @@ class UnifiedDropZone(DirectoryDropZone):
         panel = QPainterPath()
         panel.addRoundedRect(rect, 15, 15)
         gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        gradient.setColorAt(0, QColor("#DBE3FF" if active else "#EFF0FF"))
-        gradient.setColorAt(1, QColor("#CAD8FF" if active else "#E2ECFF"))
+        if active:
+            gradient.setColorAt(0, QColor(Artwork.PALE_BLUE))
+            gradient.setColorAt(1, QColor(LIGHT_COLORS.navigation_background))
+        else:
+            gradient.setColorAt(0, QColor(LIGHT_COLORS.navigation_background))
+            gradient.setColorAt(0.52, QColor(LIGHT_COLORS.background))
+            gradient.setColorAt(1, QColor(LIGHT_COLORS.preview))
         painter.fillPath(panel, gradient)
         if self.branding_pixmap is not None:
             painter.save()
@@ -236,7 +241,8 @@ class UnifiedDropZone(DirectoryDropZone):
             painter.drawEllipse(center, radius * 1.34, radius * 1.34)
             painter.drawPixmap(art, self.branding_pixmap, QRectF(self.branding_pixmap.rect()))
             painter.restore()
-        border = QPen(QColor(LIGHT_COLORS.accent if active else "#B7C0ED"), 2 if active else 1)
+        border = QPen(QColor(LIGHT_COLORS.accent if active else Artwork.LIGHT_BLUE),
+                      2 if active else 1)
         if not active:
             border.setDashPattern([5, 5])
         painter.setPen(border)
