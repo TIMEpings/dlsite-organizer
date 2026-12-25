@@ -182,7 +182,9 @@ def test_history_restores_metadata_after_cover_eviction_without_downloading_agai
 
     class Provider:
         def fetch_work(self, workno: str) -> Work:
-            return Work(workno=workno, title=workno, cover_url=f"https://example.test/{workno}")
+            return Work(
+                workno=workno, title=f"作品 {workno}", cover_url=f"https://example.test/{workno}"
+            )
 
     class Covers(CoverService):
         def fetch_for_work(self, workno: str, url: str) -> bytes:
@@ -199,8 +201,11 @@ def test_history_restores_metadata_after_cover_eviction_without_downloading_agai
             wait_until(qapp, lambda: not page.is_busy())
             assert page._cover_content == images[code]
         assert covers.cached_cover_for(a) is None
+        assert f"{a} · 作品 {a}" in page.back_button.toolTip()
         page.back_button.click()
         assert page.workno_value.text() == a
+        assert a not in page.back_button.toolTip()
+        assert f"{b} · 作品 {b}" in page.forward_button.toolTip()
         assert page._cover_content is None and page.cover_label.text() == "暂无封面"
         page.forward_button.click()
         assert page._cover_content == images[b]

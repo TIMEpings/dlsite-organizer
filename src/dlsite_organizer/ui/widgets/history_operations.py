@@ -21,6 +21,7 @@ from dlsite_organizer.services.rename_history import (
     CurrentPathState,
     OperationPathObservations,
 )
+from dlsite_organizer.ui.formatting import elided_folder_name
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
 
 
@@ -265,10 +266,8 @@ class _OperationRowDelegate(QStyledItemDelegate):
             primary_font.setWeight(QFont.Weight.Medium)
             painter.setFont(primary_font)
             painter.setPen(text_color)
-            primary = option.fontMetrics.elidedText(
-                primary,
-                Qt.TextElideMode.ElideMiddle,
-                max(0, text_rect.width()),
+            primary = elided_folder_name(
+                primary, QFontMetricsF(primary_font), max(0, text_rect.width()),
             )
             painter.drawText(
                 QRectF(text_rect.left(), text_rect.top(), text_rect.width(), 22),

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QMessageBox, QWidget
 
 from dlsite_organizer.domain.organizer import RenamePlan
 from dlsite_organizer.domain.rename_execution import RenameTransaction, pending_undo_operations
+from dlsite_organizer.ui.formatting import elided_folder_name
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 
 
@@ -83,14 +84,16 @@ def _confirm_changes(
     # Keep the action buttons reachable on small screens, even for long paths.
     metrics = parent.fontMetrics()
     width = max(300, min(480, parent.screen().availableGeometry().width() // 2 - 72))
-    mode = Qt.TextElideMode.ElideMiddle
-    location = metrics.elidedText(str(root), mode, width - metrics.horizontalAdvance("位置　"))
+    location = metrics.elidedText(
+        str(root), Qt.TextElideMode.ElideMiddle, width - metrics.horizontalAdvance("位置　")
+    )
     show_details = len(changes) > 1 or str(root) != location
     shown: list[str] = []
     if len(changes) == 1:
         before, after, _ = changes[0]
         for label, name in (("当前", before), ("恢复" if undo else "改为", after)):
-            value = metrics.elidedText(name, mode, width - metrics.horizontalAdvance(label + "　"))
+            available = width - metrics.horizontalAdvance(label + "　")
+            value = elided_folder_name(name, metrics, available)
             show_details |= value != name
             shown.append(f"{label}　{value}")
     else:
@@ -100,8 +103,8 @@ def _confirm_changes(
             half = available // 2
             left = available - min(half, metrics.horizontalAdvance(after) + 1)
             right = available - min(half, metrics.horizontalAdvance(before) + 1)
-            source = metrics.elidedText(before, mode, left)
-            target = metrics.elidedText(after, mode, right)
+            source = elided_folder_name(before, metrics, left)
+            target = elided_folder_name(after, metrics, right)
             shown.append(f"{source}  →  {target}")
         if len(changes) > 3:
             shown.append(f"另有 {len(changes) - 3} 项")

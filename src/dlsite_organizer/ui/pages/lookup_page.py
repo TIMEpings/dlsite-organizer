@@ -160,6 +160,7 @@ class LookupPage(QWidget):
         self.refresh_button.setShortcut("F5")
 
         self._build_ui()
+        self._update_history_buttons()
         self._focus_watch_timer = QTimer(self)
         self._focus_watch_timer.setInterval(50)
         self._focus_watch_timer.timeout.connect(self._track_busy_focus)
@@ -401,10 +402,8 @@ class LookupPage(QWidget):
         button.setObjectName("lookupHistoryButton")
         button.setIcon(self.style().standardIcon(icon))
         button.setFixedSize(36, 36)
-        button.setToolTip(name + ("  Alt+←" if offset < 0 else "  Alt+→"))
         button.setAccessibleName(name)
         set_button_role(button, ButtonRole.SECONDARY)
-        button.setEnabled(False)
         button.clicked.connect(lambda: self._navigate_history(offset))
         arrow = "Left" if offset < 0 else "Right"
         shortcut = QShortcut(QKeySequence(f"Alt+{arrow}"), self)
@@ -430,8 +429,17 @@ class LookupPage(QWidget):
 
     def _update_history_buttons(self) -> None:
         focused = QApplication.focusWidget()
-        self.back_button.setEnabled(self._history_index > 0)
-        self.forward_button.setEnabled(self._history_index + 1 < len(self._history))
+        for button, offset, arrow in ((self.back_button, -1, "←"), (self.forward_button, 1, "→")):
+            target = self._history_index + offset
+            available = 0 <= target < len(self._history)
+            button.setEnabled(available)
+            hint = f"{button.accessibleName()}  Alt+{arrow}"
+            destination = ""
+            if available:
+                work = self._history[target].result.work
+                destination = f"{work.workno} · {work.title}"
+            button.setAccessibleDescription(destination)
+            button.setToolTip(f"{hint}\n{destination}" if destination else hint)
         if focused in (self.back_button, self.forward_button) and not focused.isEnabled():
             self.code_input.setFocus(Qt.FocusReason.OtherFocusReason)
 

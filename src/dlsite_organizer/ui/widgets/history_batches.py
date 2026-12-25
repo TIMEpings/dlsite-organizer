@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from dlsite_organizer.domain.rename_execution import RenameTransactionSummary, TransactionStatus
-from dlsite_organizer.ui.formatting import batch_title, local_wall_time
+from dlsite_organizer.ui.formatting import batch_title, elided_folder_name, local_wall_time
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
 
 
@@ -202,7 +202,7 @@ class _HistoryMasterDelegate(QStyledItemDelegate):
         suffix = batch_title("", index.data(HistoryBatchList.COUNT_ROLE))
         metrics = QFontMetricsF(font)
         room = left - 6 - top.left() - metrics.horizontalAdvance(suffix)
-        name = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, max(0.0, room))
+        name = elided_folder_name(name, metrics, max(0, int(room)))
         painter.drawText(top, left_aligned, name + suffix)
 
         font.setWeight(QFont.Weight.Normal)

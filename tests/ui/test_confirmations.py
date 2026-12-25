@@ -14,6 +14,7 @@ from dlsite_organizer.domain.rename_execution import (
     UndoStatus,
 )
 from dlsite_organizer.ui.confirmations import confirm_action, confirm_rename, confirm_undo
+from dlsite_organizer.ui.formatting import elided_folder_name
 
 
 def test_rename_requires_an_explicit_choice(qapp: QApplication) -> None:
@@ -45,6 +46,15 @@ def test_rename_requires_an_explicit_choice(qapp: QApplication) -> None:
         )
         assert confirmed is (key is None)
     assert observed == [(context, details, "重命名")] * 3
+
+
+def test_narrow_folder_labels_keep_the_complete_work_number(qapp):
+    metrics = QWidget().fontMetrics()
+    code = "RJ01142500"
+    width = metrics.horizontalAdvance(f"[{code}] ... 特")
+    for name in (f"[{code}]" + "作品" * 20, "作品" * 20 + f" [{code}]"):
+        shown = elided_folder_name(name, metrics, width)
+        assert code in shown and metrics.horizontalAdvance(shown) <= width
 
 
 def test_confirmation_names_checked_folders_and_keeps_complete_details(qapp, monkeypatch):
