@@ -101,7 +101,11 @@ class LightweightWindow(QMainWindow):
         # keeps the operation list and action row usable on resize.
         minimum_height = self.minimumSizeHint().height()
         self.setMinimumSize(460, max(280, minimum_height))
-        self.resize(540, max(310, minimum_height))
+        preferred = QSize(540, max(310, minimum_height))
+        if self._native_chrome is not None:
+            self._native_chrome.set_initial_size(preferred)
+        else:
+            self.resize(preferred)
         self.drop_zone.paths_dropped.connect(self._handle_drop)
         self.undo_button.clicked.connect(self.undo_recent)
         self.settings_button.clicked.connect(self.settings_requested.emit)

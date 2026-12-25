@@ -33,7 +33,7 @@ $py = ".\.venv\Scripts\python.exe"
 | 修改点 | 从这里开始 |
 | --- | --- |
 | 设置布局、实时预览 | `tests/ui/test_settings_page.py` |
-| 窗口缩放、首次悬停 | `tests/ui/test_main_window.py`、`tests/ui/test_theme.py` |
+| 启动尺寸、窗口缩放、首次悬停 | `tests/ui/test_window_startup.py`、`tests/ui/test_main_window.py`、`tests/ui/test_theme.py` |
 | 改名确认、撤销范围和历史标题 | `tests/ui/test_confirmations.py`、`tests/ui/test_rename_history_page.py` |
 | 查询、复制与导航 | `tests/ui/test_lookup_page.py`、`tests/ui/test_name_copy.py` |
 | 语言版本、特典搜索 | `tests/ui/test_translation_lookup.py`、`tests/ui/test_bonus_lookup.py` |
@@ -47,7 +47,7 @@ $py = ".\.venv\Scripts\python.exe"
 & $py -m pytest tests/services -k "undo or rename" -q
 ```
 
-涉及字号、间距或自绘控件时，用实际窗口核对中文和日文的长标题、焦点、最小窗口与系统缩放。也可以临时设置 `QT_SCALE_FACTOR=1.5` 复查布局。默认 UI 测试使用 Qt 离屏平台。
+涉及字号、间距或自绘控件时，用实际窗口核对中文和日文的长标题、焦点、最小窗口与系统缩放。也可以临时设置 `QT_SCALE_FACTOR=1.5` 复查布局。UI 测试默认使用 Qt 离屏平台。启动尺寸测试在独立进程里使用 Windows 原生窗口，检查隐藏的另一种模式在处理首轮系统消息后是否仍保留预期尺寸。
 
 ### 完整离线检查
 

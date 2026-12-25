@@ -15,7 +15,7 @@ from ctypes import wintypes
 from enum import IntEnum
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QPoint, QRect
+from PySide6.QtCore import QPoint, QRect, QSize
 from PySide6.QtWidgets import QApplication, QWidget
 
 if TYPE_CHECKING:
@@ -213,6 +213,18 @@ class WindowsChrome:
             0,
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         )
+
+    def set_initial_size(self, preferred: QSize) -> None:
+        """Center the client area once, before either mode enters the event loop."""
+        area = self.window.screen().availableGeometry()
+        size = preferred.boundedTo(area.size() - QSize(24, 24))
+        bounds = QRect(QPoint(), size.expandedTo(self.window.minimumSize()))
+        bounds.moveCenter(area.center())
+        self.window.setGeometry(bounds)
+        # attach() already created an HWND. A hidden QWidget defers its resize
+        # until show(), so the old native frame size can otherwise be delivered
+        # back to the inactive mode first. QWindow uses the same logical units.
+        self.window.windowHandle().setGeometry(self.window.geometry())
 
     def hit_test(self, hwnd: int, x: int, y: int) -> Hit:
         rect = wintypes.RECT()
