@@ -189,6 +189,7 @@ def test_workspace_drop_routes_to_existing_append(qapp, tmp_path, region):
                                 Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
         QCoreApplication.sendEvent(target, enter)
         assert enter.isAccepted() and page.drop_overlay.isVisible()
+        assert page.drop_overlay.geometry().contains(page.review_scroll.geometry())
         leave = QDragLeaveEvent()
         QCoreApplication.sendEvent(target, leave)
         assert not page.drop_overlay.isVisible()

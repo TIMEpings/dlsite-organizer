@@ -13,7 +13,6 @@ from PySide6.QtCore import (
     QItemSelectionModel,
     QModelIndex,
     QPoint,
-    QRect,
     QSize,
     Qt,
     QThread,
@@ -89,7 +88,6 @@ from dlsite_organizer.ui.theme.icons import (
 from dlsite_organizer.ui.theme.stylesheet import set_button_role
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, ButtonRole, Geometry
 from dlsite_organizer.ui.widgets.compact_drop_area import CompactDirectoryDropArea
-from dlsite_organizer.ui.widgets.drop_zone import local_directory_paths
 from dlsite_organizer.ui.widgets.elided_label import ElidedLabel
 from dlsite_organizer.ui.widgets.illustration import Illustration
 from dlsite_organizer.ui.widgets.organizer_review import (
@@ -1708,35 +1706,43 @@ class OrganizerPage(QWidget):
 
     def _install_workspace_drop_routing(self) -> None:
         """One event owner across Organizer children and scroll viewports."""
-        self.drop_overlay = QLabel(self)
+        self.drop_overlay = QFrame(self)
         self.drop_overlay.setObjectName("organizerDropOverlay")
-        self.drop_overlay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.drop_overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.drop_overlay.setStyleSheet(f"""
-            QLabel#organizerDropOverlay {{
-              background: rgba(221, 244, 241, 230);
-              color: {LIGHT_COLORS.text_primary};
-              border: 1px solid {LIGHT_COLORS.focus};
-              border-radius: 7px;
-              font-weight: 600;
+            QFrame#organizerDropOverlay {{
+              background: qlineargradient(x1:0, y1:0, x2:1, y2:0.8,
+                stop:0 {LIGHT_COLORS.navigation_background}, stop:0.55 {LIGHT_COLORS.surface},
+                stop:1 {LIGHT_COLORS.preview});
+              border: 2px solid {LIGHT_COLORS.accent};
+              border-radius: 12px;
             }}
         """)
+        column = QVBoxLayout(self.drop_overlay)
+        column.addStretch()
+        column.addWidget(Illustration("folder", width=150), 0, Qt.AlignmentFlag.AlignHCenter)
+        self._drop_message = QLabel()
+        self._drop_message.setObjectName("emptyTitle")
+        column.addWidget(self._drop_message, 0, Qt.AlignmentFlag.AlignHCenter)
+        column.addStretch()
         self.drop_overlay.hide()
         for target in (self, *self.findChildren(QWidget)):
-            if target is self.drop_overlay:
+            if target is self.drop_overlay or self.drop_overlay.isAncestorOf(target):
                 continue
             target.setAcceptDrops(True)
             target.installEventFilter(self)
 
     def _show_drop_overlay(self, active: bool) -> None:
+        if active == (not self.drop_overlay.isHidden()):
+            return
         if active:
-            self.drop_overlay.setText(
-                "松开以追加到当前预览" if self.state.plans else "松开以添加作品目录"
+            self._drop_message.setText(
+                "松开以追加到当前预览" if self.state.plans else "松开以生成重命名预览"
             )
-            top = self.page_header.geometry().bottom() + 12
-            self.drop_overlay.setGeometry(QRect(
-                24, top, max(0, self.width() - 48), max(0, self.height() - top - 18),
-            ))
+            bounds = self.review_scroll.geometry()
+            if self.footer.isVisible() and self.footer.height():
+                bounds = bounds.united(self.footer.geometry())
+            self.drop_overlay.setGeometry(bounds)
             self.drop_overlay.raise_()
         self.drop_overlay.setVisible(active)
 
@@ -1749,22 +1755,27 @@ class OrganizerPage(QWidget):
             return True
         if hasattr(self, "drop_overlay"):
             if kind in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
-                paths = local_directory_paths(event.mimeData())
-                accepted = bool(paths) and not self.is_busy()
-                self._show_drop_overlay(accepted and kind != QEvent.Type.Drop)
-                if accepted:
-                    event.acceptProposedAction()
-                    if kind == QEvent.Type.Drop:
-                        self._handle_drop_paths(paths)
-                else:
+                if self.is_busy():
+                    self.drop_zone.cancel_drag()
+                    self._show_drop_overlay(False)
                     event.ignore()
+                elif kind == QEvent.Type.Drop:
+                    self._show_drop_overlay(False)
+                    self.drop_zone.dropEvent(event)
+                else:
+                    if kind == QEvent.Type.DragEnter:
+                        self.drop_zone.dragEnterEvent(event)
+                    else:
+                        self.drop_zone.dragMoveEvent(event)
+                    self._show_drop_overlay(event.isAccepted())
                 return True
             if kind == QEvent.Type.DragLeave:
                 self._show_drop_overlay(False)
-                event.accept()
+                self.drop_zone.dragLeaveEvent(event)
                 return True
             if kind == QEvent.Type.Hide and watched is self:
                 self._show_drop_overlay(False)
+                self.drop_zone.cancel_drag()
         if hasattr(self, "table") and watched is self.table.viewport() and event.type() in (
             QEvent.Type.Resize, QEvent.Type.Show,
         ):

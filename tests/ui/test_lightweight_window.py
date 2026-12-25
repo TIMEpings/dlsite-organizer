@@ -187,6 +187,37 @@ def test_drop_zone_accepts_directory_drag_and_emits_paths(
     zone.close()
 
 
+def test_drag_rechecks_folders_at_release_without_reading_the_disk_on_every_move(qapp, tmp_path):
+    from unittest.mock import patch
+
+    from PySide6.QtGui import QDragMoveEvent
+
+    folder = tmp_path / "RJ01609020"
+    folder.mkdir()
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(folder))])
+    args = Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    zone = UnifiedDropZone("title", "detail")
+    captured = []
+    zone.paths_dropped.connect(captured.append)
+    try:
+        with patch("dlsite_organizer.ui.widgets.drop_zone.local_directory_paths",
+                   wraps=local_directory_paths) as check:
+            zone.dragEnterEvent(QDragEnterEvent(QPoint(1, 1), *args))
+            for x in range(2, 12):
+                move = QDragMoveEvent(QPoint(x, 1), *args)
+                zone.dragMoveEvent(move)
+                assert move.isAccepted()
+            assert check.call_count == 1
+            folder.rename(tmp_path / "moved")
+            drop = QDropEvent(QPointF(12, 1), *args)
+            zone.dropEvent(drop)
+            assert check.call_count == 2
+            assert not drop.isAccepted() and not captured
+    finally:
+        zone.close()
+
+
 def test_recent_operation_list_elides_long_text_and_delegates_drag_events(
     qapp: QApplication, tmp_path: Path
 ) -> None:

@@ -39,6 +39,7 @@ class DirectoryDropZone(QFrame):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._accepted_drag: QMimeData | None = None
         self.setAcceptDrops(True)
         self.setProperty("dragActive", False)
 
@@ -48,7 +49,9 @@ class DirectoryDropZone(QFrame):
             self.update()
 
     def _accept_drag(self, event: QDragMoveEvent) -> None:
-        valid = self.acceptDrops() and bool(local_directory_paths(event.mimeData()))
+        mime = event.mimeData()
+        valid = self.acceptDrops() and bool(local_directory_paths(mime))
+        self._accepted_drag = mime if valid else None
         self._set_highlight(valid)
         if valid:
             event.acceptProposedAction()
@@ -59,15 +62,25 @@ class DirectoryDropZone(QFrame):
         self._accept_drag(event)
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:
+        # Moving the pointer over an accepted drag shouldn't hit every directory
+        # on disk again. Never use this shortcut to authorize the actual drop.
+        if (self.acceptDrops() and self._accepted_drag is not None
+                and self._accepted_drag is event.mimeData()):
+            event.acceptProposedAction()
+            return
         self._accept_drag(event)
 
-    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:
+    def cancel_drag(self) -> None:
+        self._accepted_drag = None
         self._set_highlight(False)
+
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:
+        self.cancel_drag()
         event.accept()
 
     def dropEvent(self, event: QDropEvent) -> None:
         paths = local_directory_paths(event.mimeData()) if self.acceptDrops() else ()
-        self._set_highlight(False)
+        self.cancel_drag()
         if not paths:
             event.ignore()
             return
@@ -186,7 +199,7 @@ class UnifiedDropZone(DirectoryDropZone):
     def set_drop_enabled(self, enabled: bool, *, busy: bool = False) -> None:
         self._busy = busy
         self.setAcceptDrops(enabled)
-        self._set_highlight(False)
+        self.cancel_drag()
 
     def _accept_drag(self, event: QDragMoveEvent) -> None:
         super()._accept_drag(event)
