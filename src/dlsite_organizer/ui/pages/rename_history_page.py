@@ -53,6 +53,7 @@ from dlsite_organizer.services.rename_history import (
 from dlsite_organizer.ui.formatting import local_datetime, local_wall_time
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Geometry
+from dlsite_organizer.ui.tooltips import wrap_long_tooltips
 from dlsite_organizer.ui.widgets.history_batches import HistoryBatchList, transaction_status_text
 from dlsite_organizer.ui.widgets.history_operations import (
     HistoryOperationsTable,
@@ -1013,6 +1014,7 @@ class _ElidedPathLabel(QLabel):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.full_path = ""
+        wrap_long_tooltips(self)
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)

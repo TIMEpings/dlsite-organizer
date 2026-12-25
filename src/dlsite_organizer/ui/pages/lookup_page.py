@@ -63,6 +63,7 @@ from dlsite_organizer.services.translation_discovery import TranslationListings
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 from dlsite_organizer.ui.theme.icons import navigation_icon
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Geometry, Spacing
+from dlsite_organizer.ui.tooltips import wrap_long_tooltips
 from dlsite_organizer.ui.widgets.bonus_campaign import CampaignRow
 from dlsite_organizer.ui.widgets.bonus_range_slider import SLIDER_MAX_END, BonusRangeSlider
 from dlsite_organizer.ui.widgets.bonus_review import BonusReviewRow
@@ -400,6 +401,7 @@ class LookupPage(QWidget):
     ) -> QPushButton:
         button = QPushButton()
         button.setObjectName("lookupHistoryButton")
+        wrap_long_tooltips(button)
         button.setIcon(self.style().standardIcon(icon))
         button.setFixedSize(36, 36)
         button.setAccessibleName(name)

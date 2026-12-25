@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from dlsite_organizer.app.branding import load_branding_pixmap
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Artwork
+from dlsite_organizer.ui.tooltips import ItemToolTipDelegate
 
 
 class DirectoryDropZone(QFrame):
@@ -95,6 +96,7 @@ class RecentOperationList(QListWidget):
         super().__init__(drop_surface)
         self._drop_surface = drop_surface
         self.setObjectName("quickOperationList")
+        self.setItemDelegate(ItemToolTipDelegate(self))
         self.setAccessibleName("最近操作")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)

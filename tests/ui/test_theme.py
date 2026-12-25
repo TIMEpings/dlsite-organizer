@@ -82,3 +82,41 @@ def test_first_tooltip_is_visible_without_another_mouse_event(qapp: QApplication
         qapp.setEffectEnabled(Qt.UIEffect.UI_General, effects)
         QToolTip.hideText()
         button.close()
+
+
+def test_long_path_tooltips_fit_without_changing_the_path(qapp: QApplication) -> None:
+    from dlsite_organizer.ui.widgets.drop_zone import DirectoryDropZone, RecentOperationList
+    from dlsite_organizer.ui.widgets.path_display import PathDisplay
+
+    path = "H:\\ready\\[RJ01142500]🐹" + "longname" * 28 + "期限特典"
+    display = PathDisplay()
+    display.set_path(path)
+    zone = DirectoryDropZone()
+    operations = RecentOperationList(zone)
+    outcome = f"已恢复\n{path}"
+    item = operations.add_full_text(outcome)
+    display.show()
+    zone.show()
+    try:
+        qapp.processEvents()
+        for widget, pos, original in (
+            (display.path_input, display.path_input.rect().center(), path),
+            (operations.viewport(), operations.visualItemRect(item).center(), outcome),
+        ):
+            event = QHelpEvent(QEvent.Type.ToolTip, pos, widget.mapToGlobal(pos))
+            qapp.sendEvent(widget, event)
+            qapp.processEvents()
+            tip = next(
+                w for w in qapp.topLevelWidgets()
+                if w.windowType() == Qt.WindowType.ToolTip and w.isVisible()
+            )
+            assert QToolTip.text().replace("\n", "") == original.replace("\n", "")
+            assert QToolTip.text().count("\n") > original.count("\n")
+            assert tip.width() <= widget.screen().availableGeometry().width()
+            QToolTip.hideText()
+        assert display.text() == display.path_input.toolTip() == path
+        assert item.toolTip() == item.data(Qt.ItemDataRole.UserRole) == outcome
+    finally:
+        QToolTip.hideText()
+        display.close()
+        zone.close()

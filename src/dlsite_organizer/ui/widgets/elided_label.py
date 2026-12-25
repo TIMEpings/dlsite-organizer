@@ -4,12 +4,15 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QLabel, QSizePolicy
 
+from dlsite_organizer.ui.tooltips import wrap_long_tooltips
+
 
 class ElidedLabel(QLabel):
     """One line of secondary context, with full text accessible on hover and to AT."""
 
     def __init__(self, text: str = "") -> None:
         super().__init__(text)
+        wrap_long_tooltips(self)
         self.setTextFormat(Qt.TextFormat.PlainText)
         self._extra_tooltip = ""
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)

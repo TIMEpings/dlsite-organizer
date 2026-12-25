@@ -9,12 +9,12 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QStyle,
-    QStyledItemDelegate,
 )
 
 from dlsite_organizer.domain.rename_execution import RenameTransactionSummary, TransactionStatus
 from dlsite_organizer.ui.formatting import batch_title, elided_folder_name, local_wall_time
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
+from dlsite_organizer.ui.tooltips import ItemToolTipDelegate
 
 
 class HistoryBatchList(QListWidget):
@@ -161,7 +161,7 @@ def _paint_master_status_mark(painter, rect: QRectF, shape: str, color: str) -> 
     painter.restore()
 
 
-class _HistoryMasterDelegate(QStyledItemDelegate):
+class _HistoryMasterDelegate(ItemToolTipDelegate):
     """Prefer the folder and outcome, with a single line for time and location."""
 
     def paint(self, painter, option, index) -> None:

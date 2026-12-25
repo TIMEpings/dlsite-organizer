@@ -7,9 +7,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QStyle,
-    QStyledItemDelegate,
     QStyleOptionViewItem,
-    QToolTip,
 )
 
 from dlsite_organizer.domain.organizer import RenamePlan, RenamePlanStatus
@@ -17,6 +15,7 @@ from dlsite_organizer.ui.models.organizer_preview_model import (
     OrganizerPreviewModel,
 )
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
+from dlsite_organizer.ui.tooltips import ItemToolTipDelegate
 
 
 def paint_status_mark(painter: QPainter, rect: QRect, kind: str, color: QColor) -> None:
@@ -57,7 +56,7 @@ def paint_item_background(painter: QPainter, option: QStyleOptionViewItem) -> No
                       item_option.widget)
 
 
-class OrganizerTextDelegate(QStyledItemDelegate):
+class OrganizerTextDelegate(ItemToolTipDelegate):
     """Only the hovered cell is measured; full text appears only when elided."""
 
     def tooltip_text(self, option: QStyleOptionViewItem, index) -> str | None:
@@ -68,16 +67,6 @@ class OrganizerTextDelegate(QStyledItemDelegate):
         if QFontMetrics(item.font).horizontalAdvance(item.text) > max(0, rect.width()):
             return index.data(Qt.ItemDataRole.ToolTipRole)
         return None
-
-    def helpEvent(self, event, view, option, index) -> bool:
-        if event.type() != QEvent.Type.ToolTip:
-            return super().helpEvent(event, view, option, index)
-        text = self.tooltip_text(option, index)
-        if text:
-            QToolTip.showText(event.globalPos(), text, view.viewport(), option.rect)
-        else:
-            QToolTip.hideText()
-        return True
 
 
 class OrganizerCheckDelegate(OrganizerTextDelegate):

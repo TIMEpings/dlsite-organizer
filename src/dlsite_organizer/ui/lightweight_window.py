@@ -47,6 +47,7 @@ from dlsite_organizer.ui.theme import apply_light_theme, light_stylesheet
 from dlsite_organizer.ui.theme.icons import lightweight_action_icon
 from dlsite_organizer.ui.theme.palette import use_custom_focus_border
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
+from dlsite_organizer.ui.tooltips import wrap_long_tooltips
 from dlsite_organizer.ui.widgets.drop_zone import UnifiedDropZone
 from dlsite_organizer.ui.widgets.title_bar import TitleBar
 from dlsite_organizer.ui.windows.native_chrome import WindowsChrome
@@ -146,6 +147,7 @@ class LightweightWindow(QMainWindow):
 
         actions = QHBoxLayout()
         self.undo_button = self._action_button("undo", "撤销最近一次")
+        wrap_long_tooltips(self.undo_button)
         self.settings_button = self._action_button("settings", "设置")
         self.full_mode_button = self._action_button("full", "切换到完整模式")
         self.undo_button.setText("撤销上次")

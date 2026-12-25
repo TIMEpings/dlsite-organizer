@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QSizePolicy,
     QStyle,
-    QStyledItemDelegate,
     QTableView,
     QWidget,
 )
@@ -23,6 +22,7 @@ from dlsite_organizer.services.rename_history import (
 )
 from dlsite_organizer.ui.formatting import elided_folder_name
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
+from dlsite_organizer.ui.tooltips import ItemToolTipDelegate
 
 
 class HistoryOperationsTable(QTableView):
@@ -239,7 +239,7 @@ class _OperationTableModel(QAbstractTableModel):
             )
 
 
-class _OperationRowDelegate(QStyledItemDelegate):
+class _OperationRowDelegate(ItemToolTipDelegate):
     """Paint readable palette-aware row selection and elide overview paths."""
 
     def paint(self, painter, option, index) -> None:

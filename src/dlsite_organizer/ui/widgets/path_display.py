@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, 
 
 from dlsite_organizer.ui.theme.stylesheet import set_button_role
 from dlsite_organizer.ui.theme.tokens import ButtonRole
+from dlsite_organizer.ui.tooltips import wrap_long_tooltips
 
 
 class PathDisplay(QWidget):
@@ -27,6 +28,7 @@ class PathDisplay(QWidget):
         layout.setSpacing(5)
 
         self.path_input = QLineEdit(self)
+        wrap_long_tooltips(self.path_input)
         self.path_input.setReadOnly(True)
         self.path_input.setClearButtonEnabled(False)
         self.path_input.setObjectName("pathDisplayInput")
