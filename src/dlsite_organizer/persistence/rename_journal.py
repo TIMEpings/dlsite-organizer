@@ -657,15 +657,18 @@ def _latest_undoable():
     # Match history's tie-breaker. Older journals have a NULL undo_state,
     # which NOT IN alone would silently omit.
     header = RenameTransactionRecord
+    eligible = (
+        TransactionStatus.COMPLETED.value,
+        TransactionStatus.PARTIAL.value,
+        TransactionStatus.UNDO_PARTIAL.value,
+    )
     pending = select(1).where(*_pending_operations(header.id)).exists()
     return (
         select(header)
         .where(
-            header.status.in_((
-                TransactionStatus.COMPLETED.value,
-                TransactionStatus.PARTIAL.value,
-                TransactionStatus.UNDO_PARTIAL.value,
-            )),
+            # Completed batches are common. Prefer reading newest first and
+            # stopping at the first match over sorting all matching statuses.
+            func.likely(header.status.in_(eligible)),
             or_(header.undo_state.is_(None), header.undo_state.not_in(_UNRESOLVED_UNDO_STATES)),
             pending,
         )

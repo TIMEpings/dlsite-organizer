@@ -121,6 +121,11 @@ class Database:
                 "CREATE INDEX IF NOT EXISTS ix_rename_operations_undoable "
                 "ON rename_operations (transaction_id, status, undo_status)"
             ))
+            # Both history and undo read newest first, using id to break ties.
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_rename_transactions_recent "
+                "ON rename_transactions (created_at, id)"
+            ))
         self._initialized = True
 
     def initialize_metadata(self) -> None:
