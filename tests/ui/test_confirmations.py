@@ -116,5 +116,6 @@ def test_undo_shows_only_remaining_successes_in_reverse_order(qapp, monkeypatch)
     title, shown, details = seen.pop()
     assert "2 个" in title
     assert shown.startswith("new-2  →  old-2\nnew-1  →  old-1")
+    assert "旧记录只能核对路径" in shown
     assert "new-2 → old-2\nnew-1 → old-1" in details
     assert "new-3" not in shown + details and "new-4" not in shown + details

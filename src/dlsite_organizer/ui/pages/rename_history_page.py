@@ -1,4 +1,4 @@
-"""Read-only transaction history and recovery inspection page."""
+"""Inspect journal history and request confirmed actions on the selected batch."""
 
 from __future__ import annotations
 
@@ -38,9 +38,11 @@ from PySide6.QtWidgets import (
 
 from dlsite_organizer.domain.rename_execution import (
     ExecutionStatus,
+    RenameExecutionResult,
     RenameOperation,
     RenameTransaction,
     TransactionStatus,
+    UndoResult,
     UndoStatus,
     UndoTransactionState,
 )
@@ -50,6 +52,7 @@ from dlsite_organizer.services.rename_history import (
     OperationPathObservations,
     RenameHistoryService,
 )
+from dlsite_organizer.ui.confirmations import confirm_reapply, confirm_undo
 from dlsite_organizer.ui.formatting import local_datetime, local_wall_time
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Geometry
@@ -75,9 +78,16 @@ class RenameHistoryPage(QWidget):
         self,
         history_service: RenameHistoryService | None,
         parent: QWidget | None = None,
+        *,
+        run_undo: Callable[[RenameTransaction], bool] | None = None,
+        run_reapply: Callable[[RenameTransaction], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self._history_service = history_service
+        self._run_undo = run_undo
+        self._run_reapply = run_reapply
+        self._organizer_busy = False
+        self._running = False
         self._inspection: PathInspection | None = None
         self._offset = 0
         self._selected_id: str | None = None
@@ -90,6 +100,7 @@ class RenameHistoryPage(QWidget):
             self._operation_selection_changed
         )
         self.refresh_button.clicked.connect(self.refresh_history)
+        self.action_button.clicked.connect(self._confirm_action)
         self.newer_button.clicked.connect(self._show_newer_page)
         self.older_button.clicked.connect(self._show_older_page)
         self.observe_button.clicked.connect(self.refresh_observations)
@@ -107,10 +118,14 @@ class RenameHistoryPage(QWidget):
         set_button_role(self.quick_failures_button, ButtonRole.SECONDARY)
         self.quick_failures_button.setToolTip("本次启动后最近 10 次失败的快速重命名")
         self.quick_failures_button.hide()
+        self.action_button = QPushButton()
+        set_button_role(self.action_button, ButtonRole.PRIMARY)
+        self.action_button.hide()
         actions = QWidget()
         row = QHBoxLayout(actions)
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(self.quick_failures_button)
+        row.addWidget(self.action_button)
         row.addWidget(self.refresh_button)
         layout.addWidget(PageHeader("重命名历史", secondary_action=actions))
 
@@ -142,7 +157,8 @@ class RenameHistoryPage(QWidget):
         content.setStretchFactor(1, 1)
         content.setSizes([242, 860])
         layout.addWidget(content, 1)
-        self.setTabOrder(self.quick_failures_button, self.refresh_button)
+        self.setTabOrder(self.quick_failures_button, self.action_button)
+        self.setTabOrder(self.action_button, self.refresh_button)
         self.setTabOrder(self.refresh_button, self.transaction_list)
         self.setTabOrder(self.older_button, self.copy_root_path_button)
         self.setTabOrder(self.copy_root_path_button, self.observe_button)
@@ -391,6 +407,71 @@ class RenameHistoryPage(QWidget):
         parent_layout.addWidget(group)
         return value
 
+    def _update_action(self, transaction: RenameTransaction) -> None:
+        if self._run_undo and (count := transaction.undoable_count):
+            partial = any(op.undo_status is UndoStatus.SUCCESS for op in transaction.operations)
+            label = "继续撤销" if partial else "撤销本批"
+            hint = "将本批尚未撤销的文件夹恢复为原名"
+        elif self._run_reapply and (count := len(transaction.reapply_operations)):
+            label = "重新应用"
+            hint = "使用这条记录中的目标名，生成新批次"
+        else:
+            self.action_button.hide()
+            return
+        self.action_button.setText(f"{label}（{count} 项）")
+        self.action_button.setToolTip(hint)
+        self.action_button.setEnabled(not self._organizer_busy)
+        self.action_button.show()
+
+    @Slot(bool)
+    def set_organizer_busy(self, busy: bool) -> None:
+        self._organizer_busy = busy
+        self.action_button.setEnabled(not busy and not self._running)
+
+    @Slot()
+    def _confirm_action(self) -> None:
+        transaction = self._selected_transaction
+        if (transaction is None or self.action_button.isHidden()
+                or not self.action_button.isEnabled()):
+            return
+        undo = bool(transaction.undoable_count)
+        confirm = confirm_undo if undo else confirm_reapply
+        run = self._run_undo if undo else self._run_reapply
+        if run is None or not confirm(self, transaction):
+            return
+        # The modal dialog can process a selection change or a journal refresh.
+        if (self._selected_transaction != transaction or self.action_button.isHidden()
+                or not self.action_button.isEnabled() or not run(transaction)):
+            return
+        self._running = True
+        self.master.setEnabled(False)
+        self.refresh_button.setEnabled(False)
+        self.cancel_inspection()
+        self.observe_button.setEnabled(False)
+        self.query_status_label.hide()
+        self.action_button.setText("正在撤销…" if undo else "正在应用…")
+
+    @Slot(object)
+    def finish_action(self, result: RenameExecutionResult | UndoResult | str) -> None:
+        """Coalesce intermediate journal writes and keep the confirmed batch selected."""
+        if not self._running:
+            return
+        self._running = False
+        self.master.setEnabled(True)
+        self.refresh_button.setEnabled(True)
+        if isinstance(result, RenameExecutionResult) and result.transaction_id:
+            self.open_transaction(result.transaction_id)
+        else:
+            self.refresh_history()
+        message = result if isinstance(result, str) else result.error
+        if message and self._selected_transaction and self.query_status_label.isHidden():
+            self.query_status_label.setText(_short_error(message))
+            self.query_status_label.show()
+            self.detail_scroll.verticalScrollBar().setValue(0)
+            row = _problem_row(self._selected_transaction)
+            if row is not None:
+                self.operations_table.selectRow(row)
+
     def refresh_history(self) -> None:
         """Reload the visible journal page while keeping a still-valid selection."""
         self._load_page(self._offset, self._selected_id)
@@ -409,6 +490,8 @@ class RenameHistoryPage(QWidget):
     def _load_page(
         self, offset: int, preserved_id: str | None = None, *, explicit: bool = False
     ) -> None:
+        if self._running:
+            return
         if self._history_service is None:
             self.page_label.setText("无法加载")
             self._show_empty_detail("历史暂不可用", "暂时无法读取重命名记录。")
@@ -425,6 +508,7 @@ class RenameHistoryPage(QWidget):
             else:
                 self.query_status_label.setText(f"无法读取重命名历史：{_short_error(str(exc))}")
                 self.query_status_label.show()
+                self.action_button.hide()
                 if not self.checking_paths() and not self.observe_button.isEnabled():
                     self.refresh_observations()
             return
@@ -503,7 +587,7 @@ class RenameHistoryPage(QWidget):
     def refresh_observations(self) -> None:
         """Keep journal facts and row selection usable while checking slow drives."""
         transaction = self._selected_transaction
-        if transaction is None or self._history_service is None:
+        if transaction is None or self._history_service is None or self._running:
             return
         self.cancel_inspection()
         request = PathInspection(self._history_service, transaction)
@@ -623,6 +707,7 @@ class RenameHistoryPage(QWidget):
             previous_sequence = previous_operation.sequence if previous_operation else None
         self._selected_id = transaction.transaction_id
         self._selected_transaction = transaction
+        self._update_action(transaction)
         self.query_status_label.clear()
         self.query_status_label.hide()
         self.empty_state.hide()
@@ -659,7 +744,9 @@ class RenameHistoryPage(QWidget):
             if operation.status is ExecutionStatus.SUCCESS or (
                 operation.undo_status is not UndoStatus.PENDING
             ):
-                undo[operation.undo_status] += 1
+                undo[operation.display_undo_status] += 1
+        if undo[UndoStatus.CONFLICT] and transaction.display_status is TransactionStatus.COMPLETED:
+            self.detail_heading.setText("撤销受阻")
         outcomes = " · ".join(
             f"{count} 项{execution_text(status)}" for status, count in forward.items()
         )
@@ -858,6 +945,7 @@ class RenameHistoryPage(QWidget):
         self.observe_button.setEnabled(False)
         self._selected_id = None
         self._selected_transaction = None
+        self.action_button.hide()
         self.master.setVisible(bool(self.transaction_list.count()))
         self.organize_button.setVisible(show_action)
         self.query_status_label.clear()
@@ -970,7 +1058,7 @@ def _problem_row(transaction: RenameTransaction) -> int | None:
             if op.sequence == transaction.recovery_sequence:
                 return row
     for row, op in enumerate(transaction.operations):
-        if op.undo_status in {UndoStatus.CONFLICT, UndoStatus.FAILED}:
+        if op.display_undo_status in {UndoStatus.CONFLICT, UndoStatus.FAILED}:
             return row
     for row, op in enumerate(transaction.operations):
         if op.status in {

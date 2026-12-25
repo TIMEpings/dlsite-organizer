@@ -46,6 +46,7 @@ from dlsite_organizer.domain.organizer import (
 )
 from dlsite_organizer.domain.rename_execution import (
     RenameExecutionResult,
+    RenameTransaction,
     TransactionStatus,
     UndoResult,
     UndoStatus,
@@ -109,6 +110,8 @@ class OrganizerPage(QWidget):
 
     view_transaction_requested = Signal(str)
     lookup_requested = Signal(str)
+    busy_changed = Signal(bool)
+    action_result = Signal(object)
 
     def __init__(
         self,
@@ -998,11 +1001,8 @@ class OrganizerPage(QWidget):
 
     @Slot()
     def mark_filesystem_changed(self) -> None:
-        """Handle shared journal notifications; owned Undo results decide preview truth."""
-        # Undo journal notifications include preflight conflicts and intent writes.
-        # Our active Undo's authoritative result owns invalidation/reconciliation;
-        # the generic notification cannot establish that a filesystem change occurred.
-        if self.state.busy is BusyOperation.UNDO:
+        """An owned history action may affect a different root or only update the journal."""
+        if self.state.busy in {BusyOperation.UNDO, BusyOperation.REAPPLY}:
             self.refresh_mutation_state()
             return
         self._invalidate_preview(PreviewStaleReason.FILESYSTEM_CHANGED)
@@ -1054,6 +1054,15 @@ class OrganizerPage(QWidget):
                 self.retry_refresh()
         else:
             self._show_operation_feedback(result)
+        self.action_result.emit(result)
+
+    @Slot(object)
+    def _show_reapply_result(self, result: RenameExecutionResult) -> None:
+        if not self.state.affects_preview(result):
+            self._refresh_recent_transaction()
+            self.action_result.emit(result)
+            return
+        self._show_execution_result(result)
 
     @Slot()
     def retry_refresh(self) -> None:
@@ -1077,9 +1086,10 @@ class OrganizerPage(QWidget):
         previously_undone = self._undo_successes_before_attempt
         self._undo_successes_before_attempt = frozenset()
         self._reconcile_undo_result(result, previously_undone)
+        self.action_result.emit(result)
 
     def _reconcile_undo_result(self, result: UndoResult, previously_undone: frozenset[int]) -> None:
-        if not self.state.undo_affects_preview(result):
+        if not self.state.affects_preview(result):
             return
         if (not self._journal_unavailable and self.state.unresolved_transaction_id is None
                 and self.state.prepare_undo_reconciliation(
@@ -1125,7 +1135,7 @@ class OrganizerPage(QWidget):
                 confirmed=True,
                 progress_callback=callback,
             ),
-            self._show_execution_result,
+            BusyOperation.EXECUTE,
         )
 
     @Slot()
@@ -1140,9 +1150,14 @@ class OrganizerPage(QWidget):
         if transaction is None:
             self._refresh_recent_transaction()
             return
-        if not confirm_undo(self, transaction):
-            return
+        if confirm_undo(self, transaction):
+            self.undo_batch(transaction)
+
+    def undo_batch(self, transaction: RenameTransaction) -> bool:
+        """Run the confirmed snapshot, including retries from the history page."""
         service = self._undo_service
+        if service is None or self.is_busy() or not transaction.undoable_count:
+            return False
         # Undo snapshots/counts include successes from earlier partial attempts.
         # Only new SUCCESS facts from this attempt changed the filesystem now.
         self._undo_successes_before_attempt = frozenset(
@@ -1150,15 +1165,35 @@ class OrganizerPage(QWidget):
         self._start_action(
             lambda callback: service.undo(
                 transaction.transaction_id,
+                expected=transaction,
                 confirmed=True,
                 progress_callback=callback,
             ),
-            self._show_undo_result,
+            BusyOperation.UNDO,
         )
+        return True
 
-    def _start_action(self, action, result_handler) -> None:
+    def reapply_batch(self, transaction: RenameTransaction) -> bool:
+        """Share the organizer worker and review reconciliation with history."""
+        service = self._execution_service
+        if service is None or self.is_busy() or not transaction.reapply_operations:
+            return False
+        self._start_action(
+            lambda callback: service.reapply(
+                transaction, confirmed=True, progress_callback=callback,
+            ),
+            BusyOperation.REAPPLY,
+        )
+        return True
+
+    def _start_action(self, action, operation: BusyOperation) -> None:
         if self._thread is not None:
             return
+        result_handler = {
+            BusyOperation.EXECUTE: self._show_execution_result,
+            BusyOperation.UNDO: self._show_undo_result,
+            BusyOperation.REAPPLY: self._show_reapply_result,
+        }[operation]
         thread = QThread()
         worker = RenameActionWorker(action)
         worker.moveToThread(thread)
@@ -1172,13 +1207,10 @@ class OrganizerPage(QWidget):
         thread.finished.connect(self._action_finished)
         self._thread = thread
         self._action_worker = worker
-        self.state.busy = (
-            BusyOperation.UNDO
-            if result_handler == self._show_undo_result else BusyOperation.EXECUTE
-        )
+        self.state.busy = operation
         self._clear_feedback()
         self._set_operation_progress(
-            "正在撤销最近一次重命名…"
+            "正在撤销重命名…"
             if self.state.busy is BusyOperation.UNDO else "正在准备重命名…"
         )
         self._set_action_loading(True)
@@ -1216,6 +1248,7 @@ class OrganizerPage(QWidget):
         self._invalidate_preview(PreviewStaleReason.FILESYSTEM_CHANGED)
         self._show_error(message)
         self._refresh_recent_transaction()
+        self.action_result.emit(message)
 
     @Slot()
     def _scan_finished(self) -> None:
@@ -1246,6 +1279,7 @@ class OrganizerPage(QWidget):
             self.retry_refresh()
 
     def _set_action_loading(self, loading: bool) -> None:
+        self.busy_changed.emit(loading)
         self.preview_model.refresh_editability()
         self.input_panel.setAcceptDrops(not loading)
         self.root_input.setEnabled(not loading)
@@ -1266,6 +1300,7 @@ class OrganizerPage(QWidget):
     def _set_loading(self, loading: bool) -> None:
         if not loading:
             self.state.finish_operation()
+        self.busy_changed.emit(loading)
         self.preview_model.refresh_editability()
         self.input_panel.setAcceptDrops(not loading)
         self.root_input.setEnabled(not loading)

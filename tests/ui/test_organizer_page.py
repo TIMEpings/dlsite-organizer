@@ -27,6 +27,7 @@ from dlsite_organizer.services.organizer import OrganizerPreview, OrganizerServi
 from dlsite_organizer.services.rename_executor import RenameExecutor
 from dlsite_organizer.services.undo_service import UndoService
 from dlsite_organizer.ui.pages.organizer_page import OrganizerPage, PreviewStaleReason
+from dlsite_organizer.ui.state.organizer_state import BusyOperation
 
 
 class FlakyOrganizerService:
@@ -414,14 +415,15 @@ def test_organizer_page_confirmation_starts_only_selected_ready_action(
         'exec',
         lambda _dialog: QMessageBox.StandardButton.Yes,
     )
-    page._start_action = lambda action, result_handler: captured.update(
+    page._start_action = lambda action, operation: captured.update(
         action=action,
-        handler=result_handler,
+        operation=operation,
     )
 
     page.execute_rename()
 
     action = captured['action']
+    assert captured['operation'] is BusyOperation.EXECUTE
     assert callable(action)
     result = action(lambda *_args: None)
     assert isinstance(result, RenameExecutionResult)

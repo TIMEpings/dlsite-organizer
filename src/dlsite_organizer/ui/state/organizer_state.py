@@ -32,6 +32,7 @@ class BusyOperation(StrEnum):
     SCAN = "scan"
     EXECUTE = "execute"
     UNDO = "undo"
+    REAPPLY = "reapply"
 
 
 class PreviewStaleReason(StrEnum):
@@ -123,7 +124,7 @@ class OrganizerState:
         self.reconciliation_undo_result = None
         return True
 
-    def undo_affects_preview(self, result: UndoResult) -> bool:
+    def affects_preview(self, result: UndoResult | RenameExecutionResult) -> bool:
         """Compare authoritative transaction root with the committed review root."""
         root = self.committed_preview_root
         return (root is not None and result.transaction is not None
@@ -136,7 +137,7 @@ class OrganizerState:
         """Reverse confirmed scope identities; never infer mutation from intent/counts."""
         transaction = result.transaction
         root = self.committed_preview_root
-        if (transaction is None or root is None or not self.undo_affects_preview(result)
+        if (transaction is None or root is None or not self.affects_preview(result)
                 or transaction.unresolved
                 or result.status not in {TransactionStatus.UNDONE, TransactionStatus.UNDO_PARTIAL}
                 or transaction.status is not result.status

@@ -65,18 +65,41 @@ def confirm_rename(
 
 def confirm_undo(parent: QWidget, transaction: RenameTransaction) -> bool:
     """Show the reverse mapping, omitting failed and already restored operations."""
+    operations = pending_undo_operations(transaction.operations)
     changes = [
         (op.target_path.name, op.source_path.name, ())
-        for op in pending_undo_operations(transaction.operations)
+        for op in operations
     ]
     count = len(changes)
     question = "恢复这个文件夹的原名？" if count == 1 else f"将这 {count} 个文件夹恢复为原名？"
-    return _confirm_changes(parent, transaction.root, question, changes, undo=True)
+    return _confirm_changes(
+        parent, transaction.root, question, changes, title="撤销重命名", action="恢复原名",
+        destination_label="恢复",
+        legacy=any(op.source_identity is None for op in operations),
+    )
+
+
+def confirm_reapply(parent: QWidget, transaction: RenameTransaction) -> bool:
+    """Confirm the original journal mapping, independent of current naming settings."""
+    operations = transaction.reapply_operations
+    changes = [
+        (op.source_path.name, op.target_path.name, ())
+        for op in operations
+    ]
+    count = len(changes)
+    subject = "这个文件夹" if count == 1 else f"这 {count} 个文件夹"
+    return _confirm_changes(
+        parent, transaction.root, f"按历史记录重新命名{subject}？", changes,
+        title="重新应用重命名", action="重新应用", note="将新增一条重命名记录。",
+        legacy=any(op.source_identity is None for op in operations),
+    )
 
 
 def _confirm_changes(
     parent: QWidget, root: Path, question: str,
-    changes: Sequence[tuple[str, str, tuple[str, ...]]], *, undo: bool = False,
+    changes: Sequence[tuple[str, str, tuple[str, ...]]], *,
+    title: str = "确认重命名", action: str = "重命名", destination_label: str = "改为",
+    note: str = "", legacy: bool = False,
 ) -> bool:
     if not changes:
         return False
@@ -91,7 +114,7 @@ def _confirm_changes(
     shown: list[str] = []
     if len(changes) == 1:
         before, after, _ = changes[0]
-        for label, name in (("当前", before), ("恢复" if undo else "改为", after)):
+        for label, name in (("当前", before), (destination_label, after)):
             available = width - metrics.horizontalAdvance(label + "　")
             value = elided_folder_name(name, metrics, available)
             show_details |= value != name
@@ -119,7 +142,10 @@ def _confirm_changes(
     shown.append(f"\n位置　{location}")
     if warning_count:
         shown.append(f"其中 {warning_count} 项有路径警告。")
+    if note:
+        shown.append(note)
+    if legacy:
+        shown.append("旧记录只能核对路径，请确认仍是原文件夹。")
     return confirm_action(
-        parent, "撤销重命名" if undo else "确认重命名", question,
-        action="恢复原名" if undo else "重命名", context="\n".join(shown), details=details,
+        parent, title, question, action=action, context="\n".join(shown), details=details,
     )

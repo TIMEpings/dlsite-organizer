@@ -101,14 +101,14 @@ def execution_text(status: ExecutionStatus) -> str:
 
 
 def _undo_overview_text(operation: RenameOperation) -> str:
-    if operation.undo_status is UndoStatus.PENDING:
+    if operation.display_undo_status is UndoStatus.PENDING:
         return "未撤销" if operation.status is ExecutionStatus.SUCCESS else "不适用"
     return {
         UndoStatus.SUCCESS: "已撤销",
         UndoStatus.FAILED: "失败",
         UndoStatus.CONFLICT: "冲突",
         UndoStatus.PENDING: "未撤销",
-    }[operation.undo_status]
+    }[operation.display_undo_status]
 
 
 def observation_text(observation: CurrentPathObservation | None) -> str:
@@ -139,7 +139,7 @@ def _durable_status_color(operation: RenameOperation, column: int) -> QColor:
             UndoStatus.SUCCESS: LIGHT_COLORS.success,
             UndoStatus.FAILED: LIGHT_COLORS.error,
             UndoStatus.CONFLICT: LIGHT_COLORS.warning,
-        }.get(operation.undo_status, LIGHT_COLORS.text_secondary)
+        }.get(operation.display_undo_status, LIGHT_COLORS.text_secondary)
     return QColor(color)
 
 

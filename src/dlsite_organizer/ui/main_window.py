@@ -179,7 +179,13 @@ class MainWindow(QMainWindow):
             self._settings_service,
             explorer_integration_service=explorer_integration_service,
         )
-        self.rename_history_page = RenameHistoryPage(rename_history_service)
+        self.rename_history_page = RenameHistoryPage(
+            rename_history_service,
+            run_undo=self.organizer_page.undo_batch if undo_service is not None else None,
+            run_reapply=self.organizer_page.reapply_batch if rename_executor is not None else None,
+        )
+        self.organizer_page.busy_changed.connect(self.rename_history_page.set_organizer_busy)
+        self.organizer_page.action_result.connect(self.rename_history_page.finish_action)
         self.about_page = AboutPage(update_check_service=update_check_service)
         self._settings_service.subscribe(self._settings_saved)
         # Route identities point directly to the one long-lived page instance.
