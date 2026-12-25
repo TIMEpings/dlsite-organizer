@@ -74,7 +74,7 @@ class OrganizerTextDelegate(QStyledItemDelegate):
             return super().helpEvent(event, view, option, index)
         text = self.tooltip_text(option, index)
         if text:
-            QToolTip.showText(event.globalPos(), text, view)
+            QToolTip.showText(event.globalPos(), text, view.viewport(), option.rect)
         else:
             QToolTip.hideText()
         return True

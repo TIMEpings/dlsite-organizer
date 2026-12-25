@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPalette
 from PySide6.QtWidgets import QApplication, QProxyStyle, QPushButton, QStyle, QStyleOption
 
@@ -78,6 +79,10 @@ def create_light_palette() -> QPalette:
 
 def apply_light_theme(application: QApplication) -> None:
     """Set shared defaults, preserving native focus unless explicitly opted out."""
+    # On Windows the animated tooltip can stay on its transparent first frame
+    # until another pointer event. Paint the label directly on the first hover.
+    application.setEffectEnabled(Qt.UIEffect.UI_FadeTooltip, False)
+    application.setEffectEnabled(Qt.UIEffect.UI_AnimateTooltip, False)
     if not isinstance(application.style(), _SingleButtonFocusStyle):
         application.setStyle(_SingleButtonFocusStyle(application.style()))
     application.setPalette(create_light_palette())

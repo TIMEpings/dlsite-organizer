@@ -1,5 +1,6 @@
-from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QHelpEvent, QPalette
+from PySide6.QtWidgets import QApplication, QPushButton, QToolTip
 
 from dlsite_organizer.ui.theme.palette import create_light_palette
 from dlsite_organizer.ui.theme.stylesheet import light_stylesheet
@@ -51,3 +52,32 @@ def test_light_theme_can_be_applied_to_an_offscreen_application(qapp: QApplicati
 
     assert qapp.palette().color(QPalette.ColorRole.Window).name().upper() == LIGHT_COLORS.background
     assert qapp.font().pointSizeF() == FONT_ROLES[FontRole.BODY].point_size
+
+
+def test_first_tooltip_is_visible_without_another_mouse_event(qapp: QApplication) -> None:
+    from dlsite_organizer.ui.theme import apply_light_theme
+
+    effects = qapp.isEffectEnabled(Qt.UIEffect.UI_General)
+    qapp.setEffectEnabled(Qt.UIEffect.UI_General, True)
+    qapp.setEffectEnabled(Qt.UIEffect.UI_FadeTooltip, True)
+    apply_light_theme(qapp)
+    button = QPushButton("设置")
+    button.setStyleSheet(light_stylesheet())
+    button.setToolTip("保存设置 (Ctrl+S)")
+    button.show()
+    try:
+        qapp.processEvents()
+        pos = button.rect().center()
+        event = QHelpEvent(QEvent.Type.ToolTip, pos, button.mapToGlobal(pos))
+        qapp.sendEvent(button, event)
+        qapp.processEvents()
+        assert QToolTip.isVisible() and QToolTip.text() == button.toolTip()
+        tip = next(
+            widget for widget in qapp.topLevelWidgets()
+            if widget.windowType() == Qt.WindowType.ToolTip and widget.isVisible()
+        )
+        assert tip.windowOpacity() == 1
+    finally:
+        qapp.setEffectEnabled(Qt.UIEffect.UI_General, effects)
+        QToolTip.hideText()
+        button.close()
