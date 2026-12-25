@@ -87,7 +87,7 @@ from dlsite_organizer.ui.theme.icons import (
     navigation_icon,
 )
 from dlsite_organizer.ui.theme.stylesheet import set_button_role
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, ButtonRole
+from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, ButtonRole, Geometry
 from dlsite_organizer.ui.widgets.compact_drop_area import CompactDirectoryDropArea
 from dlsite_organizer.ui.widgets.drop_zone import local_directory_paths
 from dlsite_organizer.ui.widgets.elided_label import ElidedLabel
@@ -97,7 +97,7 @@ from dlsite_organizer.ui.widgets.organizer_review import (
     OrganizerPathDisplay,
     OrganizerSummary,
 )
-from dlsite_organizer.ui.widgets.page_header import PageHeader
+from dlsite_organizer.ui.widgets.page_header import PageHeader, PageLayout
 from dlsite_organizer.ui.widgets.preview_search import PreviewSearch, adjacent_row
 from dlsite_organizer.ui.widgets.status_banner import BannerState, StatusBanner
 from dlsite_organizer.ui.workers.organizer_worker import OrganizerWorker, OrganizerWorkerResult
@@ -172,9 +172,7 @@ class OrganizerPage(QWidget):
         self._update_preview_controls()
 
     def _build_ui(self) -> None:
-        self._page_layout = QVBoxLayout(self)
-        self._page_layout.setContentsMargins(24, 20, 24, 18)
-        self._page_layout.setSpacing(12)
+        self._page_layout = PageLayout(self)
 
         self.search = PreviewSearch(self)
         self.page_header = PageHeader("整理文件夹", secondary_action=self.search)
@@ -239,7 +237,7 @@ class OrganizerPage(QWidget):
         self.input_panel = CompactDirectoryDropArea(self)
         self.drop_zone = self.input_panel
         self.drop_zone.paths_dropped.connect(self._handle_drop_paths)
-        input_layout = QVBoxLayout(self.input_panel)
+        input_layout = self._input_layout = QVBoxLayout(self.input_panel)
         input_layout.setContentsMargins(10, 9, 10, 9)
         input_layout.setSpacing(0)
         self._editing_path = False
@@ -1779,11 +1777,19 @@ class OrganizerPage(QWidget):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._schedule_column_layout()
-        short = self.height() < 600
-        self._page_layout.setContentsMargins(*(16, 10, 16, 12) if short else (24, 20, 24, 18))
-        self._page_layout.setSpacing(7 if short else 12)
-        self._review_layout.setSpacing(7 if short else 12)
-        compact = self.width() < 880 or self.height() < 780
+        short = self.height() < Geometry.COMPACT_PAGE_HEIGHT
+        self._page_layout.set_compact(short)
+        tight = self.height() < Geometry.SHORT_PAGE_HEIGHT
+        self._review_layout.setSpacing(6 if tight else self._page_layout.spacing())
+        padding = 4 if tight else 9
+        self._input_layout.setContentsMargins(10, padding, 10, padding)
+        self.illustration.fit_page(self.height())
+        row_height = 42 if short else 46
+        self.table.verticalHeader().setDefaultSectionSize(row_height)
+        # Keep at least two whole rows above the pinned controls.
+        minimum = self.table.horizontalHeader().height() + 2 * self.table.frameWidth()
+        self.table.setMinimumHeight(minimum + 2 * row_height if tight else 150)
+        compact = self.width() < 880 or self.height() < 820
         if compact != self._compact_layout:
             self._compact_layout = compact
             if compact or not self._detail_user_touched:

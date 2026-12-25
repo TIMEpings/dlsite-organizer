@@ -250,7 +250,7 @@ class MainWindow(QMainWindow):
         if self._native_chrome is not None:
             self._native_chrome.attach()
         self._update_minimum_size_from_layout()
-        preferred = QSize(1160, 800)
+        preferred = QSize(1240, 840)
         if self._native_chrome is not None and (screen := self.screen()) is not None:
             area = screen.availableGeometry()
             self.resize(preferred.boundedTo(area.size() - QSize(24, 24)))

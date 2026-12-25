@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt, QUrl, Signal, Slot
 from PySide6.QtGui import (
     QDesktopServices,
     QKeySequence,
+    QResizeEvent,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -51,11 +52,12 @@ from dlsite_organizer.services.naming import (
 )
 from dlsite_organizer.ui.confirmations import confirm_action
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
+from dlsite_organizer.ui.theme.tokens import Geometry
 from dlsite_organizer.ui.widgets.constrained_content import (
     ConstrainedContent,
     ContentAlignment,
 )
-from dlsite_organizer.ui.widgets.page_header import PageHeader
+from dlsite_organizer.ui.widgets.page_header import PageHeader, PageLayout
 from dlsite_organizer.ui.widgets.settings_controls import (
     SettingsComboBox,
     SettingsSpinBox,
@@ -160,9 +162,7 @@ class SettingsPage(QWidget):
             }
             """
         )
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        layout = self._page_layout = PageLayout(self)
         self.tabs = QTabBar()
         self.tabs.setObjectName("settingsTabs")
         self.tabs.setAccessibleName("设置分类")
@@ -170,14 +170,19 @@ class SettingsPage(QWidget):
         self.tabs.setExpanding(False)
         for title in ("常规", "命名规则", "查询与缓存", "本地数据"):
             self.tabs.addTab(title)
-        layout.addWidget(PageHeader("设置"))
-        layout.addWidget(self.tabs, 0, Qt.AlignmentFlag.AlignLeft)
+        header = QHBoxLayout()
+        header.setSpacing(24)
+        header.addWidget(PageHeader("设置"))
+        header.addWidget(self.tabs)
+        header.addStretch(1)
+        layout.addLayout(header)
 
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setFrameShape(QScrollArea.Shape.NoFrame)
         content = ConstrainedContent(1080, alignment=ContentAlignment.LEFT_BOUNDED_WORKSPACE)
         self.scroll_area.setAlignment(content.alignment.value | Qt.AlignmentFlag.AlignTop)
+        self._cards: list[QVBoxLayout] = []
         self.quick_access_box = self._general_section()
         self.naming_box = self._naming_section()
         self.query_box = self._query_section()
@@ -216,6 +221,23 @@ class SettingsPage(QWidget):
         QShortcut(QKeySequence.StandardKey.Save, self, self.save_settings)
         self._wire_fields()
 
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._page_layout.set_compact(self.height() < Geometry.COMPACT_PAGE_HEIGHT)
+        short = self.height() < Geometry.SHORT_PAGE_HEIGHT
+        for card in self._cards:
+            card.setContentsMargins(*(14, 7, 14, 7) if short else (18, 14, 18, 16))
+            card.setSpacing(6 if short else 10)
+        pad = 4 if short else 9
+        self._sample_layout.setContentsMargins(12, pad, 12, pad)
+
+    def _card(self) -> tuple[QFrame, QVBoxLayout]:
+        card = QFrame()
+        card.setObjectName("resultCard")
+        layout = QVBoxLayout(card)
+        self._cards.append(layout)
+        return card, layout
+
     @Slot(int)
     def _change_tab(self, index: int) -> None:
         for number, section in enumerate(self._sections):
@@ -236,7 +258,7 @@ class SettingsPage(QWidget):
             self.startup_modes.addButton(button)
             options.addWidget(button, 1)
         layout.addLayout(options)
-        self.explorer_box, explorer = _card()
+        self.explorer_box, explorer = self._card()
         heading = QHBoxLayout()
         heading.setSpacing(10)
         heading.addWidget(_label("资源管理器右键菜单", "sectionLabel"))
@@ -273,7 +295,7 @@ class SettingsPage(QWidget):
         self.template_input = _input("namingTemplateInput", "命名模板")
         self.template_input.setPlaceholderText("[{workno}][{maker_name}]{title}")
         self.template_input.setToolTip("方括号内的字段为空时，自动省略这对括号。")
-        naming, form = _card()
+        naming, form = self._card()
         form.addWidget(_label("命名模板", "sectionLabel"))
         form.addWidget(self.template_input)
         variables = QGridLayout()
@@ -294,8 +316,7 @@ class SettingsPage(QWidget):
 
         preview = QFrame()
         preview.setObjectName("namePreview")
-        sample = QHBoxLayout(preview)
-        sample.setContentsMargins(12, 9, 12, 9)
+        sample = self._sample_layout = QHBoxLayout(preview)
         sample.setSpacing(10)
         self.sample_choice = SettingsComboBox()
         self.sample_choice.setObjectName("sampleChoice")
@@ -312,17 +333,20 @@ class SettingsPage(QWidget):
         form.addWidget(preview)
         layout.addWidget(naming)
 
-        format_card, format_layout = _card()
-        format_layout.addWidget(_label("字段格式", "sectionLabel"))
+        format_card, format_layout = self._card()
+        heading = QHBoxLayout()
+        heading.addWidget(_label("字段格式", "sectionLabel"), 1)
+        self.hide_general_age = QCheckBox("隐藏「全年龄」标签")
+        heading.addWidget(self.hide_general_age)
+        format_layout.addLayout(heading)
         fields = QGridLayout()
-        fields.setVerticalSpacing(10)
+        fields.setVerticalSpacing(8)
         fields.setHorizontalSpacing(12)
         self.date_format_input = _input("dateFormatInput", "日期格式")
         self.date_format_input.setToolTip("例如 %Y-%m-%d 或 %Y%m%d")
         self.illegal_replacement_input = _input("illegalReplacementInput", "非法字符替换为")
         self.illegal_replacement_input.setMaxLength(1)
         self.illegal_replacement_input.setToolTip("替换 Windows 文件名中不能使用的字符")
-        self.hide_general_age = QCheckBox("隐藏「全年龄」标签")
         self.cv_separator_input = _input("cvSeparatorInput", "CV 分隔符")
         self.cv_prefix_input = _input("cvPrefixInput", "CV 前缀")
         self.cv_suffix_input = _input("cvSuffixInput", "CV 后缀")
@@ -339,9 +363,6 @@ class SettingsPage(QWidget):
                 self.illegal_replacement_input,
                 self.tag_separator_input,
                 self.max_tags_input,
-                self.cv_prefix_input,
-                self.cv_suffix_input,
-                self.cv_separator_input,
             )
         ):
             row, column = divmod(index, 2)
@@ -351,14 +372,24 @@ class SettingsPage(QWidget):
             fields.addWidget(field, row, 2 * column + 1)
         fields.setColumnStretch(1, 1)
         fields.setColumnStretch(3, 1)
-        fields.addWidget(self.hide_general_age, 3, 2, 1, 2)
         format_layout.addLayout(fields)
+        cv_fields = QHBoxLayout()
+        cv_fields.setSpacing(12)
+        for field in (self.cv_prefix_input, self.cv_separator_input, self.cv_suffix_input):
+            caption = _label(field.accessibleName())
+            caption.setBuddy(field)
+            if field is self.cv_prefix_input:
+                fields.addWidget(caption, 2, 0)
+            else:
+                cv_fields.addWidget(caption)
+            cv_fields.addWidget(field, 1)
+        fields.addLayout(cv_fields, 2, 1, 1, 3)
         layout.addWidget(format_card)
         return panel
 
     def _query_section(self) -> QWidget:
         panel, layout = _column()
-        query, form = _card()
+        query, form = self._card()
         form.addWidget(_label("作品信息", "sectionLabel"))
         self.metadata_locale_input = SettingsComboBox()
         self.metadata_locale_input.setObjectName("metadataLocaleInput")
@@ -382,7 +413,7 @@ class SettingsPage(QWidget):
         form.addLayout(preferences)
         layout.addWidget(query)
 
-        cache, options = _card()
+        cache, options = self._card()
         self.cache_enabled = QCheckBox("缓存作品信息")
         self.cache_enabled.setObjectName("cacheEnabledInput")
         ttl, self.cache_ttl_input = self._numeric_setting_row("cacheTtlInput", "小时")
@@ -402,7 +433,7 @@ class SettingsPage(QWidget):
         self.cache_enabled.toggled.connect(self._update_cache_controls)
         layout.addWidget(cache)
 
-        network, connection = _card()
+        network, connection = self._card()
         timeout, self.timeout_input = self._numeric_setting_row("timeoutInput", "秒")
         self.timeout_input.setAccessibleName("请求超时")
         self.timeout_input.setToolTip("大于 0，最长 120 秒")
@@ -453,7 +484,7 @@ class SettingsPage(QWidget):
         *,
         path_getter: Callable[[], Path] | None = None,
     ) -> tuple[QWidget, WrappedText, QPushButton]:
-        row, layout = _card()
+        row, layout = self._card()
         header = QHBoxLayout()
         header.addWidget(_label(title, "sectionLabel"))
         header.addStretch(1)
@@ -818,12 +849,3 @@ def _column() -> tuple[QWidget, QVBoxLayout]:
     layout.setContentsMargins(0, 2, 0, 2)
     layout.setSpacing(12)
     return group, layout
-
-
-def _card() -> tuple[QFrame, QVBoxLayout]:
-    card = QFrame()
-    card.setObjectName("resultCard")
-    layout = QVBoxLayout(card)
-    layout.setContentsMargins(18, 14, 18, 16)
-    layout.setSpacing(10)
-    return card, layout

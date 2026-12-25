@@ -27,6 +27,11 @@ class Illustration(QWidget):
     def sizeHint(self) -> QSize:
         return self._size
 
+    def fit_page(self, height: int) -> None:
+        # Wrapped captions make QScrollArea use the layout's heightForWidth.
+        # Reserve room for actions (including Undo) before sizing the artwork.
+        self.setMaximumHeight(min(self._size.height(), max(64, height - 296)))
+
     def paintEvent(self, event: QPaintEvent) -> None:
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)

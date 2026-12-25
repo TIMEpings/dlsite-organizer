@@ -18,6 +18,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QComboBox,
     QFormLayout,
     QFrame,
@@ -61,7 +62,7 @@ from dlsite_organizer.services.naming import language_name
 from dlsite_organizer.services.translation_discovery import TranslationListings
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 from dlsite_organizer.ui.theme.icons import navigation_icon
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Spacing
+from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Geometry, Spacing
 from dlsite_organizer.ui.widgets.bonus_campaign import CampaignRow
 from dlsite_organizer.ui.widgets.bonus_range_slider import SLIDER_MAX_END, BonusRangeSlider
 from dlsite_organizer.ui.widgets.bonus_review import BonusReviewRow
@@ -186,10 +187,9 @@ class LookupPage(QWidget):
         tools = self._toolbar_layout = QVBoxLayout(self.toolbar)
         tools.setContentsMargins(24, 20, 24, 12)
         tools.setSpacing(12)
-        self.freshness_label = QLabel()
-        self.freshness_label.setObjectName("lookupFreshness")
-        self.freshness_label.hide()
-        tools.addWidget(PageHeader("查询作品", secondary_action=self.freshness_label))
+        self._search_layout = QVBoxLayout()
+        self._search_layout.addWidget(PageHeader("查询作品"))
+        tools.addLayout(self._search_layout)
         page_layout.addWidget(self.toolbar)
 
         scroll_area = self._scroll_area = QScrollArea()
@@ -233,7 +233,7 @@ class LookupPage(QWidget):
         query_row.addWidget(self.code_input, 1)
         query_row.addWidget(self.query_button)
         query_row.addWidget(self.refresh_button)
-        tools.addLayout(query_row)
+        self._search_layout.addLayout(query_row, 1)
 
         self.status_label = QLabel()
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -263,7 +263,8 @@ class LookupPage(QWidget):
         welcome = QVBoxLayout(panel)
         welcome.setSpacing(12)
         welcome.addStretch(1)
-        welcome.addWidget(Illustration("lookup"), 0, Qt.AlignmentFlag.AlignHCenter)
+        self.illustration = Illustration("lookup")
+        welcome.addWidget(self.illustration, 0, Qt.AlignmentFlag.AlignHCenter)
         self.empty_caption = QLabel("支持 RJ、BJ 和 VJ 作品编号")
         self.empty_caption.setObjectName("emptyCaption")
         welcome.addWidget(self.empty_caption, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -276,7 +277,7 @@ class LookupPage(QWidget):
 
         result_card = QFrame()
         result_card.setObjectName("resultCard")
-        card = QVBoxLayout(result_card)
+        card = self._card_layout = QVBoxLayout(result_card)
         card.setContentsMargins(18, 16, 18, 16)
         card.setSpacing(14)
         self.identity_frame = QWidget()
@@ -288,10 +289,16 @@ class LookupPage(QWidget):
         self._cover_loading = False
         result_layout.addWidget(self.cover_label, 0, Qt.AlignmentFlag.AlignTop)
 
-        identity_details = QVBoxLayout()
+        identity_details = self._identity_layout = QVBoxLayout()
         identity_details.setSpacing(Spacing.MD)
+        title_row = QHBoxLayout()
         self.title_value = _work_text("lookupTitle")
-        identity_details.addWidget(self.title_value)
+        self.freshness_label = QLabel()
+        self.freshness_label.setObjectName("lookupFreshness")
+        self.freshness_label.hide()
+        title_row.addWidget(self.title_value, 1)
+        title_row.addWidget(self.freshness_label, 0, Qt.AlignmentFlag.AlignTop)
+        identity_details.addLayout(title_row)
         self.workno_value = _value_label()
         self.workno_value.setObjectName("lookupWorkno")
         self.maker_value = _work_text("lookupMaker")
@@ -328,7 +335,7 @@ class LookupPage(QWidget):
 
         self.name_section = QWidget()
         self.name_section.setObjectName("lookupNameSection")
-        name_layout = QVBoxLayout(self.name_section)
+        name_layout = self._name_layout = QVBoxLayout(self.name_section)
         name_layout.setContentsMargins(0, 0, 0, 0)
         name_layout.setSpacing(5)
         heading_row = QHBoxLayout()
@@ -339,13 +346,14 @@ class LookupPage(QWidget):
         self.copy_feedback = QLabel()
         self.copy_feedback.setObjectName("lookupCopyFeedback")
         self.copy_feedback.setAccessibleName("复制状态")
+        self.copy_feedback.setMinimumWidth(self.copy_feedback.fontMetrics().horizontalAdvance("已复制"))
         self.copy_feedback.setStyleSheet(f"color: {LIGHT_COLORS.success};")
         heading_row.addWidget(self.copy_feedback)
         heading_row.addStretch(1)
         name_layout.addLayout(heading_row)
         self.name_output = CopyableName()
         self.name_output.copy_requested.connect(self.copy_name)
-        name_layout.addWidget(self.name_output)
+        name_layout.addWidget(self.name_output, 1)
         card.addWidget(self.name_section)
         layout.addWidget(result_card)
 
@@ -487,7 +495,7 @@ class LookupPage(QWidget):
     def _build_bonus_search(self, layout: QVBoxLayout) -> None:
         self.bonus_panel = QFrame()
         self.bonus_panel.setObjectName("bonusCard")
-        controls = QVBoxLayout(self.bonus_panel)
+        controls = self._bonus_layout = QVBoxLayout(self.bonus_panel)
         controls.setContentsMargins(18, 12, 18, 14)
         controls.setSpacing(Spacing.SM)
 
@@ -1308,28 +1316,50 @@ class LookupPage(QWidget):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        self._apply_responsive_content_margins()
+        self._layout_for_viewport()
         if self.identity_frame.isVisible():
             self._cover_resize_timer.start(0)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        self._apply_responsive_content_margins()
+        self._layout_for_viewport()
         if self.identity_frame.isVisible():
             self._cover_resize_timer.start(0)
 
-    def _apply_responsive_content_margins(self) -> None:
+    def _layout_for_viewport(self) -> None:
         layout = self._lookup_content_layout
         if layout is None:
             return
-        horizontal_margin = 16 if self.width() < 600 else 24
-        margins = layout.contentsMargins()
-        if margins.left() != horizontal_margin or margins.right() != horizontal_margin:
-            layout.setContentsMargins(horizontal_margin, 0, horizontal_margin, 18)
-            self._toolbar_layout.setContentsMargins(horizontal_margin, 20, horizontal_margin, 12)
-            self._empty_layout.setContentsMargins(
-                horizontal_margin, 0, horizontal_margin, 18
-            )
+        compact = self.height() < Geometry.COMPACT_PAGE_HEIGHT
+        inline = self.height() < Geometry.SHORT_PAGE_HEIGHT and self.width() >= 680
+        # Short, wide windows can share a row without squeezing the search input.
+        direction = QBoxLayout.Direction.LeftToRight if inline else QBoxLayout.Direction.TopToBottom
+        if inline:
+            bottom, padding, fact_spacing = 6, 8, 2
+        elif compact:
+            bottom, padding, fact_spacing = 10, 10, 3
+        else:
+            bottom, padding, fact_spacing = 18, 16, 4
+        self._search_layout.setDirection(direction)
+        self._name_layout.setDirection(direction)
+        self._name_layout.setSpacing(12 if inline else 5)
+        side = 16 if compact or self.width() < 600 else 24
+        gap = Spacing.SM if compact else Spacing.MD
+        self.illustration.fit_page(self.height())
+        layout.setContentsMargins(side, 0, side, bottom)
+        layout.setSpacing(gap)
+        self._empty_layout.setContentsMargins(side, 0, side, bottom)
+        self._toolbar_layout.setContentsMargins(side, 10 if compact else 20, side, gap)
+        self._toolbar_layout.setSpacing(gap)
+        self._search_layout.setSpacing(18 if inline else gap)
+        self._card_layout.setContentsMargins(18, padding, 18, padding)
+        self._card_layout.setSpacing(8 if compact else 14)
+        inset = 6 if inline else 9
+        self._bonus_layout.setContentsMargins(
+            18, inset if compact else 12, 18, inset if compact else 14
+        )
+        self._identity_layout.setSpacing(6 if inline else Spacing.MD)
+        self.facts.setVerticalSpacing(fact_spacing)
 
     def is_busy(self) -> bool:
         """Return whether a worker thread is currently active."""

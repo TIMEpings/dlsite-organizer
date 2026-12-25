@@ -42,7 +42,9 @@ class HistoryOperationsTable(QTableView):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        # The enclosing scroll area must use the actual row minimum, not
+        # QTableView's generic 192px size hint, when vertical space is tight.
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.verticalHeader().setVisible(False)
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.verticalHeader().setDefaultSectionSize(54)
@@ -69,9 +71,19 @@ class HistoryOperationsTable(QTableView):
         self.setColumnWidth(
             0, max(metrics.horizontalAdvance(str(count)), metrics.horizontalAdvance("#")) + 16
         )
+        self._fit_rows()
+
+    def set_compact(self, compact: bool) -> None:
+        height = 48 if compact else 54
+        if height != self.verticalHeader().defaultSectionSize():
+            self.verticalHeader().setDefaultSectionSize(height)
+            self._fit_rows()
+
+    def _fit_rows(self) -> None:
+        count = self.rows.rowCount()
         header = self.horizontalHeader().sizeHint().height() + self.frameWidth() * 2
         row = self.verticalHeader().defaultSectionSize()
-        self.setMinimumHeight(header + row * min(count, 3))
+        self.setMinimumHeight(header + row * min(count, 2))
         self.setMaximumHeight(header + row * min(count, 10))
 
 
@@ -247,7 +259,8 @@ class _OperationRowDelegate(QStyledItemDelegate):
         display = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         if index.column() in {3, 4}:
             primary, _, secondary = display.partition("\n")
-            text_rect = option.rect.adjusted(8, 5, -8, -4)
+            top = (option.rect.height() - 41) // 2
+            text_rect = option.rect.adjusted(8, top, -8, 0)
             primary_font = QFont(option.font)
             primary_font.setWeight(QFont.Weight.Medium)
             painter.setFont(primary_font)

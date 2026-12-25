@@ -594,6 +594,30 @@ def test_lookup_query_buttons_share_geometry_and_keep_distinct_roles(
     page.close()
 
 
+def test_short_lookup_keeps_the_result_and_bonus_action_together(qapp):
+    page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
+    page.setStyleSheet(light_stylesheet())
+    page.resize(860, 520)
+    page.show()
+    try:
+        qapp.processEvents()
+        search_position = page.code_input.pos()
+        work = Work(
+            workno="RJ01234567", title="海辺の図書室", maker_name="雨音",
+            maker_id="RG00001", series_name="夜の音", cvs=["朝霧"], tags=["日常"],
+            language="JPN", age_category=AgeCategory.GENERAL, release_date=date(2026, 8, 31),
+        )
+        page._show_result(LookupResult(work=work, formatted_name="[RJ01234567]海辺の図書室"))
+        page._show_cover(sample_cover(640, 400))
+        qapp.processEvents()
+        assert page.code_input.pos() == search_position
+        assert page.bonus_search_button.isVisible()
+        assert page._scroll_area.verticalScrollBar().maximum() == 0
+        assert page._scroll_area.horizontalScrollBar().maximum() == 0
+    finally:
+        page.close()
+
+
 def test_lookup_query_buttons_show_hover_pressed_and_focus_feedback(qapp: QApplication) -> None:
     page = LookupPage(LookupService(FakeProvider(), NamingService()), CoverService())
     page.setStyleSheet(light_stylesheet())

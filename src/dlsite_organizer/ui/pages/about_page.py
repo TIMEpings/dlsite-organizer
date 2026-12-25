@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QThread, QUrl, Slot
-from PySide6.QtGui import QDesktopServices, QKeyEvent, QMouseEvent
+from PySide6.QtGui import QDesktopServices, QKeyEvent, QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFormLayout,
@@ -30,6 +30,7 @@ from dlsite_organizer.services.update_checker import (
     UpdateCheckStatus,
 )
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
+from dlsite_organizer.ui.theme.tokens import Geometry
 from dlsite_organizer.ui.widgets.constrained_content import (
     ConstrainedContent,
     ContentAlignment,
@@ -197,7 +198,7 @@ class AboutPage(QWidget):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
+        layout = self._page_layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 18)
         layout.setSpacing(0)
 
@@ -211,7 +212,9 @@ class AboutPage(QWidget):
         scroll.setAlignment(content.alignment.value | Qt.AlignmentFlag.AlignTop)
         scroll.setWidget(content)
         layout.addWidget(scroll, 1)
-        content_layout = content.content_layout
+        content_layout = self._content_layout = content.content_layout
+        self._sections: list[QVBoxLayout] = []
+        self._shortcut_columns: list[QFormLayout] = []
         content_layout.setSpacing(12)
         content_layout.addWidget(self._product_header())
         content_layout.addWidget(self._shortcuts())
@@ -219,10 +222,25 @@ class AboutPage(QWidget):
         content_layout.addWidget(self._licenses())
         content_layout.addStretch(1)
 
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        compact = self.height() < Geometry.COMPACT_PAGE_HEIGHT
+        self._page_layout.setContentsMargins(*(16, 10, 16, 10) if compact else (24, 20, 24, 18))
+        short = self.height() < Geometry.SHORT_PAGE_HEIGHT
+        self._content_layout.setSpacing(8 if short else 12)
+        hero = 6 if short else 15
+        self._hero_layout.setContentsMargins(20, hero, 20, hero)
+        padding = 7 if short else 12
+        for section in self._sections:
+            section.setContentsMargins(20, padding, 20, padding)
+            section.setSpacing(5 if short else 9)
+        for column in self._shortcut_columns:
+            column.setVerticalSpacing(3 if short else 6)
+
     def _product_header(self) -> QFrame:
         hero = QFrame()
         hero.setObjectName("aboutHero")
-        header = QHBoxLayout(hero)
+        header = self._hero_layout = QHBoxLayout(hero)
         header.setContentsMargins(20, 15, 20, 15)
         header.setSpacing(20)
         self.branding_image = QLabel()
@@ -281,13 +299,13 @@ class AboutPage(QWidget):
         header.addLayout(text, 1)
         return hero
 
-    @staticmethod
     def _section(
-        title: str, name: str = "aboutSection", *, caption: QLabel | None = None
+        self, title: str, name: str = "aboutSection", *, caption: QLabel | None = None
     ) -> tuple[QFrame, QVBoxLayout]:
         card = QFrame()
         card.setObjectName(name)
         layout = QVBoxLayout(card)
+        self._sections.append(layout)
         layout.setContentsMargins(20, 12, 20, 12)
         layout.setSpacing(9)
         heading = QLabel(title)
@@ -323,6 +341,7 @@ class AboutPage(QWidget):
             ),
         ):
             column = QFormLayout()
+            self._shortcut_columns.append(column)
             column.setHorizontalSpacing(14)
             column.setVerticalSpacing(6)
             column.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)

@@ -633,6 +633,33 @@ def test_unresolved_organizer_link_opens_read_only_transaction_history(
     database.dispose()
 
 
+def test_small_desktop_starts_with_both_folder_actions_and_undo_in_view(qapp, tmp_path):
+    database = Database(tmp_path / "journal.sqlite3")
+    database.initialize()
+    journal = TransactionJournal(database)
+    batch = journal.create_transaction(tmp_path, ((tmp_path / "RJ123456", tmp_path / "new"),))
+    journal.mark_operation_success(batch.transaction_id, 1, batch.created_at)
+    journal.mark_transaction_completed(batch.transaction_id, batch.created_at)
+    window = MainWindow(
+        LookupService(FakeProvider(), NamingService()), CoverService(),
+        rename_executor=RenameExecutor(journal), undo_service=UndoService(journal),
+    )
+    try:
+        page = window.organizer_page
+        window.resize(776, 402)
+        window.show()
+        qapp.processEvents()
+        assert page.undo_button.isVisible()
+        assert page.review_scroll.verticalScrollBar().maximum() == 0
+        viewport = page.review_scroll.viewport()
+        for button in (page.open_folder_button, page.enter_path_button):
+            assert button.isVisible()
+            assert viewport.rect().contains(QRect(button.mapTo(viewport, QPoint()), button.size()))
+    finally:
+        window.close()
+        database.dispose()
+
+
 def test_short_window_keeps_the_selected_row_and_actions_reachable(qapp, tmp_path):
     window = MainWindow(LookupService(FakeProvider(), NamingService()), CoverService())
     page = window.organizer_page

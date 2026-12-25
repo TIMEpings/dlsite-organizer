@@ -9,6 +9,18 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWi
 from dlsite_organizer.ui.theme.tokens import FONT_ROLES, FontRole, Geometry, Spacing
 
 
+class PageLayout(QVBoxLayout):
+    """Keep page headers and footers aligned, including on scaled displays."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.set_compact(False)
+
+    def set_compact(self, compact: bool) -> None:
+        self.setContentsMargins(*(16, 10, 16, 10) if compact else (24, 20, 24, 18))
+        self.setSpacing(Spacing.SM if compact else Spacing.MD)
+
+
 class PageHeader(QWidget):
     """Present a page title, optional description, and one optional action area."""
 

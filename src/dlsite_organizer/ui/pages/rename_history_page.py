@@ -17,6 +17,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QCloseEvent,
     QKeySequence,
+    QResizeEvent,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -51,7 +52,7 @@ from dlsite_organizer.services.rename_history import (
 )
 from dlsite_organizer.ui.formatting import local_datetime, local_wall_time
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
-from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
+from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS, Geometry
 from dlsite_organizer.ui.widgets.history_batches import HistoryBatchList, transaction_status_text
 from dlsite_organizer.ui.widgets.history_operations import (
     HistoryOperationsTable,
@@ -59,7 +60,7 @@ from dlsite_organizer.ui.widgets.history_operations import (
     observation_text,
 )
 from dlsite_organizer.ui.widgets.illustration import Illustration
-from dlsite_organizer.ui.widgets.page_header import PageHeader
+from dlsite_organizer.ui.widgets.page_header import PageHeader, PageLayout
 from dlsite_organizer.ui.widgets.status_banner import BannerState, StatusBanner
 from dlsite_organizer.ui.workers.history_worker import PathInspection
 
@@ -94,9 +95,7 @@ class RenameHistoryPage(QWidget):
         self.technical_toggle.toggled.connect(self._toggle_technical_details)
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(12)
+        layout = self._page_layout = PageLayout(self)
 
         self.refresh_button = QPushButton("刷新")
         set_button_role(self.refresh_button, ButtonRole.SECONDARY)
@@ -154,6 +153,22 @@ class RenameHistoryPage(QWidget):
         self.setTabOrder(self.copy_target_path_button, self.technical_toggle)
         self.setTabOrder(self.technical_toggle, self.copy_transaction_id_button)
 
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        short = self.height() < Geometry.COMPACT_PAGE_HEIGHT
+        self._page_layout.set_compact(short)
+        self.illustration.fit_page(self.height())
+        tight = self.height() < 420
+        if tight:
+            vertical, gap = 6, 3
+        elif short:
+            vertical, gap = 9, 6
+        else:
+            vertical, gap = 14, 10
+        self.detail_layout.setContentsMargins(16, vertical, 16, vertical)
+        self._history_layout.setSpacing(gap)
+        self.operations_table.set_compact(short)
+
     def _build_master(self) -> QFrame:
         master = QFrame()
         master.setObjectName("renameHistoryMaster")
@@ -195,7 +210,8 @@ class RenameHistoryPage(QWidget):
         self.organize_button = QPushButton("整理文件夹")
         set_button_role(self.organize_button, ButtonRole.PRIMARY)
         layout.addStretch(1)
-        layout.addWidget(Illustration("history"), 0, Qt.AlignmentFlag.AlignHCenter)
+        self.illustration = Illustration("history")
+        layout.addWidget(self.illustration, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self.empty_title, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self.empty_description)
         layout.addSpacing(6)
@@ -204,7 +220,7 @@ class RenameHistoryPage(QWidget):
         return panel
 
     def _build_details(self) -> None:
-        layout = QVBoxLayout(self.history_detail)
+        layout = self._history_layout = QVBoxLayout(self.history_detail)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         self.query_status_label = _caption()

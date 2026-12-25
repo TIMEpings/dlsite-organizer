@@ -120,7 +120,7 @@ def test_settings_sections_preserve_draft_and_expose_the_actions(qapp, tmp_path)
             assert page.save_button.isVisible()
             assert page.discard_button.isVisible()
             assert page.scroll_area.horizontalScrollBar().maximum() == 0
-            assert page.scroll_area.verticalScrollBar().value() == 0
+            assert page.scroll_area.verticalScrollBar().maximum() == 0
         assert not service.config_path.exists()
         page.discard_button.click()
         assert page.light_mode.isChecked()

@@ -36,6 +36,8 @@ class Geometry:
     TITLE_BAR_HEIGHT = 40
     CAPTION_WIDTH = 46
     PAGE_HEADER_HEIGHT = 36
+    COMPACT_PAGE_HEIGHT = 680
+    SHORT_PAGE_HEIGHT = 600
 
 
 class FontRole(StrEnum):
