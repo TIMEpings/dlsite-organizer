@@ -7,6 +7,7 @@ import os
 import tempfile
 import time
 from contextlib import chdir
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from dlsite_organizer.__main__ import _create_application
 from dlsite_organizer.app.settings import AppSettings, SettingsService
+from dlsite_organizer.domain.rename_execution import RenameTransaction
 from dlsite_organizer.domain.work import AgeCategory, Work
 from dlsite_organizer.persistence.database import Database
 from dlsite_organizer.persistence.rename_journal import TransactionJournal
@@ -62,6 +64,26 @@ class DemoCovers(CoverService):
         return content
 
 
+class DemoHistory(RenameHistoryService):
+    """Keep the temporary directory and Windows user name out of screenshots."""
+
+    def get_transaction(self, transaction_id: str) -> RenameTransaction:
+        batch = super().get_transaction(transaction_id)
+        base = Path.cwd()
+        return replace(
+            batch,
+            root=batch.root.relative_to(base),
+            operations=tuple(
+                replace(
+                    op,
+                    source_path=op.source_path.relative_to(base),
+                    target_path=op.target_path.relative_to(base),
+                )
+                for op in batch.operations
+            ),
+        )
+
+
 def render(app: QApplication, output: Path, database: Database, width: int, height: int) -> None:
     def capture(name: str, window: QWidget) -> None:
         # Let Qt finish the clear-button fade before recording an input field.
@@ -88,7 +110,7 @@ def render(app: QApplication, output: Path, database: Database, width: int, heig
     full = MainWindow(
         lookup, DemoCovers(), organizer_service=organizer, rename_executor=executor,
         undo_service=undo, settings_service=settings,
-        rename_history_service=RenameHistoryService(journal),
+        rename_history_service=DemoHistory(journal),
     )
     light = LightweightWindow(quick, undo, settings)
     for window in (full, light):
@@ -102,7 +124,8 @@ def render(app: QApplication, output: Path, database: Database, width: int, heig
         capture("welcome", full)
         page = full.organizer_page
         page.set_root_path(library)
-        page.set_preview(organizer.preview(library))
+        preview = organizer.preview(library)
+        page.set_preview(preview)
         page.search.input.setText("海辺")
         capture("organizer", full)
         full.navigate_to(MainPage.LOOKUP)
@@ -123,6 +146,21 @@ def render(app: QApplication, output: Path, database: Database, width: int, heig
         capture("naming", full)
         full.navigate_to(MainPage.ABOUT)
         capture("about", full)
+        # Exercise both directions on the disposable folders created above.
+        batches = (preview.plans[:1], preview.plans[1:2], preview.plans[2:4], preview.plans[4:])
+        for index, rows in enumerate(batches):
+            result = executor.execute(library, rows, confirmed=True)
+            if result.success_count != len(rows):
+                raise RuntimeError("Demo rename failed")
+            if index == 1 and undo.undo(result.transaction_id, confirmed=True).success_count != 1:
+                raise RuntimeError("Demo undo failed")
+        full.navigate_to(MainPage.HISTORY)
+        deadline = time.monotonic() + 10
+        while full.rename_history_page.checking_paths():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Demo path check did not complete")
+            QTest.qWait(10)
+        capture("history", full)
     finally:
         full.close()
         light.close()
@@ -132,8 +170,8 @@ def render(app: QApplication, output: Path, database: Database, width: int, heig
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("build/desktop-preview"))
-    parser.add_argument("--width", type=int, default=1160)
-    parser.add_argument("--height", type=int, default=800)
+    parser.add_argument("--width", type=int, default=1240)
+    parser.add_argument("--height", type=int, default=840)
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(exist_ok=True, parents=True)

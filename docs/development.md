@@ -24,7 +24,7 @@ $py = ".\.venv\Scripts\python.exe"
 
 窗口、轻量模式拖放区和“关于与帮助”页共用「收仓」的[透明原图](../assets/branding/app_icon.png)。更新原图后，运行 `& $py tools/build_icon.py` 重新生成 [Windows 多尺寸图标](../assets/branding/app_icon.ico)，再打包。
 
-文档截图使用 125% 缩放。用上面的预览工具重拍后，将 `lightweight.png`、`organizer.png`、`lookup.png` 和 `naming.png` 同步到 [images](images/)。
+文档截图使用 125% 缩放。系统缩放为 100% 时，可在运行预览工具前设置 `$env:QT_SCALE_FACTOR = "1.25"`。预览工具在临时作品库里执行重命名和撤销，历史截图只显示相对路径。重拍后，将 `lightweight.png`、`organizer.png`、`lookup.png`、`naming.png` 和 `history.png` 同步到 [images](images/)。
 
 ## 选择测试
 
@@ -33,6 +33,8 @@ $py = ".\.venv\Scripts\python.exe"
 | 修改点 | 从这里开始 |
 | --- | --- |
 | 设置布局、实时预览 | `tests/ui/test_settings_page.py` |
+| 窗口缩放、首次悬停 | `tests/ui/test_main_window.py`、`tests/ui/test_theme.py` |
+| 改名确认、撤销范围和历史标题 | `tests/ui/test_confirmations.py`、`tests/ui/test_rename_history_page.py` |
 | 查询、复制与导航 | `tests/ui/test_lookup_page.py`、`tests/ui/test_name_copy.py` |
 | 语言版本、特典搜索 | `tests/ui/test_translation_lookup.py`、`tests/ui/test_bonus_lookup.py` |
 | 扫描与文件夹改名 | `tests/services/test_folder_scanner.py`、`tests/services/test_rename_executor.py` |
