@@ -20,6 +20,12 @@ $py = ".\.venv\Scripts\python.exe"
 & $py tools/smoke_windows.py
 ```
 
+### 应用图标和截图
+
+窗口、轻量模式拖放区和“关于与帮助”页共用「收仓」的[透明原图](../assets/branding/app_icon.png)。更新原图后，运行 `& $py tools/build_icon.py` 重新生成 [Windows 多尺寸图标](../assets/branding/app_icon.ico)，再打包。
+
+文档截图使用 125% 缩放。用上面的预览工具重拍后，将 `lightweight.png`、`organizer.png`、`lookup.png` 和 `naming.png` 同步到 [images](images/)。
+
 ## 选择测试
 
 开发时先运行与改动相关的用例。修复问题时，尽量用一条可复现原问题的操作或数据来验证结果。

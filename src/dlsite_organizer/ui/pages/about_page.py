@@ -229,7 +229,8 @@ class AboutPage(QWidget):
         self.branding_image.setObjectName("aboutBrandingImage")
         self.branding_image.setFixedSize(104, 104)
         self.branding_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.branding_image.setAccessibleName("DLsite Organizer 图标")
+        self.branding_image.setAccessibleName("DLsite Organizer 吉祥物，仓鼠收仓")
+        self.branding_image.setToolTip("收仓 · DLsite Organizer 吉祥物")
         dpr = self.devicePixelRatioF()
         pixmap = load_branding_pixmap(round(self.branding_image.width() * dpr))
         if pixmap is None:

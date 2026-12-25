@@ -1,5 +1,7 @@
 # DLsite Organizer
 
+<img align="right" src="assets/branding/app_icon.png" width="96" height="96" alt="抱着文件夹的仓鼠「收仓」" title="收仓 · DLsite Organizer 吉祥物">
+
 在 Windows 上用 RJ、BJ 或 VJ 编号查询作品，把本地文件夹整理成喜欢的名字。
 
 **`RJ01234567` → `[RJ01234567][雨音レコード]海辺の図書室`**
