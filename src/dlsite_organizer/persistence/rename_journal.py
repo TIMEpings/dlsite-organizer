@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import ntpath
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -13,6 +15,7 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session, aliased
 
 from dlsite_organizer.domain.rename_execution import (
+    DirectoryIdentity,
     ExecutionStatus,
     RenameOperation,
     RenameTransaction,
@@ -32,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 _UNRESOLVED_UNDO_STATES = tuple(state.value for state in UndoTransactionState if state.unresolved)
 
+type RenameIntent = tuple[Path, Path] | tuple[Path, Path, DirectoryIdentity]
+
 
 class JournalError(RuntimeError):
     """A journal read or write could not be completed safely."""
@@ -49,11 +54,15 @@ class RenameJournal(Protocol):
         ...
 
     def create_transaction(
-        self, root: Path, operations: Sequence[tuple[Path, Path]]
+        self, root: Path, operations: Sequence[RenameIntent]
     ) -> RenameTransaction:
         ...
 
     def get_transaction(self, transaction_id: str) -> RenameTransaction:
+        ...
+
+    def newer_rename(self, transaction_id: str, paths: Sequence[Path]) -> Path | None:
+        """Find a current path reused by a later, still active rename."""
         ...
 
     def list_transactions(
@@ -124,7 +133,7 @@ class UnavailableRenameJournal:
         raise JournalUnavailableError('事务日志不可用，已禁止文件系统重命名。')
 
     def create_transaction(
-        self, root: Path, operations: Sequence[tuple[Path, Path]]
+        self, root: Path, operations: Sequence[RenameIntent]
     ) -> RenameTransaction:
         del root, operations
         self._raise()
@@ -132,6 +141,10 @@ class UnavailableRenameJournal:
 
     def get_transaction(self, transaction_id: str) -> RenameTransaction:
         del transaction_id
+        self._raise()
+        raise AssertionError('unreachable')
+
+    def newer_rename(self, transaction_id: str, paths: Sequence[Path]) -> Path | None:
         self._raise()
         raise AssertionError('unreachable')
 
@@ -235,7 +248,7 @@ class TransactionJournal:
         return self._database.initialized
 
     def create_transaction(
-        self, root: Path, operations: Sequence[tuple[Path, Path]]
+        self, root: Path, operations: Sequence[RenameIntent]
     ) -> RenameTransaction:
         self._ensure_available()
         transaction_id = uuid.uuid4().hex
@@ -265,13 +278,15 @@ class TransactionJournal:
                         status=TransactionStatus.PENDING.value,
                     )
                 )
-                for sequence, (source, target) in enumerate(operations, start=1):
+                for sequence, intent in enumerate(operations, start=1):
+                    source, target = intent[:2]
                     session.add(
                         RenameOperationRecord(
                             transaction_id=transaction_id,
                             sequence=sequence,
                             source_path=str(_absolute_path(source)),
                             target_path=str(_absolute_path(target)),
+                            source_identity=json.dumps(intent[2]) if len(intent) == 3 else None,
                             status=ExecutionStatus.PENDING.value,
                             error=None,
                             executed_at=None,
@@ -301,6 +316,30 @@ class TransactionJournal:
         except Exception as exc:
             logger.exception('Could not read rename transaction journal %s', transaction_id)
             raise JournalError('无法读取重命名事务日志。') from exc
+
+    def newer_rename(self, transaction_id: str, paths: Sequence[Path]) -> Path | None:
+        """Check path reuse in insertion order, even with clock changes or legacy rows."""
+        self._ensure_available()
+        keys = {ntpath.normcase(str(path)) for path in paths}
+        op = RenameOperationRecord
+        latest = (
+            select(func.max(op.id)).where(op.transaction_id == transaction_id).scalar_subquery()
+        )
+        query = (
+            select(op.source_path, op.target_path)
+            .where(
+                op.id > latest,
+                op.status == ExecutionStatus.SUCCESS.value,
+                op.undo_status != UndoStatus.SUCCESS.value,
+            )
+            .execution_options(yield_per=256)
+        )
+        with self._database.session() as session:
+            for source, target in session.execute(query):
+                for path in (source, target):
+                    if ntpath.normcase(path) in keys:
+                        return Path(path)
+        return None
 
     def list_transactions(
         self, *, limit: int, offset: int = 0
@@ -701,6 +740,13 @@ def _operation_or_raise(
     return operation
 
 
+def _read_identity(value: str | None) -> DirectoryIdentity | None:
+    if value is None:
+        return None
+    device, index, birth_ns = json.loads(value)
+    return device, index, birth_ns
+
+
 def _read_transaction(session: Session, record: RenameTransactionRecord) -> RenameTransaction:
     operations = session.scalars(
         select(RenameOperationRecord)
@@ -726,6 +772,7 @@ def _read_transaction(session: Session, record: RenameTransactionRecord) -> Rena
                 sequence=operation.sequence,
                 source_path=Path(operation.source_path),
                 target_path=Path(operation.target_path),
+                source_identity=_read_identity(operation.source_identity),
                 status=ExecutionStatus(operation.status),
                 error=operation.error,
                 executed_at=_as_utc(operation.executed_at) if operation.executed_at else None,

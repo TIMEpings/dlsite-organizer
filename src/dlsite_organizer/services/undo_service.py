@@ -1,4 +1,4 @@
-"""Journal-driven, preflighted undo for the latest rename transaction."""
+"""Journal-driven, preflighted undo for a selected or latest rename transaction."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from dlsite_organizer.domain.rename_execution import (
+    UNDO_BLOCKED_BY_BATCH,
     RenameOperation,
     RenameTransaction,
     TransactionStatus,
@@ -86,6 +87,7 @@ class UndoService:
         self,
         transaction_id: str | None = None,
         *,
+        expected: RenameTransaction | None = None,
         confirmed: bool = False,
         progress_callback: ExecutionProgressCallback | None = None,
     ) -> UndoResult:
@@ -93,6 +95,7 @@ class UndoService:
         with self._mutation_gate.acquire():
             return self._undo(
                 transaction_id,
+                expected=expected,
                 confirmed=confirmed,
                 progress_callback=progress_callback,
             )
@@ -101,6 +104,7 @@ class UndoService:
         self,
         transaction_id: str | None = None,
         *,
+        expected: RenameTransaction | None = None,
         confirmed: bool = False,
         progress_callback: ExecutionProgressCallback | None = None,
     ) -> UndoResult:
@@ -155,6 +159,12 @@ class UndoService:
                 error='没有可撤销的重命名记录。',
             )
 
+        if expected is not None and transaction != expected:
+            return UndoResult(
+                status=TransactionStatus.FAILED,
+                transaction=None,
+                error="批次记录已变化，请重新核对后再撤销。",
+            )
         ordered = pending_undo_operations(transaction.operations)
         if transaction.status is TransactionStatus.UNDONE or not ordered:
             return UndoResult(
@@ -189,6 +199,22 @@ class UndoService:
                 error='尚未确认撤销。',
             )
 
+        if transaction_id is not None:
+            try:
+                reused = self._journal.newer_rename(
+                    transaction_id, [op.target_path for op in ordered],
+                )
+            except Exception:
+                logger.exception("Could not verify later renames before undo")
+                return UndoResult(
+                    status=TransactionStatus.FAILED, transaction=None,
+                    error="无法核对后续重命名记录，已暂停撤销。",
+                )
+            if reused is not None:
+                return UndoResult(
+                    status=TransactionStatus.FAILED, transaction=None,
+                    error=f"后续批次使用了“{reused.name}”，请先撤销相关批次。",
+                )
         root = absolute_path(transaction.root)
         preflight = _undo_preflight(
             root,
@@ -202,7 +228,7 @@ class UndoService:
             if len(issues) > 1:
                 message += f" 另有 {len(issues) - 1} 项冲突。"
             errors = {
-                op.sequence: issues.get(op.sequence, "同批其他项目有冲突，未撤销。")
+                op.sequence: issues.get(op.sequence, UNDO_BLOCKED_BY_BATCH)
                 for op in ordered
             }
             try:
@@ -465,6 +491,7 @@ def _undo_preflight(
         try:
             current_identities[operation.sequence] = _undo_operation_identity(
                 root, operation, case_insensitive=case_insensitive, root_identity=root_identity,
+                current_identity=operation.source_identity,
             )
             paths[operation.sequence] = (
                 absolute_path(operation.target_path), absolute_path(operation.source_path),

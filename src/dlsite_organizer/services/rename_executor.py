@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
@@ -113,11 +113,61 @@ class RenameExecutor:
                 progress_callback=progress_callback,
             )
 
+    def reapply(
+        self,
+        transaction: RenameTransaction,
+        *,
+        confirmed: bool = False,
+        progress_callback: ExecutionProgressCallback | None = None,
+    ) -> RenameExecutionResult:
+        """Repeat the confirmed names as a fresh batch, preserving the undone record."""
+        def reject(message: str) -> RenameExecutionResult:
+            return RenameExecutionResult(
+                status=TransactionStatus.FAILED, transaction=None, error=message,
+            )
+
+        if not confirmed:
+            return reject("尚未确认重新应用。")
+        if self._journal is None or not self.available:
+            return reject("重命名记录暂不可用，已暂停重新应用。")
+        with self._mutation_gate.acquire():
+            try:
+                current = self._journal.get_transaction(transaction.transaction_id)
+                if current != transaction:
+                    return reject("批次记录已变化，请重新核对后再应用。")
+                operations = current.reapply_operations
+                if not operations:
+                    return reject("这个批次没有可重新应用的项目。")
+                reused = self._journal.newer_rename(
+                    current.transaction_id, [op.source_path for op in operations],
+                )
+            except Exception:
+                logger.exception("Could not verify journal before reapplying a rename")
+                return reject("无法核对重命名记录，已暂停重新应用。")
+            if reused is not None:
+                return reject(f"后续批次使用了“{reused.name}”，请先撤销相关批次。")
+            plans = tuple(
+                RenamePlan(
+                    source_path=op.source_path, current_name=op.source_path.name,
+                    target_path=op.target_path, proposed_name=op.target_path.name,
+                    work_code=None, work=None, status=RenamePlanStatus.READY,
+                )
+                for op in operations
+            )
+            return self._execute(
+                current.root, plans, confirmed=True, progress_callback=progress_callback,
+                expected_identities={
+                    op.source_path: op.source_identity for op in operations
+                    if op.source_identity is not None
+                },
+            )
+
     def _execute(
         self,
         root_path: Path | str,
         plans: Sequence[RenamePlan],
         *,
+        expected_identities: Mapping[Path, DirectoryIdentity] | None = None,
         confirmed: bool = False,
         progress_callback: ExecutionProgressCallback | None = None,
     ) -> RenameExecutionResult:
@@ -171,7 +221,10 @@ class RenameExecutor:
                 ordered, ExecutionStatus.REJECTED, '请在重命名历史中核对上次操作。'
             )
         root = absolute_path(root_path)
-        checks = _preflight(root, ordered, case_insensitive=self._case_insensitive)
+        checks = _preflight(
+            root, ordered, case_insensitive=self._case_insensitive,
+            expected_identities=expected_identities,
+        )
         issues = checks.issues
         if issues:
             logger.warning(
@@ -202,7 +255,10 @@ class RenameExecutor:
         try:
             transaction = self._journal.create_transaction(
                 root,
-                tuple((plan.source_path, _require_target(plan)) for plan in ordered),
+                tuple(
+                    (plan.source_path, _require_target(plan), checks.sources[index])
+                    for index, plan in enumerate(ordered, start=1)
+                ),
             )
         except Exception:
             logger.exception('Could not create journal before rename mutation')
@@ -439,6 +495,7 @@ def _preflight(
     plans: Sequence[RenamePlan],
     *,
     case_insensitive: bool,
+    expected_identities: Mapping[Path, DirectoryIdentity] | None = None,
 ) -> _RenamePreflight:
     issues: dict[int, str] = {}
     paths: dict[int, tuple[Path, Path]] = {}
@@ -470,6 +527,10 @@ def _preflight(
                 issues[index] = "目标文件夹不在根目录下。"
                 continue
             identities[index] = directory_identity(source, "源文件夹")
+            if expected_identities is not None:
+                expected = expected_identities.get(source)
+                if expected is not None and identities[index] != expected:
+                    raise RenamePreconditionError("源文件夹已被替换。")
             paths[index] = source, target
         except RenamePreconditionError as exc:
             issues[index] = str(exc)

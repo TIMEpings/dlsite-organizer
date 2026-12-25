@@ -64,6 +64,8 @@ class RenameOperationRecord(Base):
     sequence: Mapped[int] = mapped_column(Integer)
     source_path: Mapped[str] = mapped_column(String)
     target_path: Mapped[str] = mapped_column(String)
+    # File indices can exceed the signed 64-bit range of SQLite INTEGER.
+    source_identity: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String(32), index=True)
     error: Mapped[str | None] = mapped_column(String, nullable=True)
     executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -115,6 +117,10 @@ class Database:
                     connection.execute(
                         text(f"ALTER TABLE rename_transactions ADD COLUMN {name} {definition}")
                     )
+            # Existing operations have no trustworthy identity to backfill.
+            self._add_missing_columns(
+                connection, "rename_operations", {"source_identity": "VARCHAR"}
+            )
             # Both fresh and upgraded databases need the same lookup path. A
             # status-only index can scan all successful operations per batch.
             connection.execute(text(

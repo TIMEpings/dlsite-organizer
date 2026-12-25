@@ -14,6 +14,10 @@ from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
+# Device, file index and (where available) creation time in nanoseconds.
+DirectoryIdentity = tuple[int, int, int | None]
+UNDO_BLOCKED_BY_BATCH = "同批其他项目有冲突，未撤销。"
+
 
 class TransactionStatus(StrEnum):
     """Lifecycle state of one filesystem operation journal."""
@@ -76,6 +80,14 @@ class RenameOperation:
     undo_error: str | None = None
     undone_at: datetime | None = None
     operation_id: int | None = None
+    source_identity: DirectoryIdentity | None = None
+
+    @property
+    def display_undo_status(self) -> UndoStatus:
+        """A blocked batch records a conflict on every row, including untouched peers."""
+        if self.undo_status is UndoStatus.CONFLICT and self.undo_error == UNDO_BLOCKED_BY_BATCH:
+            return UndoStatus.PENDING
+        return self.undo_status
 
 
 def _needs_undo(operation: RenameOperation) -> bool:
@@ -123,6 +135,27 @@ class RenameTransaction:
         return self.display_status in {
             TransactionStatus.PENDING, TransactionStatus.RECOVERY_REQUIRED,
         }
+
+    @property
+    def undoable_count(self) -> int:
+        if self.display_status not in {
+            TransactionStatus.COMPLETED, TransactionStatus.PARTIAL, TransactionStatus.UNDO_PARTIAL,
+        }:
+            return 0
+        return pending_undo_count(self.operations)
+
+    @property
+    def reapply_operations(self) -> tuple[RenameOperation, ...]:
+        """Replay only the successful part of a fully reversed batch."""
+        if (
+            self.display_status is not TransactionStatus.UNDONE
+            or pending_undo_count(self.operations)
+        ):
+            return ()
+        return tuple(
+            op for op in self.operations
+            if op.status is ExecutionStatus.SUCCESS and op.undo_status is UndoStatus.SUCCESS
+        )
 
 
 @dataclass(frozen=True, slots=True)

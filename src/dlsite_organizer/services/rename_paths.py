@@ -9,7 +9,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from pathlib import Path
 
-DirectoryIdentity = tuple[int, int, int | None]
+from dlsite_organizer.domain.rename_execution import DirectoryIdentity
 
 
 class RenamePreconditionError(RuntimeError):
