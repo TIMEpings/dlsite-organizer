@@ -46,6 +46,10 @@ def test_observation_layout_and_compact_facts(history, count: int) -> None:
         page.show()
         app.processEvents()
         assert page.journal_facts_label.text() == f"{count} 项成功"
+        item = page.transaction_list.item(0)
+        title = "source-0" if count == 1 else "source-0 等 20 项"
+        assert title in item.text().splitlines()
+        assert "source-0 → target-0" in item.toolTip() and str(root) in item.toolTip()
         assert page.operations_table.isColumnHidden(2)
         execution_group = page.execution_error_value.parentWidget()
         undo_group = page.undo_error_value.parentWidget()

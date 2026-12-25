@@ -34,7 +34,6 @@ from dlsite_organizer.domain.rename_execution import (
     ExecutionStatus,
     UndoResult,
     UndoStatus,
-    pending_undo_count,
 )
 from dlsite_organizer.services.quick_rename import (
     QuickRenameResult,
@@ -43,6 +42,7 @@ from dlsite_organizer.services.quick_rename import (
 )
 from dlsite_organizer.services.undo_service import UndoService
 from dlsite_organizer.ui.confirmations import confirm_undo
+from dlsite_organizer.ui.formatting import batch_title
 from dlsite_organizer.ui.theme import apply_light_theme, light_stylesheet
 from dlsite_organizer.ui.theme.icons import lightweight_action_icon
 from dlsite_organizer.ui.theme.palette import use_custom_focus_border
@@ -152,7 +152,6 @@ class LightweightWindow(QMainWindow):
         self.full_mode_button.setText("完整模式")
         self.full_mode_button.setProperty("modeSwitch", True)
         self.undo_button.setShortcut("Ctrl+Z")
-        self.undo_button.setToolTip("撤销最近一次重命名  Ctrl+Z")
         self.settings_button.setShortcut("Ctrl+,")
         self.settings_button.setToolTip("设置  Ctrl+,")
         self.full_mode_button.setToolTip("先预览再重命名，也可以查询作品和查看历史")
@@ -341,8 +340,7 @@ class LightweightWindow(QMainWindow):
         if transaction is None:
             self._refresh_recent_transaction()
             return
-        count = pending_undo_count(transaction.operations)
-        if not confirm_undo(self, transaction.root, count):
+        if not confirm_undo(self, transaction):
             return
         self._start_action(
             lambda callback: self._undo_service.undo(
@@ -470,6 +468,7 @@ class LightweightWindow(QMainWindow):
         self._refresh_recent_transaction()
 
     def _refresh_recent_transaction(self) -> None:
+        self.undo_button.setToolTip("撤销最近一次重命名  Ctrl+Z")
         try:
             unresolved = self._undo_service.unresolved_transaction()
             if unresolved is not None:
@@ -494,6 +493,9 @@ class LightweightWindow(QMainWindow):
             return
         self.drop_zone.set_drop_enabled(True)
         self.undo_button.setEnabled(summary is not None and summary.pending_count > 0)
+        if summary is not None and summary.pending_count:
+            title = batch_title(summary.next_name, summary.pending_count)
+            self.undo_button.setToolTip(f"撤销重命名  Ctrl+Z\n{title}")
 
     def is_busy(self) -> bool:
         return self._thread is not None or (

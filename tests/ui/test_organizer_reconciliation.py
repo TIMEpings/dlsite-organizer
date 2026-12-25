@@ -122,6 +122,28 @@ def test_replace_append_remove_and_request_boundaries(qapp, tmp_path):
     assert state.checked_ready_count == 2
 
 
+def test_rename_dialog_uses_preview_and_does_not_execute_after_invalidation(review, monkeypatch):
+    page, _, _, _, root, _ = review
+    page.set_root_path(root.parent / "next-input")
+    checked_codes(page, {"RJ000002"})
+    plan, = page.selected_ready_plans()
+    observed = []
+
+    def invalidate(dialog):
+        observed.append((dialog.informativeText(), dialog.detailedText()))
+        page.mark_filesystem_changed()
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "exec", invalidate)
+    monkeypatch.setattr(page, "_start_action", lambda *_: pytest.fail("stale preview"))
+    page.execute_rename()
+    context, details = observed.pop()
+    assert plan.source_path.name in context and str(root) in context + details
+    assert "next-input" not in context + details
+    assert not page.is_busy() and page.state.stale
+    assert plan.source_path.is_dir()
+
+
 def test_real_execute_refresh_two_batches_navigation_and_manual_reset(qapp, review, monkeypatch):
     page, _service, _executor, _journal, root, _lookup = review
     next_root = root.parent / "next-input"

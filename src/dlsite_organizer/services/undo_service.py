@@ -9,7 +9,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from dlsite_organizer.domain.rename_execution import (
-    ExecutionStatus,
     RenameOperation,
     RenameTransaction,
     TransactionStatus,
@@ -17,6 +16,7 @@ from dlsite_organizer.domain.rename_execution import (
     UndoStatus,
     UndoSummary,
     UndoTransactionState,
+    pending_undo_operations,
 )
 from dlsite_organizer.persistence.rename_journal import RenameJournal
 from dlsite_organizer.services.mutation_gate import MutationGate, shared_mutation_gate
@@ -155,13 +155,8 @@ class UndoService:
                 error='没有可撤销的重命名记录。',
             )
 
-        pending = [
-            operation
-            for operation in transaction.operations
-            if operation.status is ExecutionStatus.SUCCESS
-            and operation.undo_status is not UndoStatus.SUCCESS
-        ]
-        if transaction.status is TransactionStatus.UNDONE or not pending:
+        ordered = pending_undo_operations(transaction.operations)
+        if transaction.status is TransactionStatus.UNDONE or not ordered:
             return UndoResult(
                 status=TransactionStatus.FAILED,
                 transaction=transaction,
@@ -195,7 +190,6 @@ class UndoService:
             )
 
         root = absolute_path(transaction.root)
-        ordered = tuple(sorted(pending, key=lambda item: item.sequence, reverse=True))
         preflight = _undo_preflight(
             root,
             ordered,

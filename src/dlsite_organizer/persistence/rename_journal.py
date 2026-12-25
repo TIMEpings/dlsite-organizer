@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Protocol
 
 from sqlalchemy import func, or_, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from dlsite_organizer.domain.rename_execution import (
     ExecutionStatus,
@@ -313,34 +313,33 @@ class TransactionJournal:
             raise ValueError('transaction page offset must not be negative')
         try:
             with self._database.session() as session:
-                records = session.scalars(
-                    select(RenameTransactionRecord)
-                    .order_by(
-                        RenameTransactionRecord.created_at.desc(),
-                        RenameTransactionRecord.id.desc(),
-                    )
+                # Page the headers first, so older batches never have to load
+                # their paths or count their operations for this page.
+                record = RenameTransactionRecord
+                page = (
+                    select(record)
+                    .order_by(record.created_at.desc(), record.id.desc())
                     .limit(limit)
                     .offset(offset)
-                ).all()
-                if not records:
-                    return ()
-                count_rows = session.execute(
-                    select(
-                        RenameOperationRecord.transaction_id,
-                        func.count(RenameOperationRecord.id),
-                    )
-                    .where(
-                        RenameOperationRecord.transaction_id.in_([record.id for record in records])
-                    )
-                    .group_by(RenameOperationRecord.transaction_id)
-                ).all()
-                counts = {
-                    transaction_id: int(operation_count)
-                    for transaction_id, operation_count in count_rows
-                }
+                    .subquery()
+                )
+                header = aliased(record, page)
+                op = RenameOperationRecord
+                # Use the (transaction_id, sequence) index to sample just one
+                # pair per batch. Keep empty and older journals in the list.
+                belongs = op.transaction_id == header.id
+                count = select(func.count()).where(belongs).correlate(header)
+                first = (
+                    select(op.id).where(belongs).order_by(op.sequence).limit(1).correlate(header)
+                )
+                rows = session.execute(
+                    select(header, count.scalar_subquery(), op.source_path, op.target_path)
+                    .outerjoin(op, op.id == first.scalar_subquery())
+                    .order_by(header.created_at.desc(), header.id.desc())
+                )
                 return tuple(
-                    _to_transaction_summary(record, counts.get(record.id, 0))
-                    for record in records
+                    _to_transaction_summary(record, int(total), source, target)
+                    for record, total, source, target in rows
                 )
         except ValueError:
             raise
@@ -354,14 +353,26 @@ class TransactionJournal:
         try:
             with self._database.session() as session:
                 batch = _latest_undoable().subquery()
-                pending = select(func.count()).where(*_pending_operations(batch.c.id))
+                pending = _pending_operations(batch.c.id)
+                count = select(func.count()).where(*pending)
+                next_path = (
+                    select(RenameOperationRecord.target_path)
+                    .where(*pending)
+                    .order_by(RenameOperationRecord.sequence.desc())
+                    .limit(1)
+                )
                 result = session.execute(
-                    select(batch.c.id, batch.c.root, batch.c.created_at, pending.scalar_subquery())
+                    select(
+                        batch.c.id, batch.c.root, batch.c.created_at,
+                        count.scalar_subquery(), next_path.scalar_subquery(),
+                    )
                 ).first()
                 if result is None:
                     return None
-                key, root, created_at, count = result
-                return UndoSummary(key, Path(root), _as_utc(created_at), int(count))
+                key, root, created_at, total, path = result
+                return UndoSummary(
+                    key, Path(root), _as_utc(created_at), int(total), Path(path).name
+                )
         except Exception as exc:
             raise JournalError('无法读取最近可撤销的重命名记录。') from exc
 
@@ -727,6 +738,8 @@ def _read_transaction(session: Session, record: RenameTransactionRecord) -> Rena
 def _to_transaction_summary(
     record: RenameTransactionRecord,
     operation_count: int,
+    source: str | None,
+    target: str | None,
 ) -> RenameTransactionSummary:
     return RenameTransactionSummary(
         transaction_id=record.id,
@@ -735,6 +748,8 @@ def _to_transaction_summary(
         status=TransactionStatus(record.status),
         undo_state=UndoTransactionState(record.undo_state) if record.undo_state else None,
         operation_count=operation_count,
+        first_source_name=Path(source).name if source else "",
+        first_target_name=Path(target).name if target else "",
     )
 
 

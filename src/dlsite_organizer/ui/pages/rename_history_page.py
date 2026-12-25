@@ -226,7 +226,7 @@ class RenameHistoryPage(QWidget):
         heading.addWidget(self.created_at_label)
         layout.addLayout(heading)
         self.root_path_value, self.copy_root_path_button = self._add_path_detail_row(
-            layout, "根目录", "复制根目录"
+            layout, "位置", "复制所在目录"
         )
         self.recovery_banner = StatusBanner(self)
         layout.addWidget(self.recovery_banner)
@@ -344,7 +344,7 @@ class RenameHistoryPage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(8)
         label = _caption(label_text)
-        label.setMinimumWidth(label.fontMetrics().horizontalAdvance("根目录") + 4)
+        label.setMinimumWidth(label.fontMetrics().horizontalAdvance("位置") + 4)
         row.addWidget(label)
         field = _ElidedPathLabel()
         field.setAccessibleName(label_text)

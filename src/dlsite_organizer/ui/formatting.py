@@ -16,3 +16,8 @@ def local_datetime(value: datetime, local_timezone: tzinfo | None = None) -> dat
 def local_wall_time(value: datetime, local_timezone: tzinfo | None = None) -> str:
     local = local_datetime(value, local_timezone)
     return f"{local:%Y-%m-%d %H:%M:%S}"
+
+
+def batch_title(name: str, count: int) -> str:
+    """Identify a batch by a folder involved in the operation."""
+    return f"{name} 等 {count} 项" if count > 1 else name

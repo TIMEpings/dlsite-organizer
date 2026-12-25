@@ -13,18 +13,19 @@ from PySide6.QtWidgets import (
 )
 
 from dlsite_organizer.domain.rename_execution import RenameTransactionSummary, TransactionStatus
-from dlsite_organizer.ui.formatting import local_wall_time
+from dlsite_organizer.ui.formatting import batch_title, local_wall_time
 from dlsite_organizer.ui.theme.tokens import LIGHT_COLORS
 
 
 class HistoryBatchList(QListWidget):
-    """List batches by directory, time, outcome and count."""
+    """Identify batches by their original folder, with location and time below."""
 
     ID_ROLE = Qt.ItemDataRole.UserRole
     STATUS_ROLE = Qt.ItemDataRole.UserRole + 1
     ROOT_ROLE = Qt.ItemDataRole.UserRole + 2
     COUNT_ROLE = Qt.ItemDataRole.UserRole + 3
     TIME_ROLE = Qt.ItemDataRole.UserRole + 4
+    NAME_ROLE = Qt.ItemDataRole.UserRole + 5
 
     def __init__(self) -> None:
         super().__init__()
@@ -47,16 +48,23 @@ class HistoryBatchList(QListWidget):
         status = transaction_status_text(transaction.display_status)
         count = transaction.operation_count
         root = transaction.root.name or str(transaction.root)
-        accessible_text = f"{transaction.root}，{local_time}，{count} 项，{status}"
-        item = QListWidgetItem(f"{local_time}\n{count} 项 · {status}")
+        source = transaction.first_source_name
+        title = batch_title(source or root, count)
+        context = str(transaction.root)
+        if source:
+            pair = f"{source} → {transaction.first_target_name}"
+            context = f"{pair}\n{context}" if count == 1 else f"首项　{pair}\n{context}"
+        accessible_text = f"{context}，{local_time}，{count} 项，{status}"
+        item = QListWidgetItem(f"{local_time}\n{title}\n{count} 项 · {status}")
         item.setSizeHint(QSize(0, 64))
         item.setData(self.ID_ROLE, transaction.transaction_id)
         item.setData(self.STATUS_ROLE, transaction.display_status)
         item.setData(self.ROOT_ROLE, root)
+        item.setData(self.NAME_ROLE, source or root)
         item.setData(self.COUNT_ROLE, count)
         item.setData(self.TIME_ROLE, local_time)
         item.setData(Qt.ItemDataRole.AccessibleTextRole, accessible_text)
-        item.setData(Qt.ItemDataRole.ToolTipRole, str(transaction.root))
+        item.setData(Qt.ItemDataRole.ToolTipRole, context)
         self.addItem(item)
         return item
 
@@ -154,7 +162,7 @@ def _paint_master_status_mark(painter, rect: QRectF, shape: str, color: str) -> 
 
 
 class _HistoryMasterDelegate(QStyledItemDelegate):
-    """Prefer the folder and outcome, with a single line for time and size."""
+    """Prefer the folder and outcome, with a single line for time and location."""
 
     def paint(self, painter, option, index) -> None:
         painter.save()
@@ -171,7 +179,6 @@ class _HistoryMasterDelegate(QStyledItemDelegate):
             painter.setPen(QPen(QColor(LIGHT_COLORS.focus), 1))
         painter.drawRoundedRect(rect, 7, 7)
 
-        count = f"{index.data(HistoryBatchList.COUNT_ROLE)} 项"
         status = TransactionStatus(index.data(HistoryBatchList.STATUS_ROLE))
         label = transaction_status_text(status)
         shape, color = _master_status_visual(status)
@@ -190,11 +197,13 @@ class _HistoryMasterDelegate(QStyledItemDelegate):
         font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)
         painter.setPen(QColor(LIGHT_COLORS.text_primary))
-        title = str(index.data(HistoryBatchList.ROOT_ROLE) or "")
-        title = QFontMetricsF(font).elidedText(
-            title, Qt.TextElideMode.ElideMiddle, max(0.0, left - 6 - top.left())
-        )
-        painter.drawText(top, left_aligned, title)
+        # Reserve the count even when the first folder has a long title.
+        name = index.data(HistoryBatchList.NAME_ROLE)
+        suffix = batch_title("", index.data(HistoryBatchList.COUNT_ROLE))
+        metrics = QFontMetricsF(font)
+        room = left - 6 - top.left() - metrics.horizontalAdvance(suffix)
+        name = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, max(0.0, room))
+        painter.drawText(top, left_aligned, name + suffix)
 
         font.setWeight(QFont.Weight.Normal)
         font.setPointSizeF(9.0)
@@ -202,11 +211,12 @@ class _HistoryMasterDelegate(QStyledItemDelegate):
         painter.setPen(QColor(LIGHT_COLORS.text_secondary))
         lower = rect.adjusted(9, 32, -9, -7)
         right_aligned = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        painter.drawText(lower, right_aligned, count)
         metrics = QFontMetricsF(font)
-        width = lower.width() - metrics.horizontalAdvance(count) - 4
-        shown = metrics.elidedText(
-            index.data(HistoryBatchList.TIME_ROLE), Qt.TextElideMode.ElideRight, max(0.0, width)
-        )
-        painter.drawText(lower, left_aligned, shown)
+        time = index.data(HistoryBatchList.TIME_ROLE)
+        painter.drawText(lower, left_aligned, time)
+        room = lower.width() - metrics.horizontalAdvance(time) - 12
+        root = index.data(HistoryBatchList.ROOT_ROLE)
+        if room > 0:
+            location = metrics.elidedText(root, Qt.TextElideMode.ElideMiddle, room)
+            painter.drawText(lower, right_aligned, location)
         painter.restore()

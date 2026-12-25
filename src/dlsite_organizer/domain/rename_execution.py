@@ -78,13 +78,21 @@ class RenameOperation:
     operation_id: int | None = None
 
 
-def pending_undo_count(operations: Iterable[RenameOperation]) -> int:
-    """Successful renames which have not yet been reversed."""
-    return sum(
+def _needs_undo(operation: RenameOperation) -> bool:
+    return (
         operation.status is ExecutionStatus.SUCCESS
         and operation.undo_status is not UndoStatus.SUCCESS
-        for operation in operations
     )
+
+
+def pending_undo_count(operations: Iterable[RenameOperation]) -> int:
+    """Successful renames which have not yet been reversed."""
+    return sum(map(_needs_undo, operations))
+
+
+def pending_undo_operations(operations: Iterable[RenameOperation]) -> tuple[RenameOperation, ...]:
+    """The confirmation and the executor must agree on membership and reverse order."""
+    return tuple(sorted(filter(_needs_undo, operations), key=lambda op: op.sequence, reverse=True))
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,17 +127,18 @@ class RenameTransaction:
 
 @dataclass(frozen=True, slots=True)
 class UndoSummary:
-    """The latest undo candidate, without materializing individual file paths."""
+    """The next name to restore and batch size, without loading every operation."""
 
     transaction_id: str
     root: Path
     created_at: datetime
     pending_count: int
+    next_name: str
 
 
 @dataclass(frozen=True, slots=True)
 class RenameTransactionSummary:
-    """Small journal header for bounded history lists without loading operation rows."""
+    """A stable name pair and counts for the history picker, even after undo."""
 
     transaction_id: str
     root: Path
@@ -137,6 +146,8 @@ class RenameTransactionSummary:
     status: TransactionStatus
     undo_state: UndoTransactionState | None = None
     operation_count: int = 0
+    first_source_name: str = ""
+    first_target_name: str = ""
 
     @property
     def display_status(self) -> TransactionStatus:

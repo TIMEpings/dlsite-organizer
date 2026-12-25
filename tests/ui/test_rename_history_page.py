@@ -130,6 +130,8 @@ def test_successful_history_can_be_opened_without_mutating_files_or_journal(
     assert "已完成" in item.text()
     list_timestamp = item.text().splitlines()[0]
     assert list_timestamp == local_wall_time(before.created_at)
+    assert source.name in item.text().splitlines()
+    assert item.toolTip() == f"{source.name} → {target.name}\n{root}"
     assert "(UTC" not in list_timestamp
     assert transaction.transaction_id not in page.detail_heading.text()
     assert page.transaction_id_value.text() == transaction.transaction_id
@@ -332,6 +334,12 @@ def test_transaction_master_width_is_resizable_and_detail_uses_remaining_space(
     root = tmp_path / "library"
     root.mkdir()
     _create_completed_transactions(journal, root, 3)
+    batch = journal.create_transaction(
+        root, ((root / "RJ123456", root / "first"), (root / "RJ123457", root / "second"))
+    )
+    for op in batch.operations:
+        journal.mark_operation_success(batch.transaction_id, op.sequence, batch.created_at)
+    journal.mark_transaction_completed(batch.transaction_id, batch.created_at)
 
     page = RenameHistoryPage(RenameHistoryService(journal))
     page.setStyleSheet(light_stylesheet())
@@ -347,9 +355,9 @@ def test_transaction_master_width_is_resizable_and_detail_uses_remaining_space(
     assert splitter.handleWidth() > 0
     assert master.width() < page.detail_scroll.width()
 
-    # Capture the actual row, including the delegate's smaller font and the count.
+    # The batch title carries the count. Its location is secondary to the name.
     batches = page.transaction_list
-    first_item = batches.item(0)
+    first_item = batches.find_batch(batch.transaction_id)
     assert first_item is not None
     option = QStyleOptionViewItem()
     option.rect = batches.visualItemRect(first_item)
@@ -359,10 +367,11 @@ def test_transaction_master_width_is_resizable_and_detail_uses_remaining_space(
         QPainter(image) as painter,
         patch.object(painter, "drawText", wraps=painter.drawText) as draw,
     ):
-        batches.itemDelegate().paint(painter, option, batches.model().index(0, 0))
+        batches.itemDelegate().paint(painter, option, batches.indexFromItem(first_item))
     labels = [call.args[-1] for call in draw.call_args_list]
     assert first_item.data(batches.TIME_ROLE) in labels
-    assert f"{first_item.data(batches.COUNT_ROLE)} 项" in labels
+    assert f"RJ123456 等 {first_item.data(batches.COUNT_ROLE)} 项" in labels
+    assert root.name in labels
 
     assert page.older_button.isHidden()
     assert page.newer_button.isHidden()

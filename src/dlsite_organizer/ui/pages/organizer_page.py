@@ -50,7 +50,6 @@ from dlsite_organizer.domain.rename_execution import (
     TransactionStatus,
     UndoResult,
     UndoStatus,
-    pending_undo_count,
 )
 from dlsite_organizer.services.drop_input import (
     DropInputError,
@@ -60,14 +59,14 @@ from dlsite_organizer.services.organizer import OrganizerPreview, OrganizerServi
 from dlsite_organizer.services.rename_executor import RenameExecutor
 from dlsite_organizer.services.rename_paths import normalized_path_identity
 from dlsite_organizer.services.undo_service import UndoService
-from dlsite_organizer.ui.confirmations import confirm_action, confirm_undo
+from dlsite_organizer.ui.confirmations import confirm_rename, confirm_undo
 from dlsite_organizer.ui.delegates.organizer_delegates import (
     OrganizerCheckDelegate,
     OrganizerStatusDelegate,
     OrganizerTextDelegate,
     OrganizerWorkDelegate,
 )
-from dlsite_organizer.ui.formatting import local_datetime
+from dlsite_organizer.ui.formatting import batch_title, local_datetime
 from dlsite_organizer.ui.models.organizer_preview_model import (
     OrganizerPreviewModel,
     plan_status_label,
@@ -1113,28 +1112,19 @@ class OrganizerPage(QWidget):
     def execute_rename(self) -> None:
         self._refresh_recent_transaction()
         plans = self.selected_ready_plans()
-        if self._execution_service is None or not self.state.can_execute or not plans:
-            return
-        warning_count = sum(bool(plan.warnings) for plan in plans)
-        root = (
-            str(self.state.preview.root_path)
-            if self.state.preview is not None
-            else self.state.input_root.strip()
-        )
-        warning = f"\n其中 {warning_count} 项包含路径警告。" if warning_count else ""
-        if not confirm_action(
-            self,
-            "确认重命名",
-            f"重命名这 {len(plans)} 个文件夹？",
-            action="重命名",
-            context=root + warning,
-            details="\n".join(f"{plan.source_path.name} → {plan.target_path}" for plan in plans),
-        ):
-            return
+        preview = self.state.preview
         service = self._execution_service
+        if service is None or preview is None or not self.state.can_execute or not plans:
+            return
+        if not confirm_rename(self, preview.root_path, plans, preview_count=len(preview.plans)):
+            return
+        # A modal dialog runs a nested event loop. A quick rename can invalidate
+        # the preview while the user is checking the names.
+        if self.state.preview is not preview or not self.state.can_execute:
+            return
         self._start_action(
             lambda callback: service.execute(
-                root,
+                preview.root_path,
                 plans,
                 confirmed=True,
                 progress_callback=callback,
@@ -1154,8 +1144,7 @@ class OrganizerPage(QWidget):
         if transaction is None:
             self._refresh_recent_transaction()
             return
-        count = pending_undo_count(transaction.operations)
-        if not confirm_undo(self, transaction.root, count):
+        if not confirm_undo(self, transaction):
             return
         service = self._undo_service
         # Undo snapshots/counts include successes from earlier partial attempts.
@@ -1341,12 +1330,13 @@ class OrganizerPage(QWidget):
         elif transaction is not None:
             pending = transaction.pending_count
             self._undo_pending = pending > 0
+            folder = batch_title(transaction.next_name, pending)
             self.recent_transaction_label.setText(
-                f"最近一次：{local_datetime(transaction.created_at):%Y-%m-%d %H:%M} · "
-                f"可撤销：{pending} 项"
+                f"可撤销：{pending} 项 · {local_datetime(transaction.created_at):%Y-%m-%d %H:%M}"
+                f" · {transaction.next_name}"
             )
             self.recent_transaction_label.set_extra_tooltip(
-                f"{transaction.root} · {transaction.transaction_id}"
+                f"{folder}\n{transaction.root} · {transaction.transaction_id}"
             )
         else:
             self.recent_transaction_label.setText("最近可撤销：无")

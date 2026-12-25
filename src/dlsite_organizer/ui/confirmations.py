@@ -1,10 +1,13 @@
 """Shared confirmation dialogs for actions that change names or settings."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox, QWidget
 
+from dlsite_organizer.domain.organizer import RenamePlan
+from dlsite_organizer.domain.rename_execution import RenameTransaction, pending_undo_operations
 from dlsite_organizer.ui.theme import ButtonRole, set_button_role
 
 
@@ -23,6 +26,7 @@ def confirm_action(
     dialog.setIcon(QMessageBox.Icon.Question)
     dialog.setWindowTitle(title)
     dialog.setTextFormat(Qt.TextFormat.PlainText)
+    dialog.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     dialog.setText(question)
     dialog.setInformativeText(context)
     if details:
@@ -40,11 +44,79 @@ def confirm_action(
         dialog.deleteLater()
 
 
-def confirm_undo(parent: QWidget, root: Path, count: int) -> bool:
+def confirm_rename(
+    parent: QWidget, root: Path, plans: Sequence[RenamePlan], *, preview_count: int
+) -> bool:
+    """Describe the checked rows in the committed preview, never the path being edited."""
+    count = len(plans)
+    if count == 1:
+        question = "重命名这个文件夹？"
+    elif count == preview_count:
+        question = f"重命名预览中的全部 {count} 个文件夹？"
+    else:
+        question = f"重命名勾选的 {count} 个文件夹？"
+    changes = [
+        (plan.source_path.name, plan.target_path.name, plan.warnings)
+        for plan in plans if plan.target_path is not None
+    ]
+    return len(changes) == count and _confirm_changes(parent, root, question, changes)
+
+
+def confirm_undo(parent: QWidget, transaction: RenameTransaction) -> bool:
+    """Show the reverse mapping, omitting failed and already restored operations."""
+    changes = [
+        (op.target_path.name, op.source_path.name, ())
+        for op in pending_undo_operations(transaction.operations)
+    ]
+    count = len(changes)
+    question = "恢复这个文件夹的原名？" if count == 1 else f"将这 {count} 个文件夹恢复为原名？"
+    return _confirm_changes(parent, transaction.root, question, changes, undo=True)
+
+
+def _confirm_changes(
+    parent: QWidget, root: Path, question: str,
+    changes: Sequence[tuple[str, str, tuple[str, ...]]], *, undo: bool = False,
+) -> bool:
+    if not changes:
+        return False
+
+    # Keep the action buttons reachable on small screens, even for long paths.
+    metrics = parent.fontMetrics()
+    width = max(300, min(480, parent.screen().availableGeometry().width() // 2 - 72))
+    mode = Qt.TextElideMode.ElideMiddle
+    location = metrics.elidedText(str(root), mode, width - metrics.horizontalAdvance("位置　"))
+    show_details = len(changes) > 1 or str(root) != location
+    shown: list[str] = []
+    if len(changes) == 1:
+        before, after, _ = changes[0]
+        for label, name in (("当前", before), ("恢复" if undo else "改为", after)):
+            value = metrics.elidedText(name, mode, width - metrics.horizontalAdvance(label + "　"))
+            show_details |= value != name
+            shown.append(f"{label}　{value}")
+    else:
+        # Short names donate their spare space to the other side of the arrow.
+        available = width - metrics.horizontalAdvance("  →  ")
+        for before, after, _ in changes[:3]:
+            half = available // 2
+            left = available - min(half, metrics.horizontalAdvance(after) + 1)
+            right = available - min(half, metrics.horizontalAdvance(before) + 1)
+            source = metrics.elidedText(before, mode, left)
+            target = metrics.elidedText(after, mode, right)
+            shown.append(f"{source}  →  {target}")
+        if len(changes) > 3:
+            shown.append(f"另有 {len(changes) - 3} 项")
+    warning_count = sum(bool(warnings) for _, _, warnings in changes)
+    details = ""
+    if show_details or warning_count:
+        rows = [f"位置　{root}"]
+        for before, after, warnings in changes:
+            rows.append(f"{before} → {after}")
+            rows.extend(warnings)
+        details = "\n".join(rows)
+    shown.append(f"\n位置　{location}")
+    if warning_count:
+        shown.append(f"其中 {warning_count} 项有路径警告。")
     return confirm_action(
-        parent,
-        "撤销重命名",
-        f"将 {count} 个文件夹恢复为原名？",
-        action="恢复原名",
-        context=str(root),
+        parent, "撤销重命名" if undo else "确认重命名", question,
+        action="恢复原名" if undo else "重命名", context="\n".join(shown), details=details,
     )

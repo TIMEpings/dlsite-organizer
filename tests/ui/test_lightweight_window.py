@@ -832,24 +832,28 @@ def test_undo_icon_keeps_confirmation_and_recovery_navigation(qapp, tmp_path, mo
     from PySide6.QtWidgets import QMessageBox
 
     window = _window(tmp_path)
-    transaction = SimpleNamespace(root=tmp_path, operations=[SimpleNamespace(
-        status=ExecutionStatus.SUCCESS, undo_status=UndoStatus.PENDING)])
+    transaction = SimpleNamespace(root=tmp_path, operations=[
+        RenameOperation("recent", 1, tmp_path / "old", tmp_path / "new", ExecutionStatus.SUCCESS)
+    ])
     confirmations = []
     try:
         monkeypatch.setattr(window._undo_service, "latest_transaction", lambda: transaction)
         monkeypatch.setattr(window._undo_service, "latest_summary",
-                            lambda: SimpleNamespace(pending_count=1))
+                            lambda: SimpleNamespace(pending_count=1, next_name="new"))
         window.refresh_mutation_state()
         assert window.undo_button.isEnabled()
+        assert "new" in window.undo_button.toolTip()
 
         def cancel(dialog):
-            confirmations.append(dialog.informativeText())
+            confirmations.append((dialog.informativeText(), dialog.detailedText()))
             return QMessageBox.StandardButton.Cancel
 
         monkeypatch.setattr(QMessageBox, "exec", cancel)
         QTest.mouseClick(window.undo_button, Qt.MouseButton.LeftButton)
         assert len(confirmations) == 1
-        assert confirmations == [str(tmp_path)]
+        context, details = confirmations[0]
+        assert "当前　new\n恢复　old" in context
+        assert str(tmp_path) in context or str(tmp_path) in details
         assert window._thread is None
         monkeypatch.setattr(window._undo_service, "unresolved_transaction", lambda: transaction)
         window.refresh_mutation_state()

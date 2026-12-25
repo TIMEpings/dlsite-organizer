@@ -78,6 +78,8 @@ def test_list_transactions_is_bounded_ordered_and_preserves_legacy_nulls(tmp_pat
     assert completed_summary.status is TransactionStatus.COMPLETED
     assert completed_summary.root == root
     assert completed_summary.operation_count == 2
+    assert completed_summary.first_source_name == "a"
+    assert completed_summary.first_target_name == "a-new"
     assert transactions_by_id[partial.transaction_id].operation_count == 1
     assert transactions_by_id[unresolved.transaction_id].operation_count == 2
 
@@ -159,6 +161,12 @@ def test_latest_undoable_uses_history_order_and_only_loads_matching_batch(tmp_pa
 
     try:
         event.listen(engine, "before_cursor_execute", query)
+        history = journal.list_transactions(limit=10)
+        assert len(history) == len(batches)
+        assert all(row.first_source_name == "old-1" for row in history)
+        assert all(row.first_target_name == "new-1" for row in history)
+        assert len(reads) == 1
+        reads.clear()
         transaction = journal.latest_undoable()
         assert transaction is not None and transaction.transaction_id == "b"
         assert [op.sequence for op in transaction.operations] == [1, 2]
@@ -169,6 +177,7 @@ def test_latest_undoable_uses_history_order_and_only_loads_matching_batch(tmp_pa
         assert summary is not None and summary.transaction_id == "b"
         assert summary.root == tmp_path and summary.created_at == now
         assert summary.pending_count == 1
+        assert summary.next_name == "new-2"
         assert len(reads) == 1
 
         journal.mark_undo_success("b", 2, now)
